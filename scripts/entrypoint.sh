@@ -21,12 +21,25 @@ fi
 if [ "${WCM_TLS_MODE:-self-signed}" = "self-signed" ]; then
     CRT="$WCM_SSL_CERTFILE"
     KEY="$WCM_SSL_KEYFILE"
-    if [ ! -s "$CRT" ] || [ ! -s "$KEY" ] || ! openssl x509 -checkend 0 -noout -in "$CRT" >/dev/null 2>&1; then
+    if [ ! -s "$CRT" ] || [ ! -s "$KEY" ]; then
         echo "Generating self-signed certificate at $CRT"
-        sh /app/scripts/gen-certs.sh "$(dirname "$CRT")" "${WCM_CERT_HOST:-localhost}" "$CRT" "$KEY"
-        chown "$PUID:$PGID" "$CRT" "$KEY" 2>/dev/null || true
+        bash /app/scripts/gen-certs.sh "$(dirname "$CRT")" "${WCM_CERT_HOST:-localhost}" "$CRT" "$KEY"
+    elif ! openssl x509 -checkend 0 -noout -in "$CRT" >/dev/null 2>&1; then
+        echo "Self-signed certificate expired; regenerating $CRT"
+        FORCE=1 bash /app/scripts/gen-certs.sh "$(dirname "$CRT")" "${WCM_CERT_HOST:-localhost}" "$CRT" "$KEY"
     elif ! openssl x509 -checkend 2592000 -noout -in "$CRT" >/dev/null 2>&1; then
         echo "warning: the TLS certificate expires within 30 days: $CRT" >&2
+    fi
+    chown "$PUID:$PGID" "$CRT" "$KEY" 2>/dev/null || true
+    chmod 600 "$KEY" 2>/dev/null || true
+    chmod 644 "$CRT" 2>/dev/null || true
+fi
+
+if [ "${WCM_TLS_MODE:-self-signed}" != "off" ]; then
+    if ! setpriv --reuid="$PUID" --regid="$PGID" --clear-groups \
+        test -r "$WCM_SSL_CERTFILE" -a -r "$WCM_SSL_KEYFILE"; then
+        echo "error: runtime UID $PUID cannot read the TLS certificate or key" >&2
+        exit 1
     fi
 fi
 

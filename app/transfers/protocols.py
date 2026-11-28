@@ -221,12 +221,13 @@ class FtpsClient(RemoteClient):
                 self._ftp.storbinary(f"STOR {temp}", io.BytesIO(data))
                 try:
                     self._ftp.rename(temp, filename)
-                except ftplib.error_perm:
-                    try:
-                        self._ftp.delete(filename)
-                    except ftplib.error_perm:
-                        pass
-                    self._ftp.rename(temp, filename)
+                except ftplib.error_perm as exc:
+                    # Never delete the existing target on a rename failure: a
+                    # second failure would remove the last good remote image.
+                    raise UploadError(
+                        "FTPS server refused to replace the existing file; "
+                        "use non-atomic upload for this destination"
+                    ) from exc
             except Exception:
                 try:
                     self._ftp.delete(temp)
@@ -294,6 +295,9 @@ def _open_ssh(runtime: DestinationRuntime, timeout: int) -> tuple[paramiko.SSHCl
         kwargs["password"] = runtime.password or ""
     try:
         client.connect(**kwargs)
+        transport = client.get_transport()
+        if transport is not None:
+            transport.set_keepalive(30)
     except Exception as exc:
         client.close()
         raise UploadError(f"SSH connection to {runtime.host} failed: {exc}") from exc
@@ -323,6 +327,9 @@ class SftpClient(RemoteClient):
         self._ssh, self.fingerprint = _open_ssh(runtime, timeout)
         try:
             self._sftp = self._ssh.open_sftp()
+            channel = self._sftp.get_channel()
+            if channel is not None:
+                channel.settimeout(timeout)
         except Exception:
             self._ssh.close()
             raise
@@ -376,6 +383,7 @@ class ScpClient(RemoteClient):
 
     def _exec(self, command: str) -> None:
         _stdin, stdout, stderr = self._ssh.exec_command(command, timeout=self._timeout)
+        stdout.channel.settimeout(self._timeout)
         status = stdout.channel.recv_exit_status()
         error = stderr.read().decode("utf-8", "replace").strip()
         if status != 0:

@@ -39,6 +39,34 @@ templates.env.filters["duration"] = _duration
 templates.env.globals["app_version"] = __version__
 
 
+def camera_state(camera) -> dict[str, str]:
+    if not camera.enabled:
+        return {"label": "disabled", "tone": "muted", "flash": ""}
+    if camera.is_offline:
+        return {"label": "offline", "tone": "error", "flash": "error"}
+    if camera.recovering:
+        return {"label": "recovering", "tone": "warn", "flash": "warn"}
+    if camera.is_stale:
+        return {"label": "stale", "tone": "warn", "flash": "warn"}
+    if camera.last_success_at:
+        return {"label": "online", "tone": "ok", "flash": "ok"}
+    return {"label": "pending", "tone": "muted", "flash": ""}
+
+
+def destination_state(destination) -> dict[str, str]:
+    if not destination.enabled:
+        return {"label": "disabled", "tone": "muted", "flash": ""}
+    if destination.is_offline:
+        return {"label": "offline", "tone": "error", "flash": "error"}
+    if destination.last_success_at:
+        return {"label": "online", "tone": "ok", "flash": "ok"}
+    return {"label": "pending", "tone": "muted", "flash": ""}
+
+
+templates.env.globals["camera_state"] = camera_state
+templates.env.globals["destination_state"] = destination_state
+
+
 def root_path(request: Request) -> str:
     return request.scope.get("root_path", "") or ""
 

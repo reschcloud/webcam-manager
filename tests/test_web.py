@@ -170,6 +170,31 @@ def test_invalid_numeric_form_returns_400(client):
     assert b"must be a number" in response.content
 
 
+def test_invalid_settings_preserves_submitted_values(client):
+    token = login(client)
+    page = client.get("/settings")
+    token = token_from(page.text)
+    response = client.post(
+        "/settings",
+        data={
+            "_csrf": token,
+            "smtp_enabled": "on",
+            "smtp_host": "mail.example.test",
+            "smtp_port": "587",
+            "smtp_mode": "starttls",
+            "telegram_enabled": "",
+            "snapshot_retention_days": "30",
+            "event_retention_days": "90",
+            "stats_retention_days": "400",
+            "cache_quota_mb": "0",
+        },
+        follow_redirects=False,
+    )
+    assert response.status_code == 400
+    assert 'value="mail.example.test"' in response.text
+    assert "Enabled SMTP requires host, sender and recipients." in response.text
+
+
 def test_csrf_required_on_mutation(client):
     token = login(client)
     response = client.post(
@@ -208,6 +233,13 @@ def test_root_path_rendering(client):
         assert 'href="/webcams/static/style.css"' in page.text
         assert 'src="/webcams/static/theme.js"' in page.text
         assert 'action="/webcams/login"' in page.text
+
+
+def test_new_destination_defaults_to_strict_host_keys(client):
+    login(client)
+    page = client.get("/destinations/new")
+    assert page.status_code == 200
+    assert 'name="strict_host_key" checked' in page.text
 
 
 def test_theme_asset_is_served(client):

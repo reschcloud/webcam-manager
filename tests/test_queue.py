@@ -178,9 +178,120 @@ def test_mark_superseded_keeps_newest_latest(db):
     assert newer.status == "pending"
 
 
-def test_claim_batch_archives_before_latest(db):
+def test_claim_batch_does_not_claim_superseded_latest(db):
+    camera = make_camera(db)
+    dest = make_destination(db, max_batch_size=1, max_age_hours=0)
+    make_link(db, camera, dest)
+    snapshot = make_snapshot(db, camera)
+    older = Transfer(
+        snapshot_id=snapshot.id,
+        destination_id=dest.id,
+        kind="latest",
+        remote_path="/srv/cams/cam/current.jpg",
+        status="pending",
+        created_at=datetime(2026, 1, 1, 12, 0),
+    )
+    newer = Transfer(
+        snapshot_id=snapshot.id,
+        destination_id=dest.id,
+        kind="latest",
+        remote_path="/srv/cams/cam/current.jpg",
+        status="pending",
+        created_at=datetime(2026, 1, 1, 12, 5),
+    )
+    db.add_all([older, newer])
+    db.commit()
+
+    ids = queue.claim_batch(db, dest, datetime(2030, 1, 1))
+    db.commit()
+    assert ids == [newer.id]
+    assert older.status == "superseded"
+    assert newer.status == "in_progress"
+
+
+def test_claim_batch_expires_before_dispatch(db):
+    camera = make_camera(db)
+    dest = make_destination(db, max_age_hours=1)
+    make_link(db, camera, dest)
+    snapshot = make_snapshot(db, camera)
+    transfer = Transfer(
+        snapshot_id=snapshot.id,
+        destination_id=dest.id,
+        kind="archive",
+        remote_path="/old.jpg",
+        status="pending",
+        attempts=0,
+        age_anchor=datetime(2020, 1, 1),
+        created_at=datetime(2020, 1, 1),
+        next_attempt_at=datetime(2020, 1, 1),
+    )
+    db.add(transfer)
+    db.commit()
+
+    ids = queue.claim_batch(db, dest, datetime(2030, 1, 1))
+    db.commit()
+    db.refresh(transfer)
+    assert ids == []
+    assert transfer.status == "expired"
+
+
+def test_retry_does_not_requeue_older_latest_over_newer_ok(db):
     camera = make_camera(db)
     dest = make_destination(db)
+    make_link(db, camera, dest)
+    snapshot = make_snapshot(db, camera)
+    failed = Transfer(
+        snapshot_id=snapshot.id,
+        destination_id=dest.id,
+        kind="latest",
+        remote_path="/current.jpg",
+        status="failed",
+        created_at=datetime(2026, 1, 1, 12, 0),
+    )
+    newer = Transfer(
+        snapshot_id=snapshot.id,
+        destination_id=dest.id,
+        kind="latest",
+        remote_path="/current.jpg",
+        status="ok",
+        created_at=datetime(2026, 1, 1, 12, 5),
+    )
+    db.add_all([failed, newer])
+    db.commit()
+
+    assert queue.retry_failed_for_destination(db, dest.id) == 0
+    db.commit()
+    db.refresh(failed)
+    assert failed.status == "superseded"
+
+
+def test_recover_stale_claims(db):
+    camera = make_camera(db)
+    dest = make_destination(db)
+    make_link(db, camera, dest)
+    snapshot = make_snapshot(db, camera)
+    transfer = Transfer(
+        snapshot_id=snapshot.id,
+        destination_id=dest.id,
+        kind="archive",
+        remote_path="/x",
+        status="in_progress",
+        attempts=1,
+        claimed_at=datetime(2020, 1, 1),
+    )
+    db.add(transfer)
+    db.commit()
+
+    assert queue.recover_stale_claims(db, dest.id, datetime(2026, 1, 1), 1800) == 1
+    db.commit()
+    db.refresh(transfer)
+    assert transfer.status == "pending"
+    assert transfer.claimed_at is None
+
+
+def test_claim_batch_archives_before_latest(db):
+    camera = make_camera(db)
+    dest = make_destination(db, max_age_hours=0)
     make_link(db, camera, dest)
     snapshot = make_snapshot(db, camera)
     queue.enqueue_transfers(db, camera, snapshot, settings())
@@ -221,6 +332,7 @@ def test_backoff_and_final_states(db):
     transfer.status = "pending"
     transfer.attempts = 1
     transfer.created_at = now - timedelta(hours=2)
+    transfer.age_anchor = now - timedelta(hours=2)
     queue.reschedule_transfer(db, transfer, dest, now)
     assert transfer.status == "expired"
 
@@ -244,11 +356,13 @@ def test_retry_failed_resets_age_and_attempts(db):
     db.commit()
 
     assert queue.retry_failed_for_destination(db, dest.id) == 1
+    db.commit()
     db.refresh(transfer)
     assert transfer.status == "pending"
     assert transfer.attempts == 0
     assert transfer.error is None
-    assert transfer.created_at > datetime(2025, 1, 1)
+    assert transfer.age_anchor > datetime(2025, 1, 1)
+    assert transfer.created_at == datetime(2020, 1, 1)
 
 
 def test_reset_in_progress(db):

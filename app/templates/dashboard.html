@@ -65,14 +65,8 @@
             <a href="{{ root }}/cameras/{{ camera.id }}/edit">{{ camera.name }}</a>
             <div class="muted small">{{ camera.interval_seconds }}s interval</div>
           </td>
-          <td>
-            {% if not camera.enabled %}<span class="badge muted">disabled</span>
-            {% elif camera.is_offline %}<span class="badge error">offline</span>
-            {% elif camera.recovering %}<span class="badge warn">recovering</span>
-            {% elif camera.is_stale %}<span class="badge warn">stale</span>
-            {% elif camera.last_success_at %}<span class="badge ok">online</span>
-            {% else %}<span class="badge muted">pending</span>{% endif %}
-          </td>
+          {% set state = camera_state(camera) %}
+          <td><span class="badge {{ state.tone }}">{{ state.label }}</span></td>
           <td class="availability">
             {% for label in ['24h', '7d', '30d'] %}
               {% set value = row.availability[label] %}
@@ -115,11 +109,8 @@
             <a href="{{ root }}/destinations/{{ destination.id }}/edit">{{ destination.name }}</a>
             <div class="muted small">{{ destination.protocol|upper }}{% if destination.protocol == 'ftps' %} ({{ destination.ftps_mode }}){% endif %} · {{ destination.host }}</div>
           </td>
-          <td>
-            {% if not destination.enabled %}<span class="badge muted">disabled</span>
-            {% elif destination.is_offline %}<span class="badge error">offline</span>
-            {% else %}<span class="badge ok">online</span>{% endif %}
-          </td>
+          {% set state = destination_state(destination) %}
+          <td><span class="badge {{ state.tone }}">{{ state.label }}</span></td>
           <td>{{ row.ok }} ok / {{ row.failed }} failed</td>
           <td>{% if row.success_rate is not none %}{{ row.success_rate }}%{% else %}<span class="muted">—</span>{% endif %}</td>
           <td>{{ row.bytes|bytes }}</td>

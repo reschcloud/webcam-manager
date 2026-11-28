@@ -100,7 +100,7 @@ class Destination(Base):
     base_dir: Mapped[str] = mapped_column(String(1000), default="/", nullable=False)
     passive: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     verify_tls: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
-    strict_host_key: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    strict_host_key: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     host_key_fingerprint: Mapped[str | None] = mapped_column(String(200))
     atomic_upload: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
 
@@ -190,6 +190,8 @@ class Transfer(Base):
     status: Mapped[str] = mapped_column(String(20), default="pending", nullable=False)
     attempts: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     next_attempt_at: Mapped[datetime | None] = mapped_column(DateTime)
+    age_anchor: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
+    claimed_at: Mapped[datetime | None] = mapped_column(DateTime)
     size_bytes: Mapped[int | None] = mapped_column(Integer)
     duration_ms: Mapped[int | None] = mapped_column(Integer)
     error: Mapped[str | None] = mapped_column(Text)
@@ -199,7 +201,10 @@ class Transfer(Base):
     snapshot: Mapped[Snapshot] = relationship(back_populates="transfers")
     destination: Mapped[Destination] = relationship(back_populates="transfers")
 
-    __table_args__ = (Index("ix_transfers_due", "destination_id", "status", "next_attempt_at"),)
+    __table_args__ = (
+        Index("ix_transfers_due", "destination_id", "status", "next_attempt_at"),
+        Index("ix_transfers_status", "status"),
+    )
 
 
 class Event(Base):
@@ -226,7 +231,7 @@ class CameraStatHourly(Base):
     camera_id: Mapped[int] = mapped_column(
         ForeignKey("cameras.id", ondelete="CASCADE"), primary_key=True
     )
-    hour: Mapped[datetime] = mapped_column(DateTime, primary_key=True)
+    hour: Mapped[datetime] = mapped_column(DateTime, primary_key=True, index=True)
     attempts: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     ok: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     failed: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
@@ -240,7 +245,7 @@ class DestinationStatHourly(Base):
     destination_id: Mapped[int] = mapped_column(
         ForeignKey("destinations.id", ondelete="CASCADE"), primary_key=True
     )
-    hour: Mapped[datetime] = mapped_column(DateTime, primary_key=True)
+    hour: Mapped[datetime] = mapped_column(DateTime, primary_key=True, index=True)
     ok: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     failed: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     bytes: Mapped[int] = mapped_column(Integer, default=0, nullable=False)

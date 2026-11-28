@@ -4,6 +4,7 @@ import asyncio
 import html
 import logging
 import smtplib
+import ssl
 import time
 from dataclasses import dataclass
 from email.message import EmailMessage
@@ -103,13 +104,16 @@ def send_email(config: NotificationConfig, subject: str, body: str) -> None:
     message["To"] = ", ".join(config.smtp_to)
     message.set_content(body)
 
+    context = ssl.create_default_context()
     if config.smtp_mode == "ssl":
-        server: smtplib.SMTP = smtplib.SMTP_SSL(config.smtp_host, config.smtp_port, timeout=20)
+        server: smtplib.SMTP = smtplib.SMTP_SSL(
+            config.smtp_host, config.smtp_port, timeout=20, context=context
+        )
     else:
         server = smtplib.SMTP(config.smtp_host, config.smtp_port, timeout=20)
     with server:
         if config.smtp_mode == "starttls":
-            server.starttls()
+            server.starttls(context=context)
         if config.smtp_user:
             server.login(config.smtp_user, config.smtp_password or "")
         server.send_message(message)

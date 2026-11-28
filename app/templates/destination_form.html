@@ -7,8 +7,9 @@
 </div>
 
 {% if destination %}
-<div class="flash {{ 'error' if destination.is_offline else 'ok' }}">
-  State: {{ 'offline' if destination.is_offline else 'online' }}
+{% set state = destination_state(destination) %}
+<div class="flash {{ state.flash }}">
+  State: {{ state.label }}
   · failures: {{ destination.consecutive_failures }}
   {% if destination.last_error %}<br>Last error: {{ destination.last_error }}{% endif %}
 </div>
@@ -35,14 +36,14 @@
           {% endfor %}
         </select>
       </label>
-      <label>FTPS mode
-        <select name="ftps_mode">
+      <label id="dest-ftps-mode-wrap">FTPS mode
+        <select name="ftps_mode" id="dest_ftps_mode">
           <option value="explicit" {% if form.ftps_mode == 'explicit' %}selected{% endif %}>Explicit (AUTH TLS)</option>
           <option value="implicit" {% if form.ftps_mode == 'implicit' %}selected{% endif %}>Implicit (port 990)</option>
         </select>
       </label>
       <label>Port
-        <input type="number" name="port" min="1" max="65535" value="{{ form.port }}" required>
+        <input type="number" name="port" id="dest_port" min="1" max="65535" value="{{ form.port }}" required>
       </label>
     </div>
     <div class="grid two">
@@ -95,7 +96,7 @@
       <label class="check"><input type="checkbox" name="verify_tls" {% if form.verify_tls %}checked{% endif %}>
         verify FTPS TLS certificate</label>
       <label class="check"><input type="checkbox" name="strict_host_key" {% if form.strict_host_key %}checked{% endif %}>
-        strict SSH host key check (system known_hosts only, no TOFU)</label>
+        strict SSH host key check (required by default; uncheck explicitly for TOFU)</label>
     </div>
     <div class="grid two">
       <label class="check"><input type="checkbox" name="passive" {% if form.passive %}checked{% endif %}>
@@ -142,6 +143,7 @@
 
   <div class="form-actions">
     <button class="btn primary" type="submit">Save destination</button>
+    <button class="btn" type="submit" name="save_and_test" value="1">Save and test</button>
     <a class="btn" href="{{ root }}/destinations">Cancel</a>
   </div>
 </form>
@@ -149,11 +151,8 @@
 {% if destination %}
 <section class="card">
   <h2>Actions</h2>
+  <p class="hint">The actions below use the saved configuration and do not save form edits.</p>
   <div class="actions">
-    <form method="post" action="{{ root }}/destinations/{{ destination.id }}/test">
-      <input type="hidden" name="_csrf" value="{{ csrf }}">
-      <button class="btn" type="submit">Test connection and write</button>
-    </form>
     <form method="post" action="{{ root }}/destinations/{{ destination.id }}/retry-failed">
       <input type="hidden" name="_csrf" value="{{ csrf }}">
       <button class="btn" type="submit">Re-queue failed transfers</button>

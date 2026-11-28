@@ -7,9 +7,9 @@
 </div>
 
 {% if camera %}
-<div class="flash {{ 'error' if camera.is_offline else 'ok' }}">
-  State:
-  {% if camera.is_offline %}offline{% elif camera.recovering %}recovering{% elif camera.is_stale %}stale{% else %}online{% endif %}
+{% set state = camera_state(camera) %}
+<div class="flash {{ state.flash }}">
+  State: {{ state.label }}
   · failures: {{ camera.consecutive_failures }} · last attempt: {{ camera.last_attempt_at|dt }}
   {% if camera.last_error %}<br>Last error: {{ camera.last_error }}{% endif %}
 </div>
@@ -170,8 +170,10 @@
           <input type="checkbox" name="link_{{ destination.id }}_enabled"
                  data-link-toggle="link-fields-{{ destination.id }}"
                  {% if link.enabled %}checked{% endif %}>
-          {{ destination.name }}
-          <span class="muted small">{{ destination.protocol|upper }} · {{ destination.host }}{{ destination.base_dir }}</span>
+          <span class="link-label">
+            <span class="link-name">{{ destination.name }}</span>
+            <span class="muted small link-meta">{{ destination.protocol|upper }} · {{ destination.host }}{{ destination.base_dir }}</span>
+          </span>
         </label>
         <div id="link-fields-{{ destination.id }}" class="link-fields">
           <label>Remote directory (relative to base <code>{{ destination.base_dir }}</code>)

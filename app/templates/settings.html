@@ -97,20 +97,8 @@
 
   <div class="form-actions">
     <button class="btn primary" type="submit">Save settings</button>
+    <button class="btn" type="submit" name="test_email" value="1">Save and send test email</button>
+    <button class="btn" type="submit" name="test_telegram" value="1">Save and send test Telegram message</button>
   </div>
 </form>
-
-<section class="card">
-  <h2>Test notifications</h2>
-  <div class="actions">
-    <form method="post" action="{{ root }}/settings/test-email">
-      <input type="hidden" name="_csrf" value="{{ csrf }}">
-      <button class="btn" type="submit">Send test email</button>
-    </form>
-    <form method="post" action="{{ root }}/settings/test-telegram">
-      <input type="hidden" name="_csrf" value="{{ csrf }}">
-      <button class="btn" type="submit">Send test Telegram message</button>
-    </form>
-  </div>
-</section>
 {% endblock %}

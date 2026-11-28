@@ -49,4 +49,17 @@
     </tbody>
   </table>
 </div>
+
+{% if total %}
+  <div class="actions" style="margin-top: 12px;">
+    <span class="muted">Showing {{ start }}–{{ end }} of {{ total }} matching events.</span>
+    {% set query = 'kind=' ~ selected_kind ~ '&camera_id=' ~ selected_camera %}
+    {% if has_previous %}
+      <a class="btn small" href="?{{ query }}&page={{ page - 1 }}">Previous</a>
+    {% endif %}
+    {% if has_next %}
+      <a class="btn small" href="?{{ query }}&page={{ page + 1 }}">Next</a>
+    {% endif %}
+  </div>
+{% endif %}
 {% endblock %}

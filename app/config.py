@@ -35,7 +35,11 @@ class Settings(BaseSettings):
     trusted_proxies: str = ""
     max_fetch_concurrency: int = 8
     max_upload_concurrency: int = 4
+    max_image_concurrency: int = 4
     max_download_bytes: int = 25 * 1024 * 1024
+    claim_timeout_seconds: int = 1800
+    session_version: str = "1"
+    allow_insecure_defaults: bool = False
     log_level: str = "INFO"
     scheduler_enabled: bool = True
 
@@ -123,6 +127,23 @@ class Settings(BaseSettings):
     @property
     def using_default_admin(self) -> bool:
         return not self.admin_password_hash and self.admin_password == "admin"
+
+    @property
+    def insecure_reasons(self) -> list[str]:
+        reasons: list[str] = []
+        if self.using_default_secrets or len(self.secret_key) < 32:
+            reasons.append(
+                "WCM_SECRET_KEY is a default or shorter than 32 characters; "
+                "sessions and stored credentials are not protected"
+            )
+        if not self.admin_password_hash and (
+            self.admin_password == "admin" or len(self.admin_password) < 12
+        ):
+            reasons.append(
+                "WCM_ADMIN_PASSWORD is 'admin' or shorter than 12 characters; "
+                "set WCM_ADMIN_PASSWORD or WCM_ADMIN_PASSWORD_HASH"
+            )
+        return reasons
 
     def ensure_dirs(self) -> None:
         for path in (

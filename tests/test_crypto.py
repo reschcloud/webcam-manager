@@ -52,6 +52,26 @@ def test_password_hash_roundtrip():
     assert not verify_password("correct horse", "not-a-hash")
 
 
+def test_insecure_defaults_are_reported():
+    from app.config import Settings
+
+    insecure = Settings(
+        _env_file=None,
+        secret_key="short",
+        admin_password="admin",
+    )
+    reasons = insecure.insecure_reasons
+    assert any("WCM_SECRET_KEY" in reason for reason in reasons)
+    assert any("WCM_ADMIN_PASSWORD" in reason for reason in reasons)
+
+    secure = Settings(
+        _env_file=None,
+        secret_key="x" * 64,
+        admin_password="a-strong-password",
+    )
+    assert secure.insecure_reasons == []
+
+
 def test_settings_helpers():
     settings = SimpleNamespace(secret_key="key-one", secret_key_previous=None)
     from app.crypto import decrypt, encrypt

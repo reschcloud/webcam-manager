@@ -8,7 +8,7 @@
     <input type="hidden" name="_csrf" value="{{ csrf }}">
     <input type="hidden" name="next" value="{{ next }}">
     <label>Username
-      <input name="username" autocomplete="username" autofocus required>
+      <input name="username" autocomplete="username" {% if not error %}autofocus{% endif %} required>
     </label>
     <label>Password
       <input type="password" name="password" autocomplete="current-password" required>

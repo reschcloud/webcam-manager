@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+umask 077
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 APP_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 cd "$APP_DIR"
@@ -13,6 +14,7 @@ docker compose version >/dev/null 2>&1 || { echo "error: docker compose v2 is re
 
 STAMP="$(date +%Y%m%d-%H%M%S)"
 mkdir -p data/backups
+chmod 700 data/backups
 
 RUN_USER="${WCM_PUID:-1000}:${WCM_PGID:-1000}"
 if docker compose ps --status running --quiet webcam-manager 2>/dev/null | grep -q .; then

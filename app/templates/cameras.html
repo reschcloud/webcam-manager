@@ -18,13 +18,9 @@
           <a href="{{ root }}/cameras/{{ camera.id }}/edit">{{ camera.name }}</a>
           <div class="muted small">{{ camera.url }}</div>
         </td>
+        {% set state = camera_state(camera) %}
         <td>
-          {% if not camera.enabled %}<span class="badge muted">disabled</span>
-          {% elif camera.is_offline %}<span class="badge error">offline</span>
-          {% elif camera.recovering %}<span class="badge warn">recovering</span>
-          {% elif camera.is_stale %}<span class="badge warn">stale</span>
-          {% elif camera.last_success_at %}<span class="badge ok">online</span>
-          {% else %}<span class="badge muted">pending</span>{% endif %}
+          <span class="badge {{ state.tone }}">{{ state.label }}</span>
           {% if camera.muted %}<span class="badge muted">muted</span>{% endif %}
         </td>
         <td>{{ camera.interval_seconds }}s</td>

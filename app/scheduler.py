@@ -27,6 +27,7 @@ log = logging.getLogger(__name__)
 scheduler = AsyncIOScheduler(timezone="UTC")
 _capture_tasks: set[asyncio.Task] = set()
 _fetch_semaphore: tuple[asyncio.AbstractEventLoop, asyncio.Semaphore] | None = None
+_image_semaphore: tuple[asyncio.AbstractEventLoop, asyncio.Semaphore] | None = None
 
 JOB_PREFIX = "camera-"
 
@@ -37,6 +38,14 @@ def _fetch_limit(settings: Settings) -> asyncio.Semaphore:
     if _fetch_semaphore is None or _fetch_semaphore[0] is not loop:
         _fetch_semaphore = (loop, asyncio.Semaphore(max(1, settings.max_fetch_concurrency)))
     return _fetch_semaphore[1]
+
+
+def _image_limit(settings: Settings) -> asyncio.Semaphore:
+    global _image_semaphore
+    loop = asyncio.get_running_loop()
+    if _image_semaphore is None or _image_semaphore[0] is not loop:
+        _image_semaphore = (loop, asyncio.Semaphore(max(1, settings.max_image_concurrency)))
+    return _image_semaphore[1]
 
 
 def _task_done(task: asyncio.Task) -> None:
@@ -160,7 +169,8 @@ async def run_capture(camera_id: int, trigger: str = "scheduled") -> None:
         return
 
     try:
-        prepared = await asyncio.to_thread(prepare_image, result.data or b"")
+        async with _image_limit(settings):
+            prepared = await asyncio.to_thread(prepare_image, result.data or b"")
     except ValueError as exc:
         await _handle_failure(camera_id, slot, trigger, str(exc), result.duration_ms)
         return

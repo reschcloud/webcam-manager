@@ -442,11 +442,14 @@ async def camera_delete(camera_id: int, request: Request, db: Session = Depends(
     if camera is None:
         raise HTTPException(404, "Camera not found")
     name = camera.name
+    settings = get_settings()
+    paths = storage.camera_file_paths(db, camera)
     unschedule_camera(camera.id)
-    storage.delete_camera_files(get_settings(), db, camera)
-    storage.delete_fallback_image(get_settings(), camera.id)
     db.delete(camera)
     db.commit()
+    for relative in paths:
+        storage.delete_local_file(settings, relative)
+    storage.delete_fallback_image(settings, camera.id)
     flash(request, f"Camera '{name}' deleted.", "warn")
     return redirect_to(request, "/cameras")
 

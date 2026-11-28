@@ -3,11 +3,13 @@
 
   var THEME_KEY = "webcam-manager.theme";
   var THEMES = ["system", "light", "dark"];
+  var memoryTheme = null;
   var lightQuery = window.matchMedia
     ? window.matchMedia("(prefers-color-scheme: light)")
     : null;
 
   function themePreference() {
+    if (memoryTheme !== null) return memoryTheme;
     var value = null;
     try {
       value = window.localStorage.getItem(THEME_KEY);
@@ -35,11 +37,11 @@
   }
 
   function setTheme(pref) {
-    if (THEMES.indexOf(pref) < 0) pref = "system";
+    memoryTheme = THEMES.indexOf(pref) >= 0 ? pref : "system";
     try {
-      window.localStorage.setItem(THEME_KEY, pref);
+      window.localStorage.setItem(THEME_KEY, memoryTheme);
     } catch (e) {
-      /* storage blocked */
+      /* storage blocked: keep the in-memory preference for this page */
     }
     applyTheme();
   }
@@ -84,6 +86,49 @@
     sync();
   }
 
+  function syncDestinationProtocol() {
+    var protocol = document.getElementById("dest_protocol");
+    if (!protocol) return;
+    var ftpsMode = document.getElementById("dest_ftps_mode");
+    var auth = document.getElementById("dest_auth_type");
+    var port = document.getElementById("dest_port");
+    var ftpsWrap = document.getElementById("dest-ftps-mode-wrap");
+    var knownDefaults = { 21: true, 22: true, 990: true };
+
+    function defaultPort() {
+      if (protocol.value !== "ftps") return 22;
+      return ftpsMode && ftpsMode.value === "implicit" ? 990 : 21;
+    }
+
+    function sync() {
+      if (ftpsWrap) ftpsWrap.hidden = protocol.value !== "ftps";
+      if (auth) {
+        Array.from(auth.options).forEach(function (option) {
+          option.disabled = protocol.value === "ftps" && option.value === "key";
+        });
+        if (protocol.value === "ftps" && auth.value !== "password") {
+          auth.value = "password";
+          syncDestinationAuth();
+        }
+      }
+      if (port && !port.dataset.touched) {
+        var current = parseInt(port.value, 10);
+        if (isNaN(current) || knownDefaults[current]) {
+          port.value = String(defaultPort());
+        }
+      }
+    }
+
+    protocol.addEventListener("change", sync);
+    if (ftpsMode) ftpsMode.addEventListener("change", sync);
+    if (port) {
+      port.addEventListener("input", function () {
+        port.dataset.touched = "1";
+      });
+    }
+    sync();
+  }
+
   function syncLinkToggles() {
     document.querySelectorAll("[data-link-toggle]").forEach(function (checkbox) {
       var target = document.getElementById(checkbox.dataset.linkToggle);
@@ -106,6 +151,14 @@
     });
   }
 
+  function focusAlert() {
+    var alert = document.querySelector(".flash.error, .flash.warn");
+    if (!alert) return;
+    alert.setAttribute("role", "alert");
+    if (!alert.hasAttribute("tabindex")) alert.setAttribute("tabindex", "-1");
+    alert.focus();
+  }
+
   function initTheme() {
     applyTheme();
     document
@@ -125,8 +178,10 @@
   document.addEventListener("DOMContentLoaded", function () {
     initTheme();
     syncAuthFields();
+    syncDestinationProtocol();
     syncDestinationAuth();
     syncLinkToggles();
     confirmForms();
+    focusAlert();
   });
 })();

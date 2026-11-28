@@ -52,13 +52,14 @@ become healthy.
 ```
 
 Open `https://localhost:8443/`, accept the self-signed certificate warning and sign in
-with `admin` and the generated password printed by the installer.
+with `admin` and the password stored in `.env` (`WCM_ADMIN_PASSWORD`, mode `0600`).
 
 ### Manual start
 
 ```bash
 cp .env.example .env
-# edit WCM_SECRET_KEY, WCM_ADMIN_PASSWORD and WCM_TZ
+# set a 32+ character WCM_SECRET_KEY and a strong WCM_ADMIN_PASSWORD, plus WCM_TZ;
+# startup refuses the template values unless WCM_ALLOW_INSECURE_DEFAULTS=true
 mkdir -p data certs
 ./scripts/gen-certs.sh certs localhost
 docker compose up -d --build
@@ -74,8 +75,10 @@ environment.
 | `WCM_SECRET_KEY` | insecure placeholder | Encrypts stored credentials and signs sessions. Changing it makes stored secrets unreadable. |
 | `WCM_SECRET_KEY_PREVIOUS` | empty | Decrypt-only fallback during key rotation. |
 | `WCM_ADMIN_USER` | `admin` | GUI user. |
-| `WCM_ADMIN_PASSWORD` | `admin` | GUI password. |
+| `WCM_ADMIN_PASSWORD` | `admin` (refused) | GUI password; must be strong unless a hash is set. |
 | `WCM_ADMIN_PASSWORD_HASH` | empty | Preferred scrypt hash; generate with `python -m app.cli hash-password`. |
+| `WCM_SESSION_VERSION` | `1` | Changing this invalidates all issued sessions. |
+| `WCM_ALLOW_INSECURE_DEFAULTS` | `false` | Only for local development; startup refuses default/short secrets otherwise. |
 | `WCM_PORT` | `8443` | Listen port inside the container. |
 | `WCM_PUBLISH_HOST` / `WCM_PUBLISH_PORT` | `0.0.0.0` / `8443` | Compose port binding. |
 | `WCM_TLS_MODE` | `self-signed` | `self-signed`, `custom` or `off`. |
@@ -88,7 +91,9 @@ environment.
 | `WCM_COOKIE_SECURE` | `true` | Set to `false` only for local HTTP development. |
 | `WCM_TRUSTED_PROXIES` | empty | Comma-separated proxy IPs/CIDRs whose `X-Forwarded-*` headers are trusted. |
 | `WCM_MAX_FETCH_CONCURRENCY` | `8` | Global parallel camera fetches. |
+| `WCM_MAX_IMAGE_CONCURRENCY` | `4` | Global parallel Pillow decodes/conversions. |
 | `WCM_MAX_UPLOAD_CONCURRENCY` | `4` | Global parallel destination workers. |
+| `WCM_CLAIM_TIMEOUT_SECONDS` | `1800` | Stale in-progress upload claims are returned to the queue after this time. |
 | `WCM_MAX_DOWNLOAD_BYTES` | `26214400` | Hard limit per camera response. |
 | `WCM_LOG_LEVEL` | `INFO` | Python log level. |
 | `WCM_SCHEDULER_ENABLED` | `true` | Disable scheduled captures (manual tests still work). |
@@ -115,10 +120,11 @@ Create destinations first. Supported protocols:
 The base directory is absolute. Each camera link renders a relative directory below it.
 "Test connection" writes, renames and deletes a test file in the base directory.
 
-SSH host keys use trust-on-first-use: the first successful connection pins the
-fingerprint, later mismatches are rejected. Reset the pin in the destination page only
-after verifying a legitimate key change. Enable *strict host key* to require the
-server to already exist in the container's `known_hosts` instead.
+SSH host keys are strict by default: the server must already exist in the configured
+`known_hosts` (`WCM_KNOWN_HOSTS`). For hosts without preloaded keys, uncheck *strict
+host key* explicitly to opt into trust-on-first-use; the first successful connection
+then pins the fingerprint and later mismatches are rejected. Reset the pin in the
+destination page only after verifying a legitimate key change.
 
 ### Cameras
 
@@ -183,7 +189,9 @@ server {
         proxy_pass http://127.0.0.1:8443;
         proxy_set_header Host $host;
         proxy_set_header X-Forwarded-Proto $scheme;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        # Overwrite instead of appending: the app trusts only X-Forwarded-For
+        # values from configured WCM_TRUSTED_PROXIES.
+        proxy_set_header X-Forwarded-For $remote_addr;
     }
 }
 ```
@@ -196,7 +204,7 @@ location /webcams/ {
     proxy_pass http://127.0.0.1:8443/;
     proxy_set_header Host $host;
     proxy_set_header X-Forwarded-Proto $scheme;
-    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-For $remote_addr;
 }
 ```
 
@@ -209,14 +217,20 @@ trust store.
 ## Operations
 
 ```bash
-./scripts/update.sh                 # latest release tag, DB backup, rebuild, health check
+./scripts/update.sh                 # latest release tag, stop, data archive, rebuild, health check
 ./scripts/update.sh --ref v0.2.0    # specific tag or branch
-./scripts/update.sh --rollback      # previous commit + pre-update DB, if unhealthy
+./scripts/update.sh --rollback      # previous commit + pre-update data archive, if unhealthy
 ./scripts/backup.sh                 # online SQLite backup + .env copy
 ./scripts/backup.sh --with-snapshots
 ./scripts/smoke-test.sh
 docker compose logs -f webcam-manager
 ```
+
+`update.sh` stops the container before taking its recovery point, archives the complete
+`data/` directory (database, snapshots, fallback images) plus `.env`, and restarts it
+after the new image is healthy. Rollback restores the database, payloads and `.env`.
+Expect update downtime proportional to the size of `data/`; for very large caches,
+clean old snapshots first.
 
 Schema migrations run automatically at container start. Before a pending migration the
 app writes a consistent SQLite backup to `data/backups/pre-migration-*.sqlite3`.
@@ -226,14 +240,37 @@ app writes a consistent SQLite backup to `data/backups/pre-migration-*.sqlite3`.
 - Stored camera/destination credentials and notification tokens are encrypted with
   Fernet using an HKDF-derived key. The SQLite file alone is not enough to recover
   them; back up `.env` with the database.
+- Startup **refuses** default or short secrets and the default admin password. Use
+  `install.sh`, or set a 32+ character `WCM_SECRET_KEY` and a strong admin password.
+  `WCM_ALLOW_INSECURE_DEFAULTS=true` exists only for local development.
 - Single admin account. Prefer `WCM_ADMIN_PASSWORD_HASH` over a plaintext password.
-  Login attempts are rate limited (5/minute per client IP; proxy headers are only
-  trusted for configured `WCM_TRUSTED_PROXIES`).
+  Sessions are tagged with `WCM_SESSION_VERSION`; changing it invalidates all sessions.
+  Login attempts are rate limited (5/minute per client IP; proxy forwarding headers are
+  trusted only from `WCM_TRUSTED_PROXIES`, using the rightmost untrusted address).
 - CSRF tokens on every POST, strict CSP, `HttpOnly`/`SameSite` session cookie.
+- HTTP library logs are kept at WARNING and a logging filter redacts query values and
+  Telegram bot tokens. SMTP TLS verifies the server certificate; plaintext SMTP may not
+  be used with authentication.
+- Camera redirects are followed only within the same origin and never downgraded from
+  HTTPS to HTTP, so credentials are not forwarded to another host.
+- SSH host keys are strict by default; TOFU is an explicit opt-out per destination.
+- `.env`, backups and generated keys are created with mode `0600`; the installer no
+  longer prints the admin password to the terminal.
 - The container runs as `WCM_PUID:WCM_PGID` (default 1000) after fixing volume
   ownership. No recursive `chown` is performed on every start.
 - Reverse proxy access to camera/destination test endpoints is admin-only but can
   reach internal networks; this is inherent to the feature.
+
+### Network egress
+
+The container can reach any host configured as a camera or upload destination, plus
+SMTP/Telegram. In sensitive networks, restrict egress at the container/firewall level
+to the required camera, NAS/SSH and notification endpoints, and keep management or
+cloud metadata ranges out of reach. This limits the impact of a compromised admin
+session.
+
+For servers that cannot overwrite an existing file on rename, disable *atomic upload*;
+the app intentionally never deletes the last good remote file on a rename failure.
 
 ## Development
 
@@ -243,7 +280,7 @@ python3 -m venv .venv
 
 # local HTTP instance (no scheduler, data under ./data)
 WCM_DATA_DIR=./data WCM_SECRET_KEY=dev-secret WCM_COOKIE_SECURE=false \
-WCM_TLS_MODE=off WCM_SCHEDULER_ENABLED=false \
+WCM_TLS_MODE=off WCM_SCHEDULER_ENABLED=false WCM_ALLOW_INSECURE_DEFAULTS=true \
 .venv/bin/uvicorn app.main:app --reload --port 8000
 
 .venv/bin/ruff check .

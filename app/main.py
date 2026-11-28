@@ -17,6 +17,7 @@ from . import __version__, appsettings
 from .config import get_settings
 from .crypto import session_secret
 from .db import SessionLocal, get_db, run_migrations
+from .logging_utils import configure_logging
 from .scheduler import scheduler, start_scheduler, stop_scheduler
 from .transfers import worker as transfer_worker
 from .web import auth, cameras, dashboard, destinations, events
@@ -31,20 +32,14 @@ PUBLIC_PATHS = {"/login", "/healthz"}
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     settings = get_settings()
-    logging.basicConfig(
-        level=getattr(logging, settings.log_level.upper(), logging.INFO),
-        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
-    )
-    if settings.using_default_secrets:
-        log.warning(
-            "WCM_SECRET_KEY is still the default. Stored credentials are not protected; "
-            "set a long random value."
-        )
-    if settings.using_default_admin:
-        log.warning(
-            "The admin password is still 'admin'. Set WCM_ADMIN_PASSWORD or "
-            "WCM_ADMIN_PASSWORD_HASH."
-        )
+    configure_logging(settings.log_level)
+    if settings.insecure_reasons:
+        message = "insecure configuration: " + "; ".join(settings.insecure_reasons)
+        if not settings.allow_insecure_defaults:
+            raise RuntimeError(
+                message + " (set WCM_ALLOW_INSECURE_DEFAULTS=true only for local development)"
+            )
+        log.warning("%s (allowed by WCM_ALLOW_INSECURE_DEFAULTS)", message)
     settings.ensure_dirs()
     run_migrations(settings)
     with SessionLocal() as db:
@@ -101,7 +96,12 @@ def create_app() -> FastAPI:
         if root and path.startswith(root):
             path = path[len(root) :] or "/"
         is_public = path in PUBLIC_PATHS or path.startswith("/static/")
-        if not is_public and not request.session.get("user"):
+        settings = get_settings()
+        session_user = request.session.get("user")
+        if session_user and request.session.get("sv") != settings.session_version:
+            request.session.clear()
+            session_user = None
+        if not is_public and not session_user:
             target = f"{root}/login" if root else "/login"
             query = request.url.query
             next_value = path + (f"?{query}" if query else "")

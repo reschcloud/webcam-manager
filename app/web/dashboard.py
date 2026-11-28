@@ -13,7 +13,7 @@ router = APIRouter()
 
 
 @router.get("/", response_class=HTMLResponse, name="dashboard")
-async def dashboard_view(request: Request, db: Session = Depends(get_db)):
+def dashboard_view(request: Request, db: Session = Depends(get_db)):
     settings = get_settings()
     data = stats.dashboard(db, settings)
     return render(request, "dashboard.html", stats=data, tz=settings.tz)

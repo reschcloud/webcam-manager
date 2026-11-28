@@ -22,11 +22,8 @@
           {{ destination.protocol|upper }}
           {% if destination.protocol == 'ftps' %}<span class="muted small">({{ destination.ftps_mode }})</span>{% endif %}
         </td>
-        <td>
-          {% if not destination.enabled %}<span class="badge muted">disabled</span>
-          {% elif destination.is_offline %}<span class="badge error">offline</span>
-          {% else %}<span class="badge ok">online</span>{% endif %}
-        </td>
+        {% set state = destination_state(destination) %}
+        <td><span class="badge {{ state.tone }}">{{ state.label }}</span></td>
         <td>
           {% if destination.upload_mode == 'interval' %}every {{ destination.upload_interval_seconds }}s{% else %}immediate{% endif %}
         </td>

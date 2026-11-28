@@ -40,6 +40,39 @@ def _values(db: Session) -> dict[str, object]:
     return values
 
 
+def _values_from_form(db: Session, form) -> dict[str, object]:
+    """Keep submitted non-secret values when validation fails."""
+    base = _values(db)
+    values = dict(base)
+    for key in (
+        "smtp_host",
+        "smtp_port",
+        "smtp_user",
+        "smtp_from",
+        "smtp_to",
+        "smtp_mode",
+        "telegram_chat_ids",
+        "snapshot_retention_days",
+        "event_retention_days",
+        "stats_retention_days",
+        "cache_quota_mb",
+    ):
+        values[key] = form_text(form, key, str(base.get(key, "")))
+    values["smtp_enabled"] = "true" if form_bool(form, "smtp_enabled") else "false"
+    values["telegram_enabled"] = "true" if form_bool(form, "telegram_enabled") else "false"
+    values["has_smtp_password"] = bool(
+        form.get("smtp_password")
+        or (base["has_smtp_password"] and not form_bool(form, "clear_smtp_password"))
+    )
+    values["has_telegram_token"] = bool(
+        form.get("telegram_bot_token")
+        or (base["has_telegram_token"] and not form_bool(form, "clear_telegram_token"))
+    )
+    for toggle in TOGGLES:
+        values[toggle] = "true" if form_bool(form, toggle) else "false"
+    return values
+
+
 @router.get("/settings", response_class=HTMLResponse, name="settings_page")
 async def settings_view(request: Request, db: Session = Depends(get_db)):
     return render(
@@ -56,6 +89,7 @@ async def settings_save(request: Request, db: Session = Depends(get_db)):
     form = await request.form()
     verify_csrf(request, form)
     settings = get_settings()
+    submitted = _values_from_form(db, form)
     try:
         smtp_enabled = form_bool(form, "smtp_enabled")
         smtp_host = form_text(form, "smtp_host")
@@ -68,6 +102,11 @@ async def settings_save(request: Request, db: Session = Depends(get_db)):
             raise ValueError("SMTP port must be between 1 and 65535.")
         if smtp_mode not in {"starttls", "ssl", "plain"}:
             raise ValueError("Unknown SMTP security mode.")
+        if smtp_mode == "plain" and smtp_user:
+            raise ValueError(
+                "SMTP authentication requires STARTTLS or SSL/TLS; "
+                "plain mode may only be used without login."
+            )
         if smtp_enabled and (not smtp_host or not smtp_to or not (smtp_from or smtp_user)):
             raise ValueError("Enabled SMTP requires host, sender and recipients.")
 
@@ -125,9 +164,29 @@ async def settings_save(request: Request, db: Session = Depends(get_db)):
         appsettings.set_setting(db, "cache_quota_mb", str(quota))
         db.commit()
         flash(request, "Settings saved.")
+        if form.get("test_email") is not None:
+            try:
+                await send_test_email()
+                flash(request, "Test email sent.")
+            except Exception as exc:
+                flash(request, f"Test email failed: {exc}", "error")
+        if form.get("test_telegram") is not None:
+            try:
+                await send_test_telegram()
+                flash(request, "Test Telegram message sent.")
+            except Exception as exc:
+                flash(request, f"Test Telegram message failed: {exc}", "error")
+        return redirect_to(request, "/settings")
     except ValueError as exc:
-        flash(request, str(exc), "error")
-    return redirect_to(request, "/settings")
+        return render(
+            request,
+            "settings.html",
+            values=submitted,
+            toggles=TOGGLES,
+            tz=settings.tz,
+            error=str(exc),
+            status_code=400,
+        )
 
 
 @router.post("/settings/test-email", name="settings_test_email")

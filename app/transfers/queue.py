@@ -28,6 +28,7 @@ def _add(
     remote_path: str,
     wake: set[int],
 ) -> None:
+    now = utcnow()
     db.add(
         Transfer(
             snapshot_id=snapshot.id,
@@ -35,7 +36,8 @@ def _add(
             kind=kind,
             remote_path=remote_path,
             status="pending",
-            next_attempt_at=utcnow(),
+            next_attempt_at=now,
+            age_anchor=now,
         )
     )
     wake.add(destination.id)
@@ -109,16 +111,68 @@ def mark_superseded(db: Session, destination_id: int) -> int:
     return count
 
 
+def expire_due(db: Session, destination: Destination, now) -> int:
+    """Expire pending work before it is dispatched, not only after a failure."""
+    if destination.max_age_hours <= 0:
+        return 0
+    cutoff = now - timedelta(hours=destination.max_age_hours)
+    rows = db.query(Transfer).filter(
+        Transfer.destination_id == destination.id,
+        Transfer.status == "pending",
+        Transfer.age_anchor < cutoff,
+    )
+    count = rows.count()
+    rows.update(
+        {
+            Transfer.status: "expired",
+            Transfer.finished_at: now,
+            Transfer.claimed_at: None,
+            Transfer.error: "expired before dispatch (max age reached)",
+        },
+        synchronize_session=False,
+    )
+    return count
+
+
 def claim_batch(db: Session, destination: Destination, now) -> list[int]:
+    expire_due(db, destination, now)
     mark_superseded(db, destination.id)
-    ordering = case((Transfer.kind.in_(LATEST_KINDS), 1), else_=0)
-    transfers = db.scalars(
+    # autoflush is disabled: make supersession visible to the claim query.
+    db.flush()
+
+    conditions = [
+        Transfer.destination_id == destination.id,
+        Transfer.status == "pending",
+        or_(Transfer.next_attempt_at.is_(None), Transfer.next_attempt_at <= now),
+    ]
+
+    # Preserve archive FIFO across retries: while an older archive is in
+    # backoff, do not let a newer archive overtake it. Latest items may still
+    # proceed because they represent the current state of the camera.
+    blocking = db.scalars(
         select(Transfer)
         .where(
             Transfer.destination_id == destination.id,
             Transfer.status == "pending",
-            or_(Transfer.next_attempt_at.is_(None), Transfer.next_attempt_at <= now),
+            Transfer.kind.in_(ARCHIVE_KINDS),
+            Transfer.next_attempt_at.is_not(None),
+            Transfer.next_attempt_at > now,
         )
+        .order_by(Transfer.created_at, Transfer.id)
+        .limit(1)
+    ).first()
+    if blocking is not None:
+        conditions.append(
+            or_(
+                Transfer.kind.in_(LATEST_KINDS),
+                Transfer.created_at <= blocking.created_at,
+            )
+        )
+
+    ordering = case((Transfer.kind.in_(LATEST_KINDS), 1), else_=0)
+    transfers = db.scalars(
+        select(Transfer)
+        .where(*conditions)
         .order_by(ordering, Transfer.created_at, Transfer.id)
         .limit(max(1, destination.max_batch_size))
     ).all()
@@ -127,6 +181,7 @@ def claim_batch(db: Session, destination: Destination, now) -> list[int]:
         transfer.status = "in_progress"
         transfer.attempts += 1
         transfer.next_attempt_at = None
+        transfer.claimed_at = now
         ids.append(transfer.id)
     return ids
 
@@ -138,13 +193,14 @@ def backoff_seconds(attempts: int) -> int:
 
 
 def reschedule_transfer(db: Session, transfer: Transfer, destination: Destination, now) -> None:
+    transfer.claimed_at = None
     if transfer.attempts >= max(1, destination.max_attempts):
         transfer.status = "failed"
         transfer.finished_at = now
         return
     if destination.max_age_hours > 0:
-        age = now - transfer.created_at
-        if age > timedelta(hours=destination.max_age_hours):
+        anchor = transfer.age_anchor or transfer.created_at
+        if now - anchor > timedelta(hours=destination.max_age_hours):
             transfer.status = "expired"
             transfer.finished_at = now
             return
@@ -158,32 +214,76 @@ def reset_in_progress(db: Session) -> None:
         {
             Transfer.status: "pending",
             Transfer.next_attempt_at: now,
+            Transfer.claimed_at: None,
         },
         synchronize_session=False,
     )
     db.commit()
 
 
-def retry_failed_for_destination(db: Session, destination_id: int) -> int:
-    now = utcnow()
+def recover_stale_claims(db: Session, destination_id: int, now, timeout_seconds: int) -> int:
+    """Return claims to the queue if a worker died after committing the claim."""
+    cutoff = now - timedelta(seconds=max(60, timeout_seconds))
     rows = db.query(Transfer).filter(
         Transfer.destination_id == destination_id,
-        Transfer.status.in_(("failed", "expired")),
+        Transfer.status == "in_progress",
+        Transfer.claimed_at.is_not(None),
+        Transfer.claimed_at < cutoff,
     )
     count = rows.count()
     rows.update(
         {
             Transfer.status: "pending",
-            Transfer.attempts: 0,
-            # A manual retry gets a fresh max_age window.
-            Transfer.created_at: now,
             Transfer.next_attempt_at: now,
-            Transfer.finished_at: None,
-            Transfer.error: None,
+            Transfer.claimed_at: None,
+            Transfer.error: "recovered stale in-progress claim",
         },
         synchronize_session=False,
     )
     return count
+
+
+def retry_failed_for_destination(db: Session, destination_id: int) -> int:
+    now = utcnow()
+    rows = db.scalars(
+        select(Transfer)
+        .where(
+            Transfer.destination_id == destination_id,
+            Transfer.status.in_(("failed", "expired")),
+        )
+        .order_by(Transfer.created_at, Transfer.id)
+    ).all()
+    requeued = 0
+    for transfer in rows:
+        if transfer.kind in LATEST_KINDS:
+            newer = db.scalar(
+                select(Transfer.id)
+                .where(
+                    Transfer.destination_id == destination_id,
+                    Transfer.remote_path == transfer.remote_path,
+                    Transfer.id != transfer.id,
+                    Transfer.status.in_(("ok", "pending", "in_progress")),
+                    Transfer.created_at > transfer.created_at,
+                )
+                .limit(1)
+            )
+            if newer is not None:
+                transfer.status = "superseded"
+                transfer.finished_at = now
+                transfer.claimed_at = None
+                transfer.error = "not retried: a newer version exists"
+                continue
+
+        transfer.status = "pending"
+        transfer.attempts = 0
+        # Keep created_at for FIFO ordering; give the retry a fresh age window.
+        transfer.age_anchor = now
+        transfer.next_attempt_at = now
+        transfer.claimed_at = None
+        transfer.finished_at = None
+        transfer.error = None
+        requeued += 1
+    return requeued
 
 
 def queue_counts(db: Session) -> dict[str, int]:

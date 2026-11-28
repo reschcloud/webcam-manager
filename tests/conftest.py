@@ -15,6 +15,7 @@ os.environ["WCM_SCHEDULER_ENABLED"] = "false"
 os.environ["WCM_TLS_MODE"] = "off"
 os.environ["WCM_TZ"] = "UTC"
 os.environ["WCM_LOG_LEVEL"] = "WARNING"
+os.environ["WCM_ALLOW_INSECURE_DEFAULTS"] = "true"
 
 import pytest  # noqa: E402
 

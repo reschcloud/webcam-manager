@@ -16,9 +16,10 @@ RUN apt-get update \
 
 WORKDIR /app
 
-COPY pyproject.toml README.md alembic.ini ./
+COPY pyproject.toml README.md alembic.ini LICENSE ./
 COPY app ./app
-RUN pip install .
+RUN pip install . \
+    && rm -rf /app/build /app/*.egg-info
 
 COPY scripts ./scripts
 RUN chmod +x scripts/*.sh \

@@ -19,7 +19,7 @@ python3 -m venv .venv && .venv/bin/pip install -e '.[dev]'
 
 # local dev server (no TLS, no scheduler)
 WCM_DATA_DIR=./data WCM_SECRET_KEY=dev-secret WCM_COOKIE_SECURE=false \
-WCM_TLS_MODE=off WCM_SCHEDULER_ENABLED=false \
+WCM_TLS_MODE=off WCM_SCHEDULER_ENABLED=false WCM_ALLOW_INSECURE_DEFAULTS=true \
 .venv/bin/uvicorn app.main:app --reload --port 8000
 
 # migrations
@@ -54,6 +54,13 @@ docker compose up -d --build
 
 - **Exactly one Uvicorn worker.** APScheduler runs in-process; multiple workers would
   duplicate captures and uploads.
+- **Startup fails closed** on default/short secrets or the default admin password;
+  `WCM_ALLOW_INSECURE_DEFAULTS=true` is development-only. Sessions carry
+  `WCM_SESSION_VERSION`; bump it to invalidate all sessions.
+- **Never log request URLs or tokens.** `app/logging_utils.py` redacts query values and
+  Telegram bot tokens; keep `httpx`/`httpcore` at WARNING.
+- **Camera redirects are same-origin only** and cannot downgrade HTTPS→HTTP.
+- **SSH host keys are strict by default**; TOFU is an explicit per-destination opt-out.
 - **No network I/O inside a DB transaction.** Load detached runtime/config data, close
   the session, fetch/upload, then record results in a short transaction.
 - **Filenames come from `slot_at`, not fetch completion.** Fallback images must use the
@@ -62,8 +69,16 @@ docker compose up -d --build
   Archive transfers are delivered in order. One connection per destination per batch.
 - **Local files are kept** while a transfer is pending and when a transfer is
   `failed`/`expired` (manual retry), not only when `keep_local_after_upload` is set.
-- **Interval-mode destinations** ignore `wake_destinations()`; only immediate-mode
-  destinations are woken. Use `wake_destinations(..., force=True)` for explicit retries.
+  Payloads are unlinked only after terminal transfer state is committed.
+- **Payload paths are collision-safe.** The rendered template is used normally, but a
+  short suffix is added when an existing file would be overwritten.
+- **`age_anchor` is the expiry clock; `created_at` is the FIFO order.** Manual retries
+  reset the former only. `claimed_at` recovers stranded `in_progress` rows.
+- **Update takes a full `data/` archive** after stopping the container; rollback
+  restores DB, payloads and `.env`. Do not replace this with an online DB-only copy.
+- **Interval-mode destinations** are normally timer-driven; a newly created worker
+  gets one immediate wake-up. Use `wake_destinations(..., force=True)` for explicit
+  retries.
 - **Secrets** are Fernet-encrypted with an HKDF key from `WCM_SECRET_KEY`. Changing the
   key without `WCM_SECRET_KEY_PREVIOUS` makes stored credentials unreadable. Never render
   stored secrets in forms; blank input means "keep".

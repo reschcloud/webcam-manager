@@ -3,6 +3,7 @@ from __future__ import annotations
 import time
 from dataclasses import dataclass
 from typing import Any
+from urllib.parse import urljoin, urlsplit
 
 import httpx
 
@@ -84,6 +85,13 @@ def auth_kwargs(runtime: CameraRuntime, settings: Settings) -> dict[str, Any]:
     return kwargs
 
 
+def _origin(url: str) -> tuple[str, str, int]:
+    parts = urlsplit(url)
+    scheme = parts.scheme.lower()
+    port = parts.port or (443 if scheme == "https" else 80)
+    return scheme, (parts.hostname or "").lower(), port
+
+
 async def fetch_snapshot(
     runtime: CameraRuntime,
     settings: Settings,
@@ -93,51 +101,103 @@ async def fetch_snapshot(
     try:
         kwargs = auth_kwargs(runtime, settings)
         timeout = httpx.Timeout(max(1, runtime.timeout_seconds))
+        current_url = runtime.url
         async with httpx.AsyncClient(
             verify=bool(runtime.verify_tls),
             timeout=timeout,
-            follow_redirects=True,
+            follow_redirects=False,
             transport=transport,
             headers={"User-Agent": USER_AGENT},
         ) as client:
-            async with client.stream("GET", runtime.url, **kwargs) as response:
-                status = response.status_code
-                if status >= 400:
-                    return FetchResult(
-                        False,
-                        error=f"HTTP {status} {response.reason_phrase}".strip(),
-                        status_code=status,
-                        duration_ms=_elapsed(started),
-                    )
-                declared = response.headers.get("content-length")
-                if declared and declared.isdigit() and int(declared) > settings.max_download_bytes:
-                    return FetchResult(
-                        False,
-                        error=f"response exceeds {settings.max_download_bytes} bytes",
-                        status_code=status,
-                        duration_ms=_elapsed(started),
-                    )
-                chunks: list[bytes] = []
-                total = 0
-                async for chunk in response.aiter_bytes():
-                    total += len(chunk)
-                    if total > settings.max_download_bytes:
+            for _ in range(6):
+                async with client.stream("GET", current_url, **kwargs) as response:
+                    status = response.status_code
+                    if status in {301, 302, 303, 307, 308}:
+                        location = response.headers.get("location")
+                        if not location:
+                            return FetchResult(
+                                False,
+                                error=f"HTTP {status} redirect without Location",
+                                status_code=status,
+                                duration_ms=_elapsed(started),
+                            )
+                        target = urljoin(current_url, location)
+                        target_parts = urlsplit(target)
+                        if target_parts.scheme not in {"http", "https"}:
+                            return FetchResult(
+                                False,
+                                error="redirect to a non-HTTP URL refused",
+                                status_code=status,
+                                duration_ms=_elapsed(started),
+                            )
+                        if (
+                            urlsplit(runtime.url).scheme.lower() == "https"
+                            and target_parts.scheme.lower() == "http"
+                        ):
+                            return FetchResult(
+                                False,
+                                error="HTTPS-to-HTTP redirect refused",
+                                status_code=status,
+                                duration_ms=_elapsed(started),
+                            )
+                        if _origin(target) != _origin(runtime.url):
+                            return FetchResult(
+                                False,
+                                error="cross-origin redirect refused to protect credentials",
+                                status_code=status,
+                                duration_ms=_elapsed(started),
+                            )
+                        current_url = target
+                        continue
+
+                    if status >= 400:
+                        return FetchResult(
+                            False,
+                            error=f"HTTP {status} {response.reason_phrase}".strip(),
+                            status_code=status,
+                            duration_ms=_elapsed(started),
+                        )
+                    declared = response.headers.get("content-length")
+                    if (
+                        declared
+                        and declared.isdigit()
+                        and int(declared) > settings.max_download_bytes
+                    ):
                         return FetchResult(
                             False,
                             error=f"response exceeds {settings.max_download_bytes} bytes",
                             status_code=status,
                             duration_ms=_elapsed(started),
                         )
-                    chunks.append(chunk)
-        data = b"".join(chunks)
-        if not data:
-            return FetchResult(
-                False,
-                error="empty response body",
-                status_code=status,
-                duration_ms=_elapsed(started),
-            )
-        return FetchResult(True, data=data, status_code=status, duration_ms=_elapsed(started))
+                    chunks: list[bytes] = []
+                    total = 0
+                    async for chunk in response.aiter_bytes():
+                        total += len(chunk)
+                        if total > settings.max_download_bytes:
+                            return FetchResult(
+                                False,
+                                error=f"response exceeds {settings.max_download_bytes} bytes",
+                                status_code=status,
+                                duration_ms=_elapsed(started),
+                            )
+                        chunks.append(chunk)
+
+                data = b"".join(chunks)
+                if not data:
+                    return FetchResult(
+                        False,
+                        error="empty response body",
+                        status_code=status,
+                        duration_ms=_elapsed(started),
+                    )
+                return FetchResult(
+                    True, data=data, status_code=status, duration_ms=_elapsed(started)
+                )
+        return FetchResult(
+            False,
+            error="too many redirects",
+            duration_ms=_elapsed(started),
+        )
     except (httpx.HTTPError, httpx.InvalidURL, ValueError) as exc:
         return FetchResult(
             False,

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+umask 077
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SOURCE_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 TARGET="${1:-}"
@@ -53,12 +54,15 @@ if [ ! -f .env ]; then
     sed -i "s|^WCM_ADMIN_PASSWORD=.*|WCM_ADMIN_PASSWORD=${NEW_PASSWORD}|" .env
     sed -i "s|^WCM_TZ=.*|WCM_TZ=${tz}|" .env
     sed -i "s|^WCM_CERT_HOST=.*|WCM_CERT_HOST=${host}|" .env
+    chmod 600 .env
     echo "Created .env with random secrets."
 else
+    chmod 600 .env
     echo "Keeping existing .env."
 fi
 
 mkdir -p data certs
+chmod 700 data certs
 if [ ! -s certs/server.crt ] || [ ! -s certs/server.key ]; then
     ./scripts/gen-certs.sh certs "${WCM_CERT_HOST:-localhost}"
 fi
@@ -85,8 +89,8 @@ echo "Webcam Manager is running: https://localhost:${port}/"
 admin_user="$(grep '^WCM_ADMIN_USER=' .env 2>/dev/null | cut -d= -f2- || true)"
 echo "Admin user: ${admin_user:-admin}"
 if [ -n "$NEW_PASSWORD" ]; then
-    echo "Generated admin password: ${NEW_PASSWORD}"
-    echo "Store it now; it is not printed again."
+    echo "Admin password: stored in .env (WCM_ADMIN_PASSWORD, mode 0600)."
+    echo "Read it with: grep '^WCM_ADMIN_PASSWORD=' .env"
 else
     echo "Admin password: see WCM_ADMIN_PASSWORD in .env"
 fi

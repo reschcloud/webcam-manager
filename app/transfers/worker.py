@@ -65,8 +65,14 @@ class TransferWorker:
         self.destination_id = destination_id
         self.wake = asyncio.Event()
         self._stop = asyncio.Event()
+        self._closing = False
+
+    @property
+    def closing(self) -> bool:
+        return self._closing
 
     def stop(self) -> None:
+        self._closing = True
         self._stop.set()
         self.wake.set()
 
@@ -91,13 +97,21 @@ class TransferWorker:
                     # one connection.
                     await asyncio.sleep(3)
                 try:
-                    await self.process_batch(settings)
+                    # Drain a bounded number of full batches so a healthy
+                    # interval destination can catch up without starving others.
+                    for _ in range(5):
+                        processed = await self.process_batch(settings)
+                        if processed == 0 or self._stop.is_set():
+                            break
+                        if self.wake.is_set():
+                            self.wake.clear()
                 except asyncio.CancelledError:
                     raise
                 except Exception:
                     log.exception("transfer worker %s failed", self.destination_id)
         finally:
-            _workers.pop(self.destination_id, None)
+            if _workers.get(self.destination_id) is self:
+                _workers.pop(self.destination_id, None)
             log.info("transfer worker for destination %s stopped", self.destination_id)
 
     def _interval(self, settings: Settings) -> tuple[int, bool]:
@@ -109,7 +123,7 @@ class TransferWorker:
                 return max(10, destination.upload_interval_seconds), False
             return 300, True
 
-    async def process_batch(self, settings: Settings) -> None:
+    async def process_batch(self, settings: Settings) -> int:
         global _semaphore
         if _semaphore is None:
             _semaphore = asyncio.Semaphore(max(1, settings.max_upload_concurrency))
@@ -118,12 +132,16 @@ class TransferWorker:
             with SessionLocal() as db:
                 destination = db.get(Destination, self.destination_id)
                 if destination is None or not destination.enabled:
-                    return
+                    return 0
+                if queue.recover_stale_claims(
+                    db, destination.id, now, settings.claim_timeout_seconds
+                ):
+                    db.commit()
                 runtime = runtime_from_destination(destination, settings)
                 ids = queue.claim_batch(db, destination, now)
                 if not ids:
                     db.commit()
-                    return
+                    return 0
                 rows = db.execute(
                     select(Transfer, Snapshot, Camera)
                     .join(Snapshot, Transfer.snapshot_id == Snapshot.id)
@@ -158,17 +176,28 @@ class TransferWorker:
                     )
                 )
             if not items:
-                return
+                return 0
 
             try:
                 client = await asyncio.to_thread(open_remote_client, runtime, 30)
             except Exception as exc:
                 await self._handle_open_failure(items, runtime, redact_text(str(exc)), settings)
-                return
+                return len(items)
 
             results: list[ItemResult] = []
             placeholders: dict[tuple[int, datetime], bytes] = {}
+            archive_blocked = False
             for item in items:
+                if archive_blocked:
+                    results.append(
+                        ItemResult(
+                            transfer_id=item.transfer_id,
+                            snapshot_id=item.snapshot_id,
+                            success=False,
+                            error="not attempted: an older archive upload failed",
+                        )
+                    )
+                    continue
                 started = time.perf_counter()
                 try:
                     data = await asyncio.to_thread(_payload_for, item, settings, placeholders)
@@ -197,6 +226,8 @@ class TransferWorker:
                             permanent=True,
                         )
                     )
+                    if item.kind in queue.ARCHIVE_KINDS:
+                        archive_blocked = True
                 except Exception as exc:
                     results.append(
                         ItemResult(
@@ -207,12 +238,15 @@ class TransferWorker:
                             duration_ms=int((time.perf_counter() - started) * 1000),
                         )
                     )
+                    if item.kind in queue.ARCHIVE_KINDS:
+                        archive_blocked = True
             fingerprint = client.fingerprint
             try:
                 await asyncio.to_thread(client.close)
             except Exception:
                 pass
             await self._record_results(results, runtime, fingerprint, settings)
+            return len(items)
 
     async def _handle_open_failure(
         self,
@@ -289,6 +323,7 @@ class TransferWorker:
                 if result.success:
                     transfer.status = "ok"
                     transfer.finished_at = now
+                    transfer.claimed_at = None
                     transfer.size_bytes = result.size_bytes
                     transfer.duration_ms = result.duration_ms
                     transfer.error = None
@@ -301,6 +336,7 @@ class TransferWorker:
                     if result.permanent:
                         transfer.status = "failed"
                         transfer.finished_at = now
+                        transfer.claimed_at = None
                     else:
                         queue.reschedule_transfer(db, transfer, destination, now)
                         any_network_failure = True
@@ -358,10 +394,16 @@ class TransferWorker:
                 db.flush()
                 event_ids.append(event.id)
 
-            for snapshot_id in {result.snapshot_id for result in results if result.success}:
-                _maybe_delete_local(db, settings, snapshot_id)
-
+            snapshot_ids = {result.snapshot_id for result in results if result.success}
             db.commit()
+
+        # Terminal transfer states are now committed. Only after that is it safe
+        # to unlink cached payloads; a crash here leaves an orphan for cleanup,
+        # never an in-progress transfer pointing at a missing file.
+        for snapshot_id in snapshot_ids:
+            with SessionLocal() as cleanup_db:
+                _maybe_delete_local(cleanup_db, settings, snapshot_id)
+                cleanup_db.commit()
 
         if event_ids:
             from ..notify import notify_event
@@ -464,27 +506,35 @@ def _maybe_delete_local(db, settings: Settings, snapshot_id: int) -> None:
     snapshot.local_path = None
 
 
-def ensure_worker(destination_id: int) -> None:
+def ensure_worker(destination_id: int) -> bool:
     if _settings is None:
-        return
-    if destination_id in _workers:
-        return
+        return False
+    existing = _workers.get(destination_id)
+    if existing is not None and not existing.closing:
+        return False
     worker = TransferWorker(destination_id)
     _workers[destination_id] = worker
     task = asyncio.create_task(worker.run())
     _tasks.add(task)
     task.add_done_callback(_tasks.discard)
+    return True
 
 
 def wake_destinations(destination_ids: set[int] | list[int], *, force: bool = False) -> None:
     for destination_id in destination_ids:
-        if not force:
-            with SessionLocal() as db:
-                destination = db.get(Destination, destination_id)
-                if destination is not None and destination.upload_mode == "interval":
-                    # Interval destinations are processed by their timer only.
-                    continue
-        ensure_worker(destination_id)
+        mode = "immediate"
+        with SessionLocal() as db:
+            destination = db.get(Destination, destination_id)
+            if destination is None or not destination.enabled:
+                continue
+            mode = destination.upload_mode
+        # Ensure the worker exists even for interval destinations, so a worker
+        # that exited is recreated without waiting for a restart. A freshly
+        # created interval worker gets one immediate wake-up for the backlog.
+        created = ensure_worker(destination_id)
+        if mode == "interval" and not force and not created:
+            # Interval destinations are otherwise processed by their timer only.
+            continue
         worker = _workers.get(destination_id)
         if worker is not None:
             worker.wake.set()

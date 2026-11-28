@@ -37,9 +37,11 @@
 
 <main class="container">
   {% for message in flashes %}
-    <div class="flash {{ message.category }}">{{ message.message }}</div>
+    <div class="flash {{ message.category }}"
+         role="{{ 'alert' if message.category in ['error', 'warn'] else 'status' }}"
+         tabindex="-1">{{ message.message }}</div>
   {% endfor %}
-  {% if error %}<div class="flash error">{{ error }}</div>{% endif %}
+  {% if error %}<div class="flash error" role="alert" tabindex="-1">{{ error }}</div>{% endif %}
   {% block content %}{% endblock %}
 </main>
 

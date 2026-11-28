@@ -55,7 +55,7 @@ def _form_new() -> dict:
         "base_dir": "/",
         "passive": True,
         "verify_tls": True,
-        "strict_host_key": False,
+        "strict_host_key": True,
         "atomic_upload": True,
         "upload_mode": "immediate",
         "upload_interval_seconds": 300,
@@ -228,6 +228,29 @@ def _apply(destination: Destination, data: dict) -> None:
         destination.key_passphrase_enc = encrypt(settings, data["key_passphrase"])
 
 
+def _recent_transfers(db: Session, destination_id: int, limit: int = 20):
+    return db.execute(
+        select(Transfer, Snapshot, Camera)
+        .join(Snapshot, Transfer.snapshot_id == Snapshot.id)
+        .join(Camera, Snapshot.camera_id == Camera.id)
+        .where(Transfer.destination_id == destination_id)
+        .order_by(Transfer.created_at.desc())
+        .limit(limit)
+    ).all()
+
+
+async def _run_destination_test(destination: Destination, db: Session) -> str:
+    settings = get_settings()
+    runtime = runtime_from_destination(destination, settings)
+    payload = make_placeholder("connection test", localize(utcnow(), settings.zone))
+    fingerprint = await asyncio.to_thread(test_remote, runtime, payload)
+    if fingerprint and fingerprint != destination.host_key_fingerprint:
+        destination.host_key_fingerprint = fingerprint
+        db.commit()
+    extra = f" Pinned host key: {fingerprint}." if fingerprint else ""
+    return f"Connection to '{destination.name}' succeeded.{extra}"
+
+
 @router.get("/destinations", response_class=HTMLResponse, name="destinations")
 async def destinations_view(request: Request, db: Session = Depends(get_db)):
     destinations = db.scalars(select(Destination).order_by(Destination.name)).all()
@@ -253,6 +276,12 @@ async def destination_create(request: Request, db: Session = Depends(get_db)):
         db.commit()
         sync_destination(destination.id, destination.enabled)
         flash(request, f"Destination '{destination.name}' created.")
+        if form.get("save_and_test") is not None:
+            try:
+                flash(request, await _run_destination_test(destination, db))
+            except Exception as exc:
+                flash(request, f"Connection test failed: {exc}", "error")
+            return redirect_to(request, f"/destinations/{destination.id}/edit")
         return redirect_to(request, "/destinations")
     except ValueError as exc:
         return render(
@@ -272,20 +301,12 @@ async def destination_edit(destination_id: int, request: Request, db: Session = 
     destination = db.get(Destination, destination_id)
     if destination is None:
         raise HTTPException(404, "Destination not found")
-    transfers = db.execute(
-        select(Transfer, Snapshot, Camera)
-        .join(Snapshot, Transfer.snapshot_id == Snapshot.id)
-        .join(Camera, Snapshot.camera_id == Camera.id)
-        .where(Transfer.destination_id == destination.id)
-        .order_by(Transfer.created_at.desc())
-        .limit(20)
-    ).all()
     return render(
         request,
         "destination_form.html",
         form=_form_from_destination(destination),
         destination=destination,
-        transfers=transfers,
+        transfers=_recent_transfers(db, destination.id),
     )
 
 
@@ -307,6 +328,12 @@ async def destination_update(destination_id: int, request: Request, db: Session 
         db.commit()
         sync_destination(destination.id, destination.enabled)
         flash(request, f"Destination '{destination.name}' updated.")
+        if form.get("save_and_test") is not None:
+            try:
+                flash(request, await _run_destination_test(destination, db))
+            except Exception as exc:
+                flash(request, f"Connection test failed: {exc}", "error")
+            return redirect_to(request, f"/destinations/{destination.id}/edit")
         return redirect_to(request, "/destinations")
     except ValueError as exc:
         return render(
@@ -314,7 +341,7 @@ async def destination_update(destination_id: int, request: Request, db: Session 
             "destination_form.html",
             form=data,
             destination=destination,
-            transfers=[],
+            transfers=_recent_transfers(db, destination.id),
             error=str(exc),
             status_code=400,
         )
@@ -342,16 +369,8 @@ async def destination_test(destination_id: int, request: Request, db: Session = 
     destination = db.get(Destination, destination_id)
     if destination is None:
         raise HTTPException(404, "Destination not found")
-    settings = get_settings()
     try:
-        runtime = runtime_from_destination(destination, settings)
-        payload = make_placeholder("connection test", localize(utcnow(), settings.zone))
-        fingerprint = await asyncio.to_thread(test_remote, runtime, payload)
-        if fingerprint and fingerprint != destination.host_key_fingerprint:
-            destination.host_key_fingerprint = fingerprint
-            db.commit()
-        extra = f" Pinned host key: {fingerprint}." if fingerprint else ""
-        flash(request, f"Connection to '{destination.name}' succeeded.{extra}")
+        flash(request, await _run_destination_test(destination, db))
     except Exception as exc:
         flash(request, f"Connection test failed: {exc}", "error")
     return redirect_to(request, f"/destinations/{destination.id}/edit")

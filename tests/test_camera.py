@@ -141,6 +141,47 @@ async def test_fetch_size_limit():
     assert "exceeds" in result.error
 
 
+async def test_same_origin_redirect_is_followed():
+    jpeg = make_placeholder("cam", datetime(2026, 1, 1))
+    calls = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(str(request.url))
+        if request.url.path == "/start":
+            return httpx.Response(302, headers={"location": "/final"})
+        return httpx.Response(200, content=jpeg, headers={"content-type": "image/jpeg"})
+
+    result = await fetch_snapshot(
+        runtime(url="http://camera.local/start"),
+        FakeSettings(),
+        transport=httpx.MockTransport(handler),
+    )
+    assert result.ok
+    assert calls == ["http://camera.local/start", "http://camera.local/final"]
+
+
+async def test_cross_origin_redirect_is_refused():
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(302, headers={"location": "http://other.local/snap.jpg"})
+
+    result = await fetch_snapshot(runtime(), FakeSettings(), transport=httpx.MockTransport(handler))
+    assert not result.ok
+    assert "cross-origin" in result.error
+
+
+async def test_https_to_http_redirect_is_refused():
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(302, headers={"location": "http://camera.local/final"})
+
+    result = await fetch_snapshot(
+        runtime(url="https://camera.local/start"),
+        FakeSettings(),
+        transport=httpx.MockTransport(handler),
+    )
+    assert not result.ok
+    assert "HTTPS-to-HTTP" in result.error
+
+
 async def test_fetch_connection_error_is_redacted():
     transport = httpx.MockTransport(
         lambda request: (_ for _ in ()).throw(httpx.ConnectError("boom"))
