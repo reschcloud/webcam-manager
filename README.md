@@ -297,7 +297,7 @@ GitHub release from `docs/release-notes/<version>.md` and publishes a multi-arch
 image to GHCR (`ghcr.io/reschcloud/webcam-manager`).
 
 ```bash
-./scripts/release.sh 0.1.0
+./scripts/release.sh <major.minor.patch>
 ```
 
 The script requires a clean worktree and an existing release notes file, updates the
@@ -306,4 +306,8 @@ annotated tag and pushes it.
 
 ## License
 
-MIT, see [`LICENSE`](LICENSE).
+GNU Affero General Public License v3.0 only (`AGPL-3.0-only`), see
+[`LICENSE`](LICENSE). Because Webcam Manager is a network service, AGPL section 13
+applies: users interacting with it over a network must be able to obtain the
+corresponding source. The source is published at
+<https://github.com/reschcloud/webcam-manager>.

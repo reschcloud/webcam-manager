@@ -31,7 +31,7 @@ docker compose up -d --build
 ./scripts/smoke-test.sh
 
 # release (clean tree, notes file docs/release-notes/<version>.md)
-./scripts/release.sh 0.1.0
+./scripts/release.sh <major.minor.patch>
 ```
 
 - Run a single test: `.venv/bin/pytest tests/test_pipeline.py::test_failure_marks_offline_and_queues_fallback -q`.

@@ -33,6 +33,13 @@ def runtime(**overrides) -> CameraRuntime:
     return CameraRuntime(**values)
 
 
+def test_user_agent_tracks_package_version():
+    from app import __version__
+    from app.camera import USER_AGENT
+
+    assert USER_AGENT == f"webcam-manager/{__version__}"
+
+
 def test_basic_auth_uses_httpx_auth():
     from app.crypto import encrypt_with_keys
 

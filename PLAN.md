@@ -35,7 +35,7 @@ reverse proxy is the recommended production setup.
 | Worker model | Exactly one Uvicorn worker per container. |
 | Retention | Snapshot files 30 days, raw snapshot/transfer rows 30 days, events 90 days, hourly stats 400 days. `0` disables. Optional total cache quota. |
 | UI language | English. |
-| License | MIT (placeholder until the owner decides). |
+| License | AGPL-3.0-only. |
 
 ## 3. Technology
 
@@ -359,6 +359,7 @@ Written in phase 0 from this plan; updated whenever a decision changes.
 14. `0014-testing-and-ci.md`
 15. `0015-calm-dashboard-visual-language.md`
 16. `0016-release-tags-and-ghcr-images.md`
+17. `0017-agpl-3-0-only-license.md`
 
 Format: status, context, decision, consequences, alternatives considered.
 
@@ -427,7 +428,7 @@ Tests are written **with each phase**, not at the end.
 6. **Packaging** – [x] Dockerfile, compose, entrypoint, TLS modes, install script,
    tag-based update, rollback, backup and smoke test. Fresh install, update to a tag
    and rollback were exercised in a temporary checkout.
-7. **Documentation + hardening** – [x] README, AGENTS.md, 16 ADRs, smoke test,
+7. **Documentation + hardening** – [x] README, AGENTS.md, 17 ADRs, smoke test,
    retention/quota implementation. The 24 h load test with 20 cameras was not run.
 
 ## 19. Acceptance criteria
@@ -479,7 +480,7 @@ export/import, Prometheus `/metrics`, daily digest notifications, image overlays
 
 ## 22. Implementation status and deviations (0.1)
 
-Verified: 69 tests plus 3 opt-in protocol tests, Ruff, Pyright, `alembic check`, Docker
+Verified: 70 tests plus 3 opt-in protocol tests, Ruff, Pyright, `alembic check`, Docker
 build, healthy container, login/dashboard, SFTP/SCP/FTPS transfers, install, backup,
 update and rollback scripts.
 

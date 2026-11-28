@@ -6,11 +6,12 @@ from typing import Any
 
 import httpx
 
+from . import __version__
 from .config import Settings
 from .crypto import decrypt
 from .util import redact_text
 
-USER_AGENT = "webcam-manager/0.1.0"
+USER_AGENT = f"webcam-manager/{__version__}"
 
 
 @dataclass(frozen=True, slots=True)
