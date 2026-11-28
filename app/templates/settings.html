@@ -1,0 +1,116 @@
+{% extends "base.html" %}
+{% block title %}Settings · Webcam Manager{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h1>Settings</h1>
+  <span class="muted">Times are stored in UTC; filenames use {{ tz }}.</span>
+</div>
+
+<form method="post" action="{{ root }}/settings">
+  <input type="hidden" name="_csrf" value="{{ csrf }}">
+
+  <section class="card">
+    <h2>Email notifications</h2>
+    <label class="check"><input type="checkbox" name="smtp_enabled" {% if values.smtp_enabled == 'true' %}checked{% endif %}>
+      enable email notifications</label>
+    <div class="grid three">
+      <label>SMTP host
+        <input name="smtp_host" value="{{ values.smtp_host }}">
+      </label>
+      <label>Port
+        <input type="number" name="smtp_port" min="1" max="65535" value="{{ values.smtp_port or 587 }}">
+      </label>
+      <label>Security
+        <select name="smtp_mode">
+          {% for value, label in [('starttls','STARTTLS'), ('ssl','SSL/TLS'), ('plain','Plain')] %}
+            <option value="{{ value }}" {% if values.smtp_mode == value %}selected{% endif %}>{{ label }}</option>
+          {% endfor %}
+        </select>
+      </label>
+    </div>
+    <div class="grid three">
+      <label>Username
+        <input name="smtp_user" value="{{ values.smtp_user }}" autocomplete="off">
+      </label>
+      <label>Password
+        <input type="password" name="smtp_password" autocomplete="new-password"
+               placeholder="{{ 'leave blank to keep current' if values.has_smtp_password else '' }}">
+      </label>
+      <label>From address
+        <input name="smtp_from" value="{{ values.smtp_from }}" placeholder="webcam@example.com">
+      </label>
+    </div>
+    <label>Recipients (comma separated)
+      <input name="smtp_to" value="{{ values.smtp_to }}" placeholder="ops@example.com">
+    </label>
+    {% if values.has_smtp_password %}
+      <label class="check"><input type="checkbox" name="clear_smtp_password"> clear stored SMTP password</label>
+    {% endif %}
+  </section>
+
+  <section class="card">
+    <h2>Telegram notifications</h2>
+    <label class="check"><input type="checkbox" name="telegram_enabled" {% if values.telegram_enabled == 'true' %}checked{% endif %}>
+      enable Telegram notifications</label>
+    <div class="grid two">
+      <label>Bot token
+        <input type="password" name="telegram_bot_token" autocomplete="off"
+               placeholder="{{ 'leave blank to keep current' if values.has_telegram_token else '123456:ABC...' }}">
+      </label>
+      <label>Chat IDs (comma separated)
+        <input name="telegram_chat_ids" value="{{ values.telegram_chat_ids }}">
+      </label>
+    </div>
+    {% if values.has_telegram_token %}
+      <label class="check"><input type="checkbox" name="clear_telegram_token"> clear stored bot token</label>
+    {% endif %}
+  </section>
+
+  <section class="card">
+    <h2>Notification triggers</h2>
+    <div class="grid three">
+      {% for toggle in toggles %}
+        <label class="check"><input type="checkbox" name="{{ toggle }}" {% if values[toggle] == 'true' %}checked{% endif %}>
+          {{ toggle.replace('notify_', '').replace('_', ' ') }}</label>
+      {% endfor %}
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>Retention and cache</h2>
+    <div class="grid three">
+      <label>Snapshot files and raw rows (days, 0 = keep)
+        <input type="number" name="snapshot_retention_days" min="0" max="3650" value="{{ values.snapshot_retention_days or 30 }}">
+      </label>
+      <label>Events (days, 0 = keep)
+        <input type="number" name="event_retention_days" min="0" max="3650" value="{{ values.event_retention_days or 90 }}">
+      </label>
+      <label>Hourly statistics (days, 0 = keep)
+        <input type="number" name="stats_retention_days" min="0" max="3650" value="{{ values.stats_retention_days or 400 }}">
+      </label>
+    </div>
+    <label>Cache quota (MB, 0 = unlimited)
+      <input type="number" name="cache_quota_mb" min="0" value="{{ values.cache_quota_mb or 0 }}">
+    </label>
+    <p class="hint">Files referenced by pending uploads are never deleted. Statistics survive raw-row cleanup because they are aggregated hourly.</p>
+  </section>
+
+  <div class="form-actions">
+    <button class="btn primary" type="submit">Save settings</button>
+  </div>
+</form>
+
+<section class="card">
+  <h2>Test notifications</h2>
+  <div class="actions">
+    <form method="post" action="{{ root }}/settings/test-email">
+      <input type="hidden" name="_csrf" value="{{ csrf }}">
+      <button class="btn" type="submit">Send test email</button>
+    </form>
+    <form method="post" action="{{ root }}/settings/test-telegram">
+      <input type="hidden" name="_csrf" value="{{ csrf }}">
+      <button class="btn" type="submit">Send test Telegram message</button>
+    </form>
+  </div>
+</section>
+{% endblock %}

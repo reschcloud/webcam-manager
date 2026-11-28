@@ -1,0 +1,141 @@
+from __future__ import annotations
+
+import posixpath
+from datetime import UTC, date, datetime, time
+from pathlib import PurePosixPath
+from typing import Any
+from zoneinfo import ZoneInfo
+
+from .util import render_template, safe_relative_path, slugify
+
+
+def parse_hhmm(value: str | None) -> time | None:
+    if not value:
+        return None
+    try:
+        hour, minute = value.split(":", 1)
+        return time(int(hour), int(minute))
+    except (ValueError, TypeError):
+        return None
+
+
+def is_active(camera: Any, now_utc: datetime, zone: ZoneInfo) -> bool:
+    start = parse_hhmm(camera.active_from)
+    end = parse_hhmm(camera.active_until)
+    if start is None or end is None or start == end:
+        return True
+    local = now_utc.replace(tzinfo=UTC).astimezone(zone).time()
+    if start < end:
+        return start <= local < end
+    return local >= start or local < end
+
+
+def slot_for(now_utc: datetime, interval_seconds: int, offset_seconds: int = 0) -> datetime:
+    """Wall-clock aligned slot in naive UTC."""
+    interval = max(10, int(interval_seconds))
+    offset = int(offset_seconds) % interval
+    epoch = int(now_utc.replace(tzinfo=UTC).timestamp())
+    slot = ((epoch - offset) // interval) * interval + offset
+    return datetime.fromtimestamp(slot, tz=UTC).replace(tzinfo=None)
+
+
+def localize(slot_utc: datetime, zone: ZoneInfo) -> datetime:
+    return slot_utc.replace(tzinfo=UTC).astimezone(zone)
+
+
+def template_context(
+    camera: Any,
+    slot_utc: datetime,
+    zone: ZoneInfo,
+    destination: Any | None = None,
+) -> dict[str, Any]:
+    local = localize(slot_utc, zone)
+    return {
+        "camera": camera.name,
+        "camera_slug": slugify(camera.name),
+        "destination": destination.name if destination else "",
+        "destination_slug": slugify(destination.name) if destination else "",
+        "timestamp": local,
+        "utc": slot_utc,
+        "date": local.date() if isinstance(local, datetime) else date.today(),
+        "time": local.time(),
+        "ext": "jpg",
+    }
+
+
+def render_local_relative(camera: Any, slot_utc: datetime, zone: ZoneInfo) -> str:
+    context = template_context(camera, slot_utc, zone)
+    rendered = render_template(
+        camera.local_filename_template, context, what="local filename template"
+    )
+    relative = safe_relative_path(rendered)
+    if PurePosixPath(relative).suffix == "":
+        relative += ".jpg"
+    return relative
+
+
+def _render_remote_filename(template: str, context: dict[str, Any], what: str) -> str:
+    rendered = render_template(template, context, what=what).replace("\\", "/")
+    if PurePosixPath(rendered).name != rendered or rendered in {".", ".."}:
+        raise ValueError(f"{what} must render a plain filename, got {rendered!r}")
+    return rendered
+
+
+def _render_remote_dir(base_dir: str, template: str, context: dict[str, Any]) -> str:
+    if not base_dir.startswith("/"):
+        raise ValueError("destination base directory must be absolute")
+    rendered = render_template(template, context, what="remote directory template").replace(
+        "\\", "/"
+    )
+    if rendered.startswith("/"):
+        raise ValueError("remote directory template must be relative to the base directory")
+    path = PurePosixPath(rendered)
+    if any(part == ".." for part in path.parts):
+        raise ValueError("remote directory template must not contain '..'")
+    joined = posixpath.normpath(posixpath.join(base_dir, rendered))
+    if joined != base_dir.rstrip("/") and not joined.startswith(base_dir.rstrip("/") + "/"):
+        raise ValueError("remote directory escapes the base directory")
+    return joined
+
+
+def remote_dir_for(
+    destination: Any,
+    link: Any,
+    camera: Any,
+    slot_utc: datetime,
+    zone: ZoneInfo,
+) -> str:
+    context = template_context(camera, slot_utc, zone, destination)
+    return _render_remote_dir(destination.base_dir, link.remote_dir_template, context)
+
+
+def archive_path_for(
+    destination: Any,
+    link: Any,
+    camera: Any,
+    slot_utc: datetime,
+    zone: ZoneInfo,
+) -> str | None:
+    if not link.archive_filename_template:
+        return None
+    context = template_context(camera, slot_utc, zone, destination)
+    directory = _render_remote_dir(destination.base_dir, link.remote_dir_template, context)
+    filename = _render_remote_filename(
+        link.archive_filename_template, context, "archive filename template"
+    )
+    return posixpath.join(directory, filename)
+
+
+def latest_path_for(
+    destination: Any,
+    link: Any,
+    camera: Any,
+    slot_utc: datetime,
+    zone: ZoneInfo,
+) -> str | None:
+    if not link.latest_filename:
+        return None
+    context = template_context(camera, slot_utc, zone, destination)
+    directory = _render_remote_dir(destination.base_dir, link.remote_dir_template, context)
+    filename = _render_remote_filename(link.latest_filename, context, "latest filename")
+    return posixpath.join(directory, filename)

@@ -1,0 +1,57 @@
+{% extends "base.html" %}
+{% block title %}Cameras · Webcam Manager{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h1>Cameras</h1>
+  <a class="btn primary" href="{{ root }}/cameras/new">Add camera</a>
+</div>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>Camera</th><th>Status</th><th>Interval</th><th>Destinations</th><th>Last success</th><th>Next run</th><th>Actions</th></tr>
+    </thead>
+    <tbody>
+    {% for camera in cameras %}
+      <tr>
+        <td>
+          <a href="{{ root }}/cameras/{{ camera.id }}/edit">{{ camera.name }}</a>
+          <div class="muted small">{{ camera.url }}</div>
+        </td>
+        <td>
+          {% if not camera.enabled %}<span class="badge muted">disabled</span>
+          {% elif camera.is_offline %}<span class="badge error">offline</span>
+          {% elif camera.recovering %}<span class="badge warn">recovering</span>
+          {% elif camera.is_stale %}<span class="badge warn">stale</span>
+          {% elif camera.last_success_at %}<span class="badge ok">online</span>
+          {% else %}<span class="badge muted">pending</span>{% endif %}
+          {% if camera.muted %}<span class="badge muted">muted</span>{% endif %}
+        </td>
+        <td>{{ camera.interval_seconds }}s</td>
+        <td>{{ camera.enabled_links|length }}</td>
+        <td>{{ camera.last_success_at|dt }}</td>
+        <td>{{ next_runs[camera.id]|dt }}</td>
+        <td class="actions">
+          <a class="btn small" href="{{ root }}/cameras/{{ camera.id }}/edit">Edit</a>
+          <form method="post" action="{{ root }}/cameras/{{ camera.id }}/test">
+            <input type="hidden" name="_csrf" value="{{ csrf }}">
+            <button class="btn small" type="submit">Test</button>
+          </form>
+          <form method="post" action="{{ root }}/cameras/{{ camera.id }}/duplicate">
+            <input type="hidden" name="_csrf" value="{{ csrf }}">
+            <button class="btn small" type="submit">Duplicate</button>
+          </form>
+          <form method="post" action="{{ root }}/cameras/{{ camera.id }}/delete"
+                data-confirm="Delete camera '{{ camera.name }}' and its cached snapshots?">
+            <input type="hidden" name="_csrf" value="{{ csrf }}">
+            <button class="btn small danger" type="submit">Delete</button>
+          </form>
+        </td>
+      </tr>
+    {% else %}
+      <tr><td colspan="7" class="muted">No cameras configured yet.</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}

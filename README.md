@@ -1,0 +1,309 @@
+# Webcam Manager
+
+Self-hosted Docker service that fetches still images from HTTP(S) webcams, keeps a
+local cache, uploads them to one or more servers over FTPS, SFTP or SCP, and monitors
+camera and upload availability. Configuration and statistics are managed in a
+password-protected web GUI.
+
+- Periodic, wall-clock aligned snapshots with basic, digest, bearer, query-token and
+  custom-header authentication.
+- Per-camera/per-destination paths, timestamped archives and an optional fixed
+  "latest" file (e.g. `current.jpg`) written atomically.
+- Persistent upload queue with batching (one connection per destination per run),
+  retries, backoff, expiry and supersede semantics for `latest` files.
+- Camera outage detection with generated or custom fallback images placed under the
+  expected remote filename, plus email/Telegram notifications on state transitions.
+- Upload destination monitoring, active hours, mute, recovery threshold and optional
+  frozen-image detection.
+- Dashboard with 24 h / 7 d / 30 d availability, upload success rate, volume, queue
+  backlog and free disk space.
+- Quiet light/dark dashboard design aligned with
+  [`microvms-acap`](https://github.com/reschcloud/microvms-acap), with an
+  Auto / Light / Dark switch in the top bar.
+- Self-signed HTTPS by default; designed to sit behind a TLS reverse proxy.
+- Install, update, rollback and backup scripts.
+
+Architecture decisions are documented in [`adr/`](adr/). The implementation plan is in
+[`PLAN.md`](PLAN.md).
+
+## Quick start
+
+Requirements: Docker with Compose v2, `git`, `openssl`, `curl`.
+
+### Install from GitHub
+
+```bash
+git clone https://github.com/<owner>/webcam-manager.git
+cd webcam-manager
+./scripts/install.sh
+```
+
+If you keep a copy of `install.sh` outside a checkout, set `WCM_REPO_URL`; the script
+then clones into `$HOME/webcam-manager` (override with `WCM_INSTALL_DIR`).
+
+The script creates `.env` with a random secret key and admin password, generates a
+self-signed certificate, builds the image, starts the container and waits for it to
+become healthy.
+
+### Install from an existing checkout
+
+```bash
+./scripts/install.sh
+```
+
+Open `https://localhost:8443/`, accept the self-signed certificate warning and sign in
+with `admin` and the generated password printed by the installer.
+
+### Manual start
+
+```bash
+cp .env.example .env
+# edit WCM_SECRET_KEY, WCM_ADMIN_PASSWORD and WCM_TZ
+mkdir -p data certs
+./scripts/gen-certs.sh certs localhost
+docker compose up -d --build
+```
+
+## Configuration
+
+All runtime settings use the `WCM_` prefix and are read from `.env` or the process
+environment.
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `WCM_SECRET_KEY` | insecure placeholder | Encrypts stored credentials and signs sessions. Changing it makes stored secrets unreadable. |
+| `WCM_SECRET_KEY_PREVIOUS` | empty | Decrypt-only fallback during key rotation. |
+| `WCM_ADMIN_USER` | `admin` | GUI user. |
+| `WCM_ADMIN_PASSWORD` | `admin` | GUI password. |
+| `WCM_ADMIN_PASSWORD_HASH` | empty | Preferred scrypt hash; generate with `python -m app.cli hash-password`. |
+| `WCM_PORT` | `8443` | Listen port inside the container. |
+| `WCM_PUBLISH_HOST` / `WCM_PUBLISH_PORT` | `0.0.0.0` / `8443` | Compose port binding. |
+| `WCM_TLS_MODE` | `self-signed` | `self-signed`, `custom` or `off`. |
+| `WCM_SSL_CERTFILE` / `WCM_SSL_KEYFILE` | `/certs/server.crt|key` | Certificate paths. |
+| `WCM_CERT_HOST` | `localhost` | Hostname for generated certificate SAN. |
+| `WCM_TLS_SAN` | empty | Extra SAN entries, e.g. `DNS:cams.example.com,IP:192.168.1.10`. |
+| `WCM_KNOWN_HOSTS` | empty | Optional `known_hosts` file for strict SSH host key checking. |
+| `WCM_TZ` | `UTC` | Timezone for filenames, active hours and display. Timestamps in the DB stay UTC. |
+| `WCM_ROOT_PATH` | empty | Sub-path when behind a reverse proxy, e.g. `/webcams`. |
+| `WCM_COOKIE_SECURE` | `true` | Set to `false` only for local HTTP development. |
+| `WCM_TRUSTED_PROXIES` | empty | Comma-separated proxy IPs/CIDRs whose `X-Forwarded-*` headers are trusted. |
+| `WCM_MAX_FETCH_CONCURRENCY` | `8` | Global parallel camera fetches. |
+| `WCM_MAX_UPLOAD_CONCURRENCY` | `4` | Global parallel destination workers. |
+| `WCM_MAX_DOWNLOAD_BYTES` | `26214400` | Hard limit per camera response. |
+| `WCM_LOG_LEVEL` | `INFO` | Python log level. |
+| `WCM_SCHEDULER_ENABLED` | `true` | Disable scheduled captures (manual tests still work). |
+| `WCM_PUID` / `WCM_PGID` | `1000` | UID/GID the container drops to. |
+
+`data/` holds the SQLite database, snapshots, fallback images and backups. `certs/`
+holds the generated certificate. Both are bind-mounted into the container.
+
+## Using the GUI
+
+### Destinations
+
+Create destinations first. Supported protocols:
+
+- **FTPS** – explicit (`AUTH TLS`, normally port 21) or implicit (TLS from connect,
+  normally port 990), password authentication, passive/active mode, optional
+  certificate verification. The data connection reuses the control TLS session, which
+  many vsftpd/ProFTPD setups require.
+- **SFTP** – password or private key (RSA/ECDSA/Ed25519, optional passphrase).
+- **SCP** – password or private key. Directories and atomic renames use SSH exec
+  commands (`mkdir -p`, `mv`), so SCP-only servers work; disable *atomic upload* if
+  the server has no shell and refuses temp files.
+
+The base directory is absolute. Each camera link renders a relative directory below it.
+"Test connection" writes, renames and deletes a test file in the base directory.
+
+SSH host keys use trust-on-first-use: the first successful connection pins the
+fingerprint, later mismatches are rejected. Reset the pin in the destination page only
+after verifying a legitimate key change. Enable *strict host key* to require the
+server to already exist in the container's `known_hosts` instead.
+
+### Cameras
+
+- Snapshot interval (minimum 10 s) and offset. Captures align to wall-clock slots.
+- Optional active window in `WCM_TZ`; outside it no captures run and no alarms fire.
+- Failure threshold before "offline", recovery successes before "recovered", optional
+  frozen-image threshold based on identical SHA-256 hashes.
+- Fallback modes:
+  - `off`
+  - `once` – on the offline transition, upload only the latest filename
+  - `every_slot` – for every missed slot, upload the fallback under the archive and
+    latest filenames the real image would have used
+- Fallback images can be generated placeholders or an uploaded image per camera.
+- Template placeholders: `{camera}`, `{camera_slug}`, `{destination}`,
+  `{destination_slug}`, `{timestamp}` (local, supports format specs), `{utc}`,
+  `{date}`, `{time}`, `{ext}`.
+
+Uploads run through a persistent queue. A destination worker opens one connection per
+run and delivers a batch. For a fixed `latest` filename, only the newest queued
+version is uploaded after an outage. Retries back off 30 s, 2 min, 10 min, 30 min, then
+hourly; transfers expire after the configured maximum age. Local files are kept while a
+transfer is pending and also when a transfer failed, so "re-queue failed transfers"
+can retry it; retention eventually removes them.
+
+### Notifications
+
+Configure SMTP (STARTTLS, SSL/TLS or plain) and/or Telegram in **Settings**. Each
+trigger can be toggled: camera offline/recovery/stale, destination
+offline/recovery, and permanently failed fallback uploads. Notifications are sent only
+on state transitions. Muted cameras still detect outages but do not notify. Use the
+test buttons to verify delivery.
+
+## TLS and reverse proxy
+
+Self-signed HTTPS is the default. For production, terminate TLS at a reverse proxy and
+optionally bind the container to localhost:
+
+```dotenv
+# .env
+WCM_TLS_MODE=off
+WCM_PUBLISH_HOST=127.0.0.1
+WCM_COOKIE_SECURE=true
+WCM_TRUSTED_PROXIES=172.16.0.0/12
+```
+
+Caddy:
+
+```caddyfile
+webcams.example.com {
+    reverse_proxy 127.0.0.1:8443
+}
+```
+
+nginx:
+
+```nginx
+server {
+    listen 443 ssl;
+    server_name webcams.example.com;
+
+    location / {
+        proxy_pass http://127.0.0.1:8443;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    }
+}
+```
+
+Behind a sub-path, set `WCM_ROOT_PATH=/webcams` and **strip** the prefix before
+forwarding to the app (the trailing slash in `proxy_pass` does this):
+
+```nginx
+location /webcams/ {
+    proxy_pass http://127.0.0.1:8443/;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+}
+```
+
+Caddy: `handle_path /webcams/* { reverse_proxy 127.0.0.1:8443 }`.
+
+If you keep the app's own TLS, use `https://127.0.0.1:8443` with certificate
+verification disabled in the proxy, or add the self-signed certificate to the proxy
+trust store.
+
+## Operations
+
+```bash
+./scripts/update.sh                 # latest release tag, DB backup, rebuild, health check
+./scripts/update.sh --ref v0.2.0    # specific tag or branch
+./scripts/update.sh --rollback      # previous commit + pre-update DB, if unhealthy
+./scripts/backup.sh                 # online SQLite backup + .env copy
+./scripts/backup.sh --with-snapshots
+./scripts/smoke-test.sh
+docker compose logs -f webcam-manager
+```
+
+Schema migrations run automatically at container start. Before a pending migration the
+app writes a consistent SQLite backup to `data/backups/pre-migration-*.sqlite3`.
+
+## Security notes
+
+- Stored camera/destination credentials and notification tokens are encrypted with
+  Fernet using an HKDF-derived key. The SQLite file alone is not enough to recover
+  them; back up `.env` with the database.
+- Single admin account. Prefer `WCM_ADMIN_PASSWORD_HASH` over a plaintext password.
+  Login attempts are rate limited (5/minute per client IP; proxy headers are only
+  trusted for configured `WCM_TRUSTED_PROXIES`).
+- CSRF tokens on every POST, strict CSP, `HttpOnly`/`SameSite` session cookie.
+- The container runs as `WCM_PUID:WCM_PGID` (default 1000) after fixing volume
+  ownership. No recursive `chown` is performed on every start.
+- Reverse proxy access to camera/destination test endpoints is admin-only but can
+  reach internal networks; this is inherent to the feature.
+
+## Development
+
+```bash
+python3 -m venv .venv
+.venv/bin/pip install -e '.[dev]'
+
+# local HTTP instance (no scheduler, data under ./data)
+WCM_DATA_DIR=./data WCM_SECRET_KEY=dev-secret WCM_COOKIE_SECURE=false \
+WCM_TLS_MODE=off WCM_SCHEDULER_ENABLED=false \
+.venv/bin/uvicorn app.main:app --reload --port 8000
+
+.venv/bin/ruff check .
+.venv/bin/ruff format --check .
+.venv/bin/pyright
+.venv/bin/pytest
+```
+
+Migrations:
+
+```bash
+WCM_DATA_DIR=./data WCM_SECRET_KEY=dev-secret .venv/bin/alembic upgrade head
+WCM_DATA_DIR=./data WCM_SECRET_KEY=dev-secret .venv/bin/alembic check
+```
+
+Optional protocol tests against real servers:
+
+```bash
+docker compose -f docker-compose.test.yml up -d
+WCM_TEST_SFTP_PORT=2222 WCM_TEST_SCP_PORT=2223 .venv/bin/pytest -m protocol
+docker compose -f docker-compose.test.yml down
+```
+
+Key rotation:
+
+```bash
+# run inside the container or with the same WCM_* environment
+python -m app.cli rotate-key --new-key '<new random key>'
+# then set WCM_SECRET_KEY to the new value and remove WCM_SECRET_KEY_PREVIOUS
+```
+
+## Troubleshooting
+
+- **Login redirects back to the login page** – `WCM_COOKIE_SECURE=true` over plain
+  HTTP. Use HTTPS or set it to `false` for local development.
+- **FTPS connects but transfers fail** – enable passive mode; TLS session reuse is
+  already implemented. For implicit FTPS choose the implicit mode and port 990.
+- **SSH host key mismatch** – only after verifying the server, reset the pinned
+  fingerprint in the destination page.
+- **SCP upload fails on a restricted server** – disable *atomic upload*; the server
+  must still allow directory creation via shell.
+- **Camera returns 200 but no usable image** – HTML/login pages are rejected by image
+  validation; check the camera authentication mode.
+- **Container unhealthy** – `docker compose logs webcam-manager`. Ports, certificate
+  paths and volume permissions are the usual causes.
+
+## Releases
+
+Tags of the form `vX.Y.Z` trigger `.github/workflows/release.yml`, which creates a
+GitHub release from `docs/release-notes/<version>.md` and publishes a multi-arch
+image to GHCR (`ghcr.io/reschcloud/webcam-manager`).
+
+```bash
+./scripts/release.sh 0.1.0
+```
+
+The script requires a clean worktree and an existing release notes file, updates the
+version in `app/__init__.py` and `pyproject.toml`, commits if needed, creates an
+annotated tag and pushes it.
+
+## License
+
+MIT, see [`LICENSE`](LICENSE).

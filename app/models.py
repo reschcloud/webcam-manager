@@ -1,0 +1,266 @@
+from __future__ import annotations
+
+from datetime import datetime
+
+from sqlalchemy import (
+    JSON,
+    Boolean,
+    DateTime,
+    Float,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Text,
+)
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from .db import Base
+from .util import utcnow
+
+
+class Camera(Base):
+    __tablename__ = "cameras"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str] = mapped_column(String(120), unique=True, nullable=False)
+    url: Mapped[str] = mapped_column(String(2000), nullable=False)
+    auth_type: Mapped[str] = mapped_column(String(20), default="none", nullable=False)
+    username: Mapped[str | None] = mapped_column(String(255))
+    password_enc: Mapped[str | None] = mapped_column(Text)
+    token_enc: Mapped[str | None] = mapped_column(Text)
+    auth_param_name: Mapped[str | None] = mapped_column(String(120))
+    extra_headers: Mapped[dict[str, str]] = mapped_column(JSON, default=dict, nullable=False)
+
+    verify_tls: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    timeout_seconds: Mapped[int] = mapped_column(Integer, default=20, nullable=False)
+    interval_seconds: Mapped[int] = mapped_column(Integer, default=300, nullable=False)
+    offset_seconds: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    active_from: Mapped[str | None] = mapped_column(String(5))
+    active_until: Mapped[str | None] = mapped_column(String(5))
+
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    muted: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    failure_threshold: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    recovery_threshold: Mapped[int] = mapped_column(Integer, default=2, nullable=False)
+    stale_threshold: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+
+    local_filename_template: Mapped[str] = mapped_column(
+        String(500), default="{camera_slug}/{timestamp:%Y/%m/%d}/{timestamp:%H%M%S}.jpg"
+    )
+    fallback_mode: Mapped[str] = mapped_column(String(20), default="every_slot", nullable=False)
+    fallback_image: Mapped[str | None] = mapped_column(String(500))
+    keep_local_after_upload: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+
+    consecutive_failures: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    consecutive_successes: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    is_offline: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    recovering: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    is_stale: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    last_attempt_at: Mapped[datetime | None] = mapped_column(DateTime)
+    last_success_at: Mapped[datetime | None] = mapped_column(DateTime)
+    last_error: Mapped[str | None] = mapped_column(Text)
+    last_sha256: Mapped[str | None] = mapped_column(String(64))
+    identical_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, default=utcnow, onupdate=utcnow, nullable=False
+    )
+
+    destination_links: Mapped[list[CameraDestination]] = relationship(
+        back_populates="camera", cascade="all, delete-orphan", passive_deletes=True, lazy="selectin"
+    )
+    snapshots: Mapped[list[Snapshot]] = relationship(
+        back_populates="camera", cascade="all, delete-orphan", passive_deletes=True
+    )
+
+    @property
+    def enabled_links(self) -> list[CameraDestination]:
+        return [
+            link for link in self.destination_links if link.enabled and link.destination.enabled
+        ]
+
+
+class Destination(Base):
+    __tablename__ = "destinations"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str] = mapped_column(String(120), unique=True, nullable=False)
+    protocol: Mapped[str] = mapped_column(String(10), nullable=False)
+    ftps_mode: Mapped[str] = mapped_column(String(10), default="explicit", nullable=False)
+    host: Mapped[str] = mapped_column(String(255), nullable=False)
+    port: Mapped[int] = mapped_column(Integer, default=21, nullable=False)
+    username: Mapped[str] = mapped_column(String(255), default="", nullable=False)
+    auth_type: Mapped[str] = mapped_column(String(10), default="password", nullable=False)
+    password_enc: Mapped[str | None] = mapped_column(Text)
+    private_key_enc: Mapped[str | None] = mapped_column(Text)
+    key_passphrase_enc: Mapped[str | None] = mapped_column(Text)
+
+    base_dir: Mapped[str] = mapped_column(String(1000), default="/", nullable=False)
+    passive: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    verify_tls: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    strict_host_key: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    host_key_fingerprint: Mapped[str | None] = mapped_column(String(200))
+    atomic_upload: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+
+    upload_mode: Mapped[str] = mapped_column(String(20), default="immediate", nullable=False)
+    upload_interval_seconds: Mapped[int] = mapped_column(Integer, default=300, nullable=False)
+    max_batch_size: Mapped[int] = mapped_column(Integer, default=50, nullable=False)
+    max_attempts: Mapped[int] = mapped_column(Integer, default=10, nullable=False)
+    max_age_hours: Mapped[int] = mapped_column(Integer, default=24, nullable=False)
+    failure_threshold: Mapped[int] = mapped_column(Integer, default=2, nullable=False)
+
+    consecutive_failures: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    is_offline: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    last_success_at: Mapped[datetime | None] = mapped_column(DateTime)
+    last_error: Mapped[str | None] = mapped_column(Text)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, default=utcnow, onupdate=utcnow, nullable=False
+    )
+
+    camera_links: Mapped[list[CameraDestination]] = relationship(
+        back_populates="destination", cascade="all, delete-orphan", passive_deletes=True
+    )
+    transfers: Mapped[list[Transfer]] = relationship(
+        back_populates="destination", cascade="all, delete-orphan", passive_deletes=True
+    )
+
+
+class CameraDestination(Base):
+    __tablename__ = "camera_destinations"
+
+    camera_id: Mapped[int] = mapped_column(
+        ForeignKey("cameras.id", ondelete="CASCADE"), primary_key=True
+    )
+    destination_id: Mapped[int] = mapped_column(
+        ForeignKey("destinations.id", ondelete="CASCADE"), primary_key=True
+    )
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    remote_dir_template: Mapped[str] = mapped_column(
+        String(1000), default="{camera_slug}", nullable=False
+    )
+    archive_filename_template: Mapped[str | None] = mapped_column(String(500))
+    latest_filename: Mapped[str | None] = mapped_column(String(255))
+
+    camera: Mapped[Camera] = relationship(back_populates="destination_links")
+    destination: Mapped[Destination] = relationship(back_populates="camera_links", lazy="selectin")
+
+
+class Snapshot(Base):
+    __tablename__ = "snapshots"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    camera_id: Mapped[int] = mapped_column(
+        ForeignKey("cameras.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    slot_at: Mapped[datetime] = mapped_column(DateTime, index=True, nullable=False)
+    captured_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
+    trigger: Mapped[str] = mapped_column(String(10), default="scheduled", nullable=False)
+    status: Mapped[str] = mapped_column(String(10), nullable=False)
+    duration_ms: Mapped[int | None] = mapped_column(Integer)
+    size_bytes: Mapped[int | None] = mapped_column(Integer)
+    sha256: Mapped[str | None] = mapped_column(String(64))
+    local_path: Mapped[str | None] = mapped_column(String(2000))
+    error: Mapped[str | None] = mapped_column(Text)
+
+    camera: Mapped[Camera] = relationship(back_populates="snapshots")
+    transfers: Mapped[list[Transfer]] = relationship(
+        back_populates="snapshot", cascade="all, delete-orphan", passive_deletes=True
+    )
+
+    __table_args__ = (Index("ix_snapshots_camera_slot", "camera_id", "slot_at"),)
+
+
+class Transfer(Base):
+    __tablename__ = "transfers"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    snapshot_id: Mapped[int] = mapped_column(
+        ForeignKey("snapshots.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    destination_id: Mapped[int] = mapped_column(
+        ForeignKey("destinations.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    kind: Mapped[str] = mapped_column(String(20), nullable=False)
+    remote_path: Mapped[str] = mapped_column(String(2000), nullable=False)
+    status: Mapped[str] = mapped_column(String(20), default="pending", nullable=False)
+    attempts: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    next_attempt_at: Mapped[datetime | None] = mapped_column(DateTime)
+    size_bytes: Mapped[int | None] = mapped_column(Integer)
+    duration_ms: Mapped[int | None] = mapped_column(Integer)
+    error: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime)
+
+    snapshot: Mapped[Snapshot] = relationship(back_populates="transfers")
+    destination: Mapped[Destination] = relationship(back_populates="transfers")
+
+    __table_args__ = (Index("ix_transfers_due", "destination_id", "status", "next_attempt_at"),)
+
+
+class Event(Base):
+    __tablename__ = "events"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    camera_id: Mapped[int | None] = mapped_column(
+        ForeignKey("cameras.id", ondelete="SET NULL"), index=True
+    )
+    destination_id: Mapped[int | None] = mapped_column(
+        ForeignKey("destinations.id", ondelete="SET NULL"), index=True
+    )
+    kind: Mapped[str] = mapped_column(String(40), index=True, nullable=False)
+    message: Mapped[str] = mapped_column(Text, nullable=False)
+    notified: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime, default=utcnow, index=True, nullable=False
+    )
+
+
+class CameraStatHourly(Base):
+    __tablename__ = "camera_stats_hourly"
+
+    camera_id: Mapped[int] = mapped_column(
+        ForeignKey("cameras.id", ondelete="CASCADE"), primary_key=True
+    )
+    hour: Mapped[datetime] = mapped_column(DateTime, primary_key=True)
+    attempts: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    ok: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    failed: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    stale: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    avg_duration_ms: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
+
+
+class DestinationStatHourly(Base):
+    __tablename__ = "destination_stats_hourly"
+
+    destination_id: Mapped[int] = mapped_column(
+        ForeignKey("destinations.id", ondelete="CASCADE"), primary_key=True
+    )
+    hour: Mapped[datetime] = mapped_column(DateTime, primary_key=True)
+    ok: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    failed: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    bytes: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+
+
+class Setting(Base):
+    __tablename__ = "settings"
+
+    key: Mapped[str] = mapped_column(String(120), primary_key=True)
+    value: Mapped[str] = mapped_column(Text, default="", nullable=False)
+
+
+__all__ = [
+    "Camera",
+    "CameraDestination",
+    "CameraStatHourly",
+    "Destination",
+    "DestinationStatHourly",
+    "Event",
+    "Setting",
+    "Snapshot",
+    "Transfer",
+]

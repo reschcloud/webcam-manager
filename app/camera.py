@@ -1,0 +1,149 @@
+from __future__ import annotations
+
+import time
+from dataclasses import dataclass
+from typing import Any
+
+import httpx
+
+from .config import Settings
+from .crypto import decrypt
+from .util import redact_text
+
+USER_AGENT = "webcam-manager/0.1.0"
+
+
+@dataclass(frozen=True, slots=True)
+class CameraRuntime:
+    id: int
+    name: str
+    url: str
+    auth_type: str
+    username: str | None
+    password_enc: str | None
+    token_enc: str | None
+    auth_param_name: str | None
+    extra_headers: dict[str, str]
+    verify_tls: bool
+    timeout_seconds: int
+
+
+@dataclass(frozen=True, slots=True)
+class FetchResult:
+    ok: bool
+    data: bytes | None = None
+    error: str | None = None
+    status_code: int | None = None
+    duration_ms: int = 0
+
+
+def runtime_from_camera(camera) -> CameraRuntime:
+    return CameraRuntime(
+        id=camera.id,
+        name=camera.name,
+        url=camera.url,
+        auth_type=camera.auth_type,
+        username=camera.username,
+        password_enc=camera.password_enc,
+        token_enc=camera.token_enc,
+        auth_param_name=camera.auth_param_name,
+        extra_headers=dict(camera.extra_headers or {}),
+        verify_tls=bool(camera.verify_tls),
+        timeout_seconds=int(camera.timeout_seconds),
+    )
+
+
+def auth_kwargs(runtime: CameraRuntime, settings: Settings) -> dict[str, Any]:
+    headers = {str(key): str(value) for key, value in (runtime.extra_headers or {}).items()}
+    kwargs: dict[str, Any] = {}
+    password = decrypt(settings, runtime.password_enc) or ""
+    token = decrypt(settings, runtime.token_enc) or ""
+
+    if runtime.auth_type == "none":
+        pass
+    elif runtime.auth_type == "basic":
+        kwargs["auth"] = httpx.BasicAuth(runtime.username or "", password)
+    elif runtime.auth_type == "digest":
+        kwargs["auth"] = httpx.DigestAuth(runtime.username or "", password)
+    elif runtime.auth_type == "bearer":
+        headers["Authorization"] = f"Bearer {token}"
+    elif runtime.auth_type == "header":
+        if not runtime.auth_param_name:
+            raise ValueError("header authentication requires a header name")
+        headers[runtime.auth_param_name] = token
+    elif runtime.auth_type == "query":
+        if not runtime.auth_param_name:
+            raise ValueError("query authentication requires a parameter name")
+        kwargs["params"] = {runtime.auth_param_name: token}
+    else:
+        raise ValueError(f"unsupported camera auth type {runtime.auth_type!r}")
+
+    if headers:
+        kwargs["headers"] = headers
+    return kwargs
+
+
+async def fetch_snapshot(
+    runtime: CameraRuntime,
+    settings: Settings,
+    transport: httpx.AsyncBaseTransport | None = None,
+) -> FetchResult:
+    started = time.perf_counter()
+    try:
+        kwargs = auth_kwargs(runtime, settings)
+        timeout = httpx.Timeout(max(1, runtime.timeout_seconds))
+        async with httpx.AsyncClient(
+            verify=bool(runtime.verify_tls),
+            timeout=timeout,
+            follow_redirects=True,
+            transport=transport,
+            headers={"User-Agent": USER_AGENT},
+        ) as client:
+            async with client.stream("GET", runtime.url, **kwargs) as response:
+                status = response.status_code
+                if status >= 400:
+                    return FetchResult(
+                        False,
+                        error=f"HTTP {status} {response.reason_phrase}".strip(),
+                        status_code=status,
+                        duration_ms=_elapsed(started),
+                    )
+                declared = response.headers.get("content-length")
+                if declared and declared.isdigit() and int(declared) > settings.max_download_bytes:
+                    return FetchResult(
+                        False,
+                        error=f"response exceeds {settings.max_download_bytes} bytes",
+                        status_code=status,
+                        duration_ms=_elapsed(started),
+                    )
+                chunks: list[bytes] = []
+                total = 0
+                async for chunk in response.aiter_bytes():
+                    total += len(chunk)
+                    if total > settings.max_download_bytes:
+                        return FetchResult(
+                            False,
+                            error=f"response exceeds {settings.max_download_bytes} bytes",
+                            status_code=status,
+                            duration_ms=_elapsed(started),
+                        )
+                    chunks.append(chunk)
+        data = b"".join(chunks)
+        if not data:
+            return FetchResult(
+                False,
+                error="empty response body",
+                status_code=status,
+                duration_ms=_elapsed(started),
+            )
+        return FetchResult(True, data=data, status_code=status, duration_ms=_elapsed(started))
+    except (httpx.HTTPError, httpx.InvalidURL, ValueError) as exc:
+        return FetchResult(
+            False,
+            error=redact_text(f"{type(exc).__name__}: {exc}"),
+            duration_ms=_elapsed(started),
+        )
+
+
+def _elapsed(started: float) -> int:
+    return int((time.perf_counter() - started) * 1000)

@@ -1,0 +1,18 @@
+services:
+  webcam-manager:
+    build: .
+    image: ${WCM_IMAGE:-webcam-manager:local}
+    container_name: webcam-manager
+    restart: unless-stopped
+    env_file: .env
+    ports:
+      - "${WCM_PUBLISH_HOST:-0.0.0.0}:${WCM_PUBLISH_PORT:-8443}:8443"
+    volumes:
+      - ./data:/data
+      - ./certs:/certs
+    stop_grace_period: 30s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"

@@ -1,0 +1,263 @@
+from __future__ import annotations
+
+import asyncio
+import html
+import logging
+import smtplib
+import time
+from dataclasses import dataclass
+from email.message import EmailMessage
+
+import httpx
+from sqlalchemy.orm import Session
+
+from . import appsettings
+from .config import Settings
+from .crypto import decrypt
+from .db import SessionLocal
+from .models import Camera, Event
+from .util import format_datetime, utcnow
+
+log = logging.getLogger(__name__)
+
+TOGGLES = {
+    "camera_offline": "notify_camera_offline",
+    "camera_recovery": "notify_camera_recovery",
+    "camera_stale": "notify_camera_stale",
+    "destination_offline": "notify_destination_offline",
+    "destination_recovery": "notify_destination_recovery",
+    "fallback_failed": "notify_fallback_failed",
+}
+
+
+@dataclass(slots=True)
+class NotificationConfig:
+    smtp_enabled: bool
+    smtp_host: str
+    smtp_port: int
+    smtp_user: str
+    smtp_password: str | None
+    smtp_from: str
+    smtp_to: list[str]
+    smtp_mode: str
+    telegram_enabled: bool
+    telegram_token: str | None
+    telegram_chat_ids: list[str]
+
+
+def _split(value: str | None) -> list[str]:
+    if not value:
+        return []
+    return [
+        part.strip()
+        for part in value.replace(";", ",").replace("\n", ",").split(",")
+        if part.strip()
+    ]
+
+
+def load_config(db: Session, settings: Settings) -> NotificationConfig:
+    try:
+        smtp_password = decrypt(settings, appsettings.get_setting(db, "smtp_password_enc"))
+    except ValueError:
+        log.exception("cannot decrypt SMTP password")
+        smtp_password = None
+    try:
+        telegram_token = decrypt(settings, appsettings.get_setting(db, "telegram_bot_token_enc"))
+    except ValueError:
+        log.exception("cannot decrypt Telegram token")
+        telegram_token = None
+    return NotificationConfig(
+        smtp_enabled=appsettings.get_bool(db, "smtp_enabled"),
+        smtp_host=appsettings.get_setting(db, "smtp_host") or "",
+        smtp_port=appsettings.get_int(db, "smtp_port", 587),
+        smtp_user=appsettings.get_setting(db, "smtp_user") or "",
+        smtp_password=smtp_password,
+        smtp_from=appsettings.get_setting(db, "smtp_from") or "",
+        smtp_to=_split(appsettings.get_setting(db, "smtp_to")),
+        smtp_mode=appsettings.get_setting(db, "smtp_mode") or "starttls",
+        telegram_enabled=appsettings.get_bool(db, "telegram_enabled"),
+        telegram_token=telegram_token,
+        telegram_chat_ids=_split(appsettings.get_setting(db, "telegram_chat_ids")),
+    )
+
+
+def _with_retries(func, attempts: int = 3):
+    last_error: Exception | None = None
+    for index in range(attempts):
+        try:
+            return func()
+        except Exception as exc:
+            last_error = exc
+            if index < attempts - 1:
+                time.sleep(2**index)
+    raise last_error  # type: ignore[misc]
+
+
+def send_email(config: NotificationConfig, subject: str, body: str) -> None:
+    if not config.smtp_host or not config.smtp_to:
+        raise ValueError("SMTP host and recipients are required")
+    sender = config.smtp_from or config.smtp_user
+    message = EmailMessage()
+    message["Subject"] = subject
+    message["From"] = sender
+    message["To"] = ", ".join(config.smtp_to)
+    message.set_content(body)
+
+    if config.smtp_mode == "ssl":
+        server: smtplib.SMTP = smtplib.SMTP_SSL(config.smtp_host, config.smtp_port, timeout=20)
+    else:
+        server = smtplib.SMTP(config.smtp_host, config.smtp_port, timeout=20)
+    with server:
+        if config.smtp_mode == "starttls":
+            server.starttls()
+        if config.smtp_user:
+            server.login(config.smtp_user, config.smtp_password or "")
+        server.send_message(message)
+
+
+def send_telegram(config: NotificationConfig, subject: str, body: str) -> None:
+    if not config.telegram_token or not config.telegram_chat_ids:
+        raise ValueError("Telegram token and chat IDs are required")
+    text = f"<b>{html.escape(subject)}</b>\n\n{html.escape(body)}"
+    errors: list[str] = []
+    for chat_id in config.telegram_chat_ids:
+        try:
+            response = httpx.post(
+                f"https://api.telegram.org/bot{config.telegram_token}/sendMessage",
+                data={"chat_id": chat_id, "text": text, "parse_mode": "HTML"},
+                timeout=20,
+            )
+            response.raise_for_status()
+        except httpx.HTTPStatusError as exc:
+            errors.append(f"{chat_id}: HTTP {exc.response.status_code}")
+        except Exception as exc:
+            message = str(exc).replace(config.telegram_token or "", "***")
+            errors.append(f"{chat_id}: {type(exc).__name__}: {message}")
+    if errors:
+        raise RuntimeError("; ".join(errors))
+
+
+def _subject(event: Event) -> str:
+    labels = {
+        "camera_offline": "Camera offline",
+        "camera_recovery": "Camera recovered",
+        "camera_stale": "Camera image is frozen",
+        "destination_offline": "Upload destination offline",
+        "destination_recovery": "Upload destination recovered",
+        "fallback_failed": "Fallback upload failed",
+        "notification_failed": "Notification delivery failed",
+        "error": "Webcam Manager error",
+    }
+    return f"[Webcam Manager] {labels.get(event.kind, event.kind)}"
+
+
+def _body(event: Event) -> str:
+    lines = [
+        event.message,
+        "",
+        f"Time: {format_datetime(event.created_at)}",
+        f"Event: {event.kind}",
+    ]
+    if event.camera_id:
+        lines.append(f"Camera ID: {event.camera_id}")
+    if event.destination_id:
+        lines.append(f"Destination ID: {event.destination_id}")
+    return "\n".join(lines)
+
+
+def deliver(config: NotificationConfig, subject: str, body: str) -> list[str]:
+    errors: list[str] = []
+    if config.smtp_enabled:
+        try:
+            _with_retries(lambda: send_email(config, subject, body))
+        except Exception as exc:
+            errors.append(f"email: {exc}")
+            log.warning("email notification failed: %s", exc)
+    if config.telegram_enabled:
+        try:
+            _with_retries(lambda: send_telegram(config, subject, body))
+        except Exception as exc:
+            errors.append(f"telegram: {exc}")
+            log.warning("telegram notification failed: %s", exc)
+    return errors
+
+
+async def notify_event(event_id: int) -> bool:
+    with SessionLocal() as db:
+        event = db.get(Event, event_id)
+        if event is None or event.notified:
+            return True
+        toggle = TOGGLES.get(event.kind)
+        muted = False
+        if event.camera_id:
+            camera = db.get(Camera, event.camera_id)
+            muted = bool(camera and camera.muted)
+        if toggle is None or not appsettings.get_bool(db, toggle, True) or muted:
+            event.notified = True
+            db.commit()
+            return True
+        config = load_config(db, _settings())
+        subject = _subject(event)
+        body = _body(event)
+
+    if not config.smtp_enabled and not config.telegram_enabled:
+        with SessionLocal() as db:
+            event = db.get(Event, event_id)
+            if event is not None:
+                event.notified = True
+                db.commit()
+        return True
+
+    errors = await asyncio.to_thread(deliver, config, subject, body)
+    with SessionLocal() as db:
+        event = db.get(Event, event_id)
+        if event is not None:
+            event.notified = not errors
+            if errors:
+                db.add(
+                    Event(
+                        kind="notification_failed",
+                        camera_id=event.camera_id,
+                        destination_id=event.destination_id,
+                        message="; ".join(errors),
+                        notified=True,
+                    )
+                )
+            db.commit()
+    return not errors
+
+
+def _settings() -> Settings:
+    from .config import get_settings
+
+    return get_settings()
+
+
+async def send_test_email() -> None:
+    with SessionLocal() as db:
+        config = load_config(db, _settings())
+    if not config.smtp_enabled:
+        raise ValueError("SMTP notifications are disabled")
+    await asyncio.to_thread(
+        _with_retries,
+        lambda: send_email(
+            config,
+            "[Webcam Manager] Test email",
+            f"This is a test message sent at {format_datetime(utcnow())}.",
+        ),
+    )
+
+
+async def send_test_telegram() -> None:
+    with SessionLocal() as db:
+        config = load_config(db, _settings())
+    if not config.telegram_enabled:
+        raise ValueError("Telegram notifications are disabled")
+    await asyncio.to_thread(
+        _with_retries,
+        lambda: send_telegram(
+            config,
+            "[Webcam Manager] Test message",
+            f"This is a test message sent at {format_datetime(utcnow())}.",
+        ),
+    )

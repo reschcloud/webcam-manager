@@ -1,0 +1,53 @@
+{% extends "base.html" %}
+{% block title %}Destinations · Webcam Manager{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h1>Destinations</h1>
+  <a class="btn primary" href="{{ root }}/destinations/new">Add destination</a>
+</div>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>Destination</th><th>Protocol</th><th>Status</th><th>Uploads</th><th>Last success</th><th>Actions</th></tr>
+    </thead>
+    <tbody>
+    {% for destination in destinations %}
+      <tr>
+        <td>
+          <a href="{{ root }}/destinations/{{ destination.id }}/edit">{{ destination.name }}</a>
+          <div class="muted small">{{ destination.username }}@{{ destination.host }}:{{ destination.port }}{{ destination.base_dir }}</div>
+        </td>
+        <td>
+          {{ destination.protocol|upper }}
+          {% if destination.protocol == 'ftps' %}<span class="muted small">({{ destination.ftps_mode }})</span>{% endif %}
+        </td>
+        <td>
+          {% if not destination.enabled %}<span class="badge muted">disabled</span>
+          {% elif destination.is_offline %}<span class="badge error">offline</span>
+          {% else %}<span class="badge ok">online</span>{% endif %}
+        </td>
+        <td>
+          {% if destination.upload_mode == 'interval' %}every {{ destination.upload_interval_seconds }}s{% else %}immediate{% endif %}
+        </td>
+        <td>{{ destination.last_success_at|dt }}</td>
+        <td class="actions">
+          <a class="btn small" href="{{ root }}/destinations/{{ destination.id }}/edit">Edit</a>
+          <form method="post" action="{{ root }}/destinations/{{ destination.id }}/test">
+            <input type="hidden" name="_csrf" value="{{ csrf }}">
+            <button class="btn small" type="submit">Test</button>
+          </form>
+          <form method="post" action="{{ root }}/destinations/{{ destination.id }}/delete"
+                data-confirm="Delete destination '{{ destination.name }}'? Queued transfers are removed.">
+            <input type="hidden" name="_csrf" value="{{ csrf }}">
+            <button class="btn small danger" type="submit">Delete</button>
+          </form>
+        </td>
+      </tr>
+    {% else %}
+      <tr><td colspan="6" class="muted">No destinations configured yet.</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}

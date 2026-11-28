@@ -1,0 +1,201 @@
+{% extends "base.html" %}
+{% block title %}{{ 'Edit' if camera else 'New' }} camera · Webcam Manager{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h1>{{ 'Edit camera' if camera else 'New camera' }}</h1>
+  {% if camera %}<a class="btn small" href="{{ root }}/cameras">Back</a>{% endif %}
+</div>
+
+{% if camera %}
+<div class="flash {{ 'error' if camera.is_offline else 'ok' }}">
+  State:
+  {% if camera.is_offline %}offline{% elif camera.recovering %}recovering{% elif camera.is_stale %}stale{% else %}online{% endif %}
+  · failures: {{ camera.consecutive_failures }} · last attempt: {{ camera.last_attempt_at|dt }}
+  {% if camera.last_error %}<br>Last error: {{ camera.last_error }}{% endif %}
+</div>
+{% endif %}
+
+<form method="post" enctype="multipart/form-data"
+      action="{{ root }}/cameras/{% if form.id %}{{ form.id }}/edit{% else %}new{% endif %}">
+  <input type="hidden" name="_csrf" value="{{ csrf }}">
+
+  <section class="card">
+    <h2>Basics</h2>
+    <div class="grid two">
+      <label>Name
+        <input name="name" value="{{ form.name }}" required maxlength="120">
+      </label>
+      <label>Enabled
+        <span class="check"><input type="checkbox" name="enabled" {% if form.enabled %}checked{% endif %}> capture on schedule</span>
+      </label>
+    </div>
+    <label>Snapshot URL
+      <input name="url" value="{{ form.url }}" required placeholder="https://camera.example/snapshot.jpg">
+    </label>
+    <div class="grid two">
+      <label>Interval (seconds, min 10)
+        <input type="number" name="interval_seconds" min="10" value="{{ form.interval_seconds }}" required>
+      </label>
+      <label>Offset (seconds)
+        <input type="number" name="offset_seconds" min="0" value="{{ form.offset_seconds }}">
+      </label>
+    </div>
+    <div class="grid two">
+      <label>Timeout (seconds)
+        <input type="number" name="timeout_seconds" min="1" value="{{ form.timeout_seconds }}" required>
+      </label>
+      <label>Muted (no notifications)
+        <span class="check"><input type="checkbox" name="muted" {% if form.muted %}checked{% endif %}> suppress alerts</span>
+      </label>
+    </div>
+    <div class="grid two">
+      <label>Active from (local time, optional)
+        <input type="time" name="active_from" value="{{ form.active_from }}">
+      </label>
+      <label>Active until (local time, optional)
+        <input type="time" name="active_until" value="{{ form.active_until }}">
+      </label>
+    </div>
+    <p class="hint">Outside active hours no captures run and no alarms are raised. A range across midnight is allowed.</p>
+  </section>
+
+  <section class="card">
+    <h2>Authentication</h2>
+    <div class="grid two">
+      <label>Type
+        <select name="auth_type" id="auth_type">
+          {% for value, label in [('none','None'), ('basic','Basic'), ('digest','Digest'), ('bearer','Bearer token'), ('query','Token in query parameter'), ('header','Token in custom header')] %}
+            <option value="{{ value }}" {% if form.auth_type == value %}selected{% endif %}>{{ label }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <label>Verify camera TLS certificate
+        <span class="check"><input type="checkbox" name="verify_tls" {% if form.verify_tls %}checked{% endif %}> verify</span>
+      </label>
+    </div>
+
+    <div id="auth-basic" class="subcard">
+      <div class="grid two">
+        <label>Username
+          <input name="username" value="{{ form.username }}" autocomplete="off">
+        </label>
+        <label>Password
+          <input type="password" name="password" autocomplete="new-password"
+                 placeholder="{{ 'leave blank to keep current' if form.has_password else '' }}">
+        </label>
+      </div>
+      {% if form.has_password %}
+        <label class="check"><input type="checkbox" name="clear_password"> clear stored password</label>
+      {% endif %}
+    </div>
+
+    <div id="auth-token" class="subcard">
+      <div class="grid two">
+        <label>Token
+          <input type="password" name="token" autocomplete="off"
+                 placeholder="{{ 'leave blank to keep current' if form.has_token else '' }}">
+        </label>
+        <div id="auth-param-wrap">
+          <label><span id="auth-param-label">Header / query parameter</span>
+            <input name="auth_param_name" id="auth_param_name" value="{{ form.auth_param_name }}"
+                   placeholder="X-Api-Key">
+          </label>
+        </div>
+      </div>
+      {% if form.has_token %}
+        <label class="check"><input type="checkbox" name="clear_token"> clear stored token</label>
+      {% endif %}
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>Request headers</h2>
+    <label>Additional headers (JSON object, non-secret values)
+      <textarea name="extra_headers" rows="3" spellcheck="false">{{ form.extra_headers }}</textarea>
+    </label>
+  </section>
+
+  <section class="card">
+    <h2>Failure handling</h2>
+    <div class="grid three">
+      <label>Offline after N failures
+        <input type="number" name="failure_threshold" min="1" max="100" value="{{ form.failure_threshold }}">
+      </label>
+      <label>Recovery after N successes
+        <input type="number" name="recovery_threshold" min="1" max="100" value="{{ form.recovery_threshold }}">
+      </label>
+      <label>Frozen-image threshold (0 = off)
+        <input type="number" name="stale_threshold" min="0" max="10000" value="{{ form.stale_threshold }}">
+      </label>
+    </div>
+    <div class="grid two">
+      <label>Fallback image mode
+        <select name="fallback_mode">
+          <option value="off" {% if form.fallback_mode == 'off' %}selected{% endif %}>Off</option>
+          <option value="once" {% if form.fallback_mode == 'once' %}selected{% endif %}>Once per outage (latest file only)</option>
+          <option value="every_slot" {% if form.fallback_mode == 'every_slot' %}selected{% endif %}>Every missed slot</option>
+        </select>
+      </label>
+      <label>Custom fallback image (JPEG/PNG, max 10 MB)
+        <input type="file" name="fallback_image" accept="image/*">
+      </label>
+    </div>
+    {% if form.fallback_exists %}
+      <label class="check"><input type="checkbox" name="clear_fallback"> remove stored fallback image (use generated placeholder)</label>
+    {% endif %}
+  </section>
+
+  <section class="card">
+    <h2>Local cache</h2>
+    <label>Local filename template
+      <input name="local_filename_template" value="{{ form.local_filename_template }}" required>
+    </label>
+    <p class="hint">
+      Placeholders: <code>{camera}</code>, <code>{camera_slug}</code>,
+      <code>{timestamp}</code> (local, e.g. <code>{timestamp:%Y%m%d-%H%M%S}</code>),
+      <code>{utc}</code>, <code>{date}</code>, <code>{time}</code>, <code>{ext}</code>.
+    </p>
+    <label class="check"><input type="checkbox" name="keep_local_after_upload" {% if form.keep_local_after_upload %}checked{% endif %}>
+      keep local files after all uploads completed
+    </label>
+  </section>
+
+  <section class="card">
+    <h2>Destinations</h2>
+    <p class="hint">Each camera gets its own path on each destination. Archive files get timestamped names; the latest file is overwritten atomically (e.g. <code>current.jpg</code>).</p>
+    {% for destination in destinations %}
+      {% set link = form.links[destination.id] %}
+      <div class="link-card">
+        <label class="check strong">
+          <input type="checkbox" name="link_{{ destination.id }}_enabled"
+                 data-link-toggle="link-fields-{{ destination.id }}"
+                 {% if link.enabled %}checked{% endif %}>
+          {{ destination.name }}
+          <span class="muted small">{{ destination.protocol|upper }} · {{ destination.host }}{{ destination.base_dir }}</span>
+        </label>
+        <div id="link-fields-{{ destination.id }}" class="link-fields">
+          <label>Remote directory (relative to base <code>{{ destination.base_dir }}</code>)
+            <input name="link_{{ destination.id }}_remote" value="{{ link.remote_dir_template }}">
+          </label>
+          <div class="grid two">
+            <label>Archive filename template (optional)
+              <input name="link_{{ destination.id }}_archive" value="{{ link.archive_filename_template }}">
+            </label>
+            <label>Latest filename (optional, fixed)
+              <input name="link_{{ destination.id }}_latest" value="{{ link.latest_filename }}"
+                     placeholder="current.jpg">
+            </label>
+          </div>
+        </div>
+      </div>
+    {% else %}
+      <p class="muted">No destinations exist yet. <a href="{{ root }}/destinations/new">Create one first</a>.</p>
+    {% endfor %}
+  </section>
+
+  <div class="form-actions">
+    <button class="btn primary" type="submit">Save camera</button>
+    <a class="btn" href="{{ root }}/cameras">Cancel</a>
+  </div>
+</form>
+{% endblock %}

@@ -1,0 +1,209 @@
+from __future__ import annotations
+
+from datetime import datetime
+
+import pytest
+
+from app.camera import FetchResult
+from app.config import get_settings
+from app.models import Camera, CameraDestination, Destination, Event, Snapshot, Transfer
+from app.scheduler import run_capture
+
+
+def fake_image() -> bytes:
+    from app.imaging import make_placeholder
+
+    return make_placeholder("cam", datetime(2026, 1, 1, 12, 0))
+
+
+def make_camera(db, **overrides):
+    values = dict(
+        name="cam",
+        url="http://camera/snap.jpg",
+        enabled=True,
+        interval_seconds=10,
+        timeout_seconds=5,
+        failure_threshold=1,
+        recovery_threshold=2,
+        stale_threshold=0,
+        fallback_mode="every_slot",
+        local_filename_template="{camera_slug}/{timestamp:%Y%m%d-%H%M%S}.jpg",
+    )
+    values.update(overrides)
+    camera = Camera(**values)
+    db.add(camera)
+    db.flush()
+    return camera
+
+
+def make_destination(db):
+    destination = Destination(
+        name="dest",
+        protocol="sftp",
+        host="127.0.0.1",
+        username="user",
+        base_dir="/srv/cams",
+        enabled=True,
+        upload_mode="interval",
+        upload_interval_seconds=3600,
+        max_attempts=2,
+        max_age_hours=24,
+        failure_threshold=1,
+    )
+    db.add(destination)
+    db.flush()
+    return destination
+
+
+def make_link(db, camera, destination):
+    db.add(
+        CameraDestination(
+            camera_id=camera.id,
+            destination_id=destination.id,
+            enabled=True,
+            remote_dir_template="{camera_slug}",
+            archive_filename_template="{camera_slug}_{timestamp:%H%M%S}.jpg",
+            latest_filename="current.jpg",
+        )
+    )
+    db.commit()
+    db.refresh(camera)
+
+
+def patch_fetch(monkeypatch, result: FetchResult):
+    async def fake(*args, **kwargs):
+        return result
+
+    monkeypatch.setattr("app.scheduler.fetch_snapshot", fake)
+
+
+async def test_success_writes_snapshot_and_queue(db, monkeypatch):
+    camera = make_camera(db)
+    destination = make_destination(db)
+    make_link(db, camera, destination)
+    patch_fetch(
+        monkeypatch,
+        FetchResult(ok=True, data=fake_image(), status_code=200, duration_ms=3),
+    )
+
+    await run_capture(camera.id, trigger="manual")
+
+    db.expire_all()
+    snapshots = db.query(Snapshot).all()
+    assert len(snapshots) == 1
+    assert snapshots[0].status == "ok"
+    assert snapshots[0].local_path
+    path = get_settings().snapshot_dir / snapshots[0].local_path
+    assert path.exists()
+
+    transfers = db.query(Transfer).order_by(Transfer.kind).all()
+    assert [(t.kind, t.status) for t in transfers] == [
+        ("archive", "pending"),
+        ("latest", "pending"),
+    ]
+
+    camera = db.get(Camera, camera.id)
+    assert camera.is_offline is False
+    assert camera.consecutive_failures == 0
+    assert camera.last_success_at is not None
+
+
+async def test_failure_marks_offline_and_queues_fallback(db, monkeypatch):
+    camera = make_camera(db)
+    destination = make_destination(db)
+    make_link(db, camera, destination)
+    patch_fetch(monkeypatch, FetchResult(ok=False, error="connection refused", duration_ms=4))
+
+    await run_capture(camera.id, trigger="manual")
+
+    db.expire_all()
+    snapshot = db.query(Snapshot).one()
+    assert snapshot.status == "failed"
+    assert "connection refused" in snapshot.error
+
+    camera = db.get(Camera, camera.id)
+    assert camera.is_offline is True
+    assert camera.consecutive_failures == 1
+
+    transfers = sorted(t.kind for t in db.query(Transfer).all())
+    assert transfers == ["fallback_archive", "fallback_latest"]
+
+    events = [event.kind for event in db.query(Event).all()]
+    assert "camera_offline" in events
+
+
+async def test_recovery_notification_after_threshold(db, monkeypatch):
+    camera = make_camera(db, recovery_threshold=2)
+    destination = make_destination(db)
+    make_link(db, camera, destination)
+
+    patch_fetch(monkeypatch, FetchResult(ok=False, error="down", duration_ms=1))
+    await run_capture(camera.id, trigger="manual")
+
+    patch_fetch(
+        monkeypatch,
+        FetchResult(ok=True, data=fake_image(), status_code=200, duration_ms=1),
+    )
+    await run_capture(camera.id, trigger="manual")
+    db.expire_all()
+    camera = db.get(Camera, camera.id)
+    assert camera.is_offline is False
+    assert camera.recovering is True
+
+    await run_capture(camera.id, trigger="manual")
+    db.expire_all()
+    camera = db.get(Camera, camera.id)
+    assert camera.recovering is False
+    event_kinds = [event.kind for event in db.query(Event).all()]
+    assert event_kinds.count("camera_recovery") == 1
+
+
+async def test_stale_detection(db, monkeypatch):
+    camera = make_camera(db, stale_threshold=1)
+    destination = make_destination(db)
+    make_link(db, camera, destination)
+    patch_fetch(
+        monkeypatch,
+        FetchResult(ok=True, data=fake_image(), status_code=200, duration_ms=1),
+    )
+
+    await run_capture(camera.id, trigger="manual")
+    await run_capture(camera.id, trigger="manual")
+
+    db.expire_all()
+    statuses = [snapshot.status for snapshot in db.query(Snapshot).order_by(Snapshot.id)]
+    assert statuses == ["ok", "stale"]
+    camera = db.get(Camera, camera.id)
+    assert camera.is_stale is True
+    assert "camera_stale" in [event.kind for event in db.query(Event).all()]
+
+
+async def test_invalid_image_is_a_failure(db, monkeypatch):
+    camera = make_camera(db)
+    destination = make_destination(db)
+    make_link(db, camera, destination)
+    patch_fetch(
+        monkeypatch,
+        FetchResult(ok=True, data=b"<html>login</html>", status_code=200, duration_ms=1),
+    )
+
+    await run_capture(camera.id, trigger="manual")
+
+    db.expire_all()
+    snapshot = db.query(Snapshot).one()
+    assert snapshot.status == "failed"
+    assert "not a decodable image" in snapshot.error
+
+
+@pytest.mark.parametrize("trigger", ["manual", "scheduled"])
+async def test_trigger_is_recorded(db, monkeypatch, trigger):
+    camera = make_camera(db)
+    destination = make_destination(db)
+    make_link(db, camera, destination)
+    patch_fetch(
+        monkeypatch,
+        FetchResult(ok=True, data=fake_image(), status_code=200, duration_ms=1),
+    )
+    await run_capture(camera.id, trigger=trigger)
+    db.expire_all()
+    assert db.query(Snapshot).one().trigger == trigger

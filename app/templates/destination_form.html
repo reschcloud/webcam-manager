@@ -1,0 +1,195 @@
+{% extends "base.html" %}
+{% block title %}{{ 'Edit' if destination else 'New' }} destination · Webcam Manager{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h1>{{ 'Edit destination' if destination else 'New destination' }}</h1>
+  <a class="btn small" href="{{ root }}/destinations">Back</a>
+</div>
+
+{% if destination %}
+<div class="flash {{ 'error' if destination.is_offline else 'ok' }}">
+  State: {{ 'offline' if destination.is_offline else 'online' }}
+  · failures: {{ destination.consecutive_failures }}
+  {% if destination.last_error %}<br>Last error: {{ destination.last_error }}{% endif %}
+</div>
+{% endif %}
+
+<form method="post" action="{{ root }}/destinations/{% if form.id %}{{ form.id }}/edit{% else %}new{% endif %}">
+  <input type="hidden" name="_csrf" value="{{ csrf }}">
+
+  <section class="card">
+    <h2>Server</h2>
+    <div class="grid two">
+      <label>Name
+        <input name="name" value="{{ form.name }}" required maxlength="120">
+      </label>
+      <label>Enabled
+        <span class="check"><input type="checkbox" name="enabled" {% if form.enabled %}checked{% endif %}> upload to this destination</span>
+      </label>
+    </div>
+    <div class="grid three">
+      <label>Protocol
+        <select name="protocol" id="dest_protocol">
+          {% for value in ['ftps','sftp','scp'] %}
+            <option value="{{ value }}" {% if form.protocol == value %}selected{% endif %}>{{ value|upper }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <label>FTPS mode
+        <select name="ftps_mode">
+          <option value="explicit" {% if form.ftps_mode == 'explicit' %}selected{% endif %}>Explicit (AUTH TLS)</option>
+          <option value="implicit" {% if form.ftps_mode == 'implicit' %}selected{% endif %}>Implicit (port 990)</option>
+        </select>
+      </label>
+      <label>Port
+        <input type="number" name="port" min="1" max="65535" value="{{ form.port }}" required>
+      </label>
+    </div>
+    <div class="grid two">
+      <label>Host
+        <input name="host" value="{{ form.host }}" required>
+      </label>
+      <label>Username
+        <input name="username" value="{{ form.username }}" autocomplete="off">
+      </label>
+    </div>
+    <div class="grid two">
+      <label>Authentication
+        <select name="auth_type" id="dest_auth_type">
+          <option value="password" {% if form.auth_type == 'password' %}selected{% endif %}>Password</option>
+          <option value="key" {% if form.auth_type == 'key' %}selected{% endif %}>SSH private key (SFTP/SCP)</option>
+        </select>
+      </label>
+      <label>Base directory (absolute)
+        <input name="base_dir" value="{{ form.base_dir }}" required>
+      </label>
+    </div>
+
+    <div id="dest-password" class="subcard">
+      <label>Password
+        <input type="password" name="password" autocomplete="new-password"
+               placeholder="{{ 'leave blank to keep current' if form.has_password else '' }}">
+      </label>
+      {% if form.has_password %}
+        <label class="check"><input type="checkbox" name="clear_password"> clear stored password</label>
+      {% endif %}
+    </div>
+
+    <div id="dest-key" class="subcard">
+      <label>Private key (OpenSSH PEM, unencrypted or with passphrase)
+        <textarea name="private_key" rows="6" spellcheck="false"
+                  placeholder="{{ 'leave blank to keep current' if form.has_private_key else '-----BEGIN OPENSSH PRIVATE KEY-----' }}"></textarea>
+      </label>
+      <label>Key passphrase (optional)
+        <input type="password" name="key_passphrase" autocomplete="new-password">
+      </label>
+      {% if form.has_private_key %}
+        <label class="check"><input type="checkbox" name="clear_key"> clear stored private key and passphrase</label>
+      {% endif %}
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>Security and transfer</h2>
+    <div class="grid two">
+      <label class="check"><input type="checkbox" name="verify_tls" {% if form.verify_tls %}checked{% endif %}>
+        verify FTPS TLS certificate</label>
+      <label class="check"><input type="checkbox" name="strict_host_key" {% if form.strict_host_key %}checked{% endif %}>
+        strict SSH host key check (system known_hosts only, no TOFU)</label>
+    </div>
+    <div class="grid two">
+      <label class="check"><input type="checkbox" name="passive" {% if form.passive %}checked{% endif %}>
+        FTPS passive mode</label>
+      <label class="check"><input type="checkbox" name="atomic_upload" {% if form.atomic_upload %}checked{% endif %}>
+        atomic upload (temp file + rename)</label>
+    </div>
+    {% if form.host_key_fingerprint %}
+      <p class="hint">Pinned SSH host key: <code>{{ form.host_key_fingerprint }}</code></p>
+    {% else %}
+      <p class="hint">No SSH host key pinned yet. The first successful connection pins the server key (TOFU).</p>
+    {% endif %}
+  </section>
+
+  <section class="card">
+    <h2>Batching and retries</h2>
+    <div class="grid three">
+      <label>Upload mode
+        <select name="upload_mode">
+          <option value="immediate" {% if form.upload_mode == 'immediate' %}selected{% endif %}>Immediate (debounced)</option>
+          <option value="interval" {% if form.upload_mode == 'interval' %}selected{% endif %}>Fixed interval</option>
+        </select>
+      </label>
+      <label>Interval (seconds)
+        <input type="number" name="upload_interval_seconds" min="10" value="{{ form.upload_interval_seconds }}">
+      </label>
+      <label>Batch size
+        <input type="number" name="max_batch_size" min="1" max="500" value="{{ form.max_batch_size }}">
+      </label>
+    </div>
+    <div class="grid three">
+      <label>Max attempts
+        <input type="number" name="max_attempts" min="1" max="100" value="{{ form.max_attempts }}">
+      </label>
+      <label>Max age (hours, 0 = unlimited)
+        <input type="number" name="max_age_hours" min="0" max="8760" value="{{ form.max_age_hours }}">
+      </label>
+      <label>Offline after N failed batches
+        <input type="number" name="failure_threshold" min="1" max="100" value="{{ form.failure_threshold }}">
+      </label>
+    </div>
+    <p class="hint">Backoff: 30 s, 2 min, 10 min, 30 min, then hourly. For a fixed "latest" filename only the newest queued version is uploaded.</p>
+  </section>
+
+  <div class="form-actions">
+    <button class="btn primary" type="submit">Save destination</button>
+    <a class="btn" href="{{ root }}/destinations">Cancel</a>
+  </div>
+</form>
+
+{% if destination %}
+<section class="card">
+  <h2>Actions</h2>
+  <div class="actions">
+    <form method="post" action="{{ root }}/destinations/{{ destination.id }}/test">
+      <input type="hidden" name="_csrf" value="{{ csrf }}">
+      <button class="btn" type="submit">Test connection and write</button>
+    </form>
+    <form method="post" action="{{ root }}/destinations/{{ destination.id }}/retry-failed">
+      <input type="hidden" name="_csrf" value="{{ csrf }}">
+      <button class="btn" type="submit">Re-queue failed transfers</button>
+    </form>
+    {% if destination.host_key_fingerprint %}
+      <form method="post" action="{{ root }}/destinations/{{ destination.id }}/reset-host-key"
+            data-confirm="Clear the pinned SSH host key? Only do this if the server key legitimately changed.">
+        <input type="hidden" name="_csrf" value="{{ csrf }}">
+        <button class="btn warn" type="submit">Reset pinned host key</button>
+      </form>
+    {% endif %}
+  </div>
+</section>
+
+<section class="card">
+  <h2>Recent transfers</h2>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Time</th><th>Camera</th><th>Kind</th><th>Status</th><th>Path</th><th>Duration</th><th>Error</th></tr></thead>
+      <tbody>
+      {% for transfer, snapshot, camera in transfers %}
+        <tr>
+          <td>{{ transfer.created_at|dt }}</td>
+          <td>{{ camera.name }}</td>
+          <td>{{ transfer.kind }}</td>
+          <td><span class="badge {{ 'ok' if transfer.status == 'ok' else ('error' if transfer.status in ['failed','expired'] else 'warn') }}">{{ transfer.status }}</span></td>
+          <td class="mono small">{{ transfer.remote_path }}</td>
+          <td>{{ transfer.duration_ms|duration }}</td>
+          <td class="error-text">{{ transfer.error or '' }}</td>
+        </tr>
+      {% else %}
+        <tr><td colspan="7" class="muted">No transfers yet.</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endif %}
+{% endblock %}

@@ -1,0 +1,86 @@
+# AGENTS.md
+
+Webcam Manager: a single-container FastAPI service that captures webcam stills on a
+schedule, queues uploads to FTPS/SFTP/SCP servers, and exposes a server-rendered admin
+GUI. Python 3.12, SQLite + Alembic, APScheduler, Jinja2. Decisions live in `adr/`;
+the implementation plan is `PLAN.md`.
+
+## Commands
+
+```bash
+# setup
+python3 -m venv .venv && .venv/bin/pip install -e '.[dev]'
+
+# verify (run all four before finishing)
+.venv/bin/ruff check .
+.venv/bin/ruff format --check .
+.venv/bin/pyright
+.venv/bin/pytest
+
+# local dev server (no TLS, no scheduler)
+WCM_DATA_DIR=./data WCM_SECRET_KEY=dev-secret WCM_COOKIE_SECURE=false \
+WCM_TLS_MODE=off WCM_SCHEDULER_ENABLED=false \
+.venv/bin/uvicorn app.main:app --reload --port 8000
+
+# migrations
+WCM_DATA_DIR=./data WCM_SECRET_KEY=dev-secret .venv/bin/alembic upgrade head
+WCM_DATA_DIR=./data WCM_SECRET_KEY=dev-secret .venv/bin/alembic check
+
+# docker
+docker compose up -d --build
+./scripts/smoke-test.sh
+
+# release (clean tree, notes file docs/release-notes/<version>.md)
+./scripts/release.sh 0.1.0
+```
+
+- Run a single test: `.venv/bin/pytest tests/test_pipeline.py::test_failure_marks_offline_and_queues_fallback -q`.
+- The in-process explicit-FTPS test runs by default. External SFTP/SCP/FTPS tests are
+  skipped unless `WCM_TEST_SFTP_PORT` / `WCM_TEST_SCP_PORT` / `WCM_TEST_FTPS_PORT` are
+  set (see `docker-compose.test.yml`).
+
+## Architecture
+
+- `app/main.py` – app factory, auth middleware, security headers, lifespan
+  (migrations, seed settings, workers, scheduler).
+- `app/scheduler.py` – capture jobs, camera state machine, cleanup.
+- `app/transfers/queue.py` – persistent queue claim/backoff/supersede.
+- `app/transfers/worker.py` – one worker per destination, batching, state/notifications.
+- `app/transfers/protocols.py` – FTPS/SFTP/SCP clients, host-key policy, test upload.
+- `app/web/` + `app/templates/` – server-rendered GUI; `app/static/app.js` only.
+- `app/migrations/` – Alembic; schema changes require a new revision.
+
+## Invariants and gotchas
+
+- **Exactly one Uvicorn worker.** APScheduler runs in-process; multiple workers would
+  duplicate captures and uploads.
+- **No network I/O inside a DB transaction.** Load detached runtime/config data, close
+  the session, fetch/upload, then record results in a short transaction.
+- **Filenames come from `slot_at`, not fetch completion.** Fallback images must use the
+  same rendered remote names as the missing capture.
+- **`latest` transfers are superseded** by newer pending ones for the same remote path.
+  Archive transfers are delivered in order. One connection per destination per batch.
+- **Local files are kept** while a transfer is pending and when a transfer is
+  `failed`/`expired` (manual retry), not only when `keep_local_after_upload` is set.
+- **Interval-mode destinations** ignore `wake_destinations()`; only immediate-mode
+  destinations are woken. Use `wake_destinations(..., force=True)` for explicit retries.
+- **Secrets** are Fernet-encrypted with an HKDF key from `WCM_SECRET_KEY`. Changing the
+  key without `WCM_SECRET_KEY_PREVIOUS` makes stored credentials unreadable. Never render
+  stored secrets in forms; blank input means "keep".
+- **SQLite** is single-writer. Keep transactions short; use the backup API, never a file
+  copy of a live WAL DB.
+- **Alembic is mandatory** for schema changes. Do not use `create_all` in app code.
+  Run `alembic check`; CI fails on drift.
+- **Template paths** must stay inside the snapshot root (local) or destination base
+  directory (remote). Use the helpers in `app/timeslots.py`/`app/util.py`.
+- **CSP blocks inline scripts.** Put JS in `app/static/app.js` (or `theme.js`), not in
+  templates. The UI follows the microvms-acap calm tokens: one 15px font size,
+  borderless surfaces, blue accent, status dots; theme is Auto/Light/Dark via
+  `theme.js` before first paint.
+- **Tests set `WCM_*` env in `tests/conftest.py` before importing app modules** because
+  `app/db.py` builds the engine at import time.
+- **Container runs as UID/GID 1000** (entrypoint `setpriv`); `data/` and `certs/` are
+  chowned at startup. Changing `WCM_PUID`/`WCM_PGID` is supported by the entrypoint.
+- **Times**: DB and scheduler use naive UTC; filenames/active hours use `WCM_TZ`.
+- **ADRs** are the place for cross-cutting decisions; update the relevant ADR or add a
+  new one instead of only changing code.
