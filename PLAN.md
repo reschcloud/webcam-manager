@@ -458,7 +458,8 @@ ACME certificates (use the proxy), archive bundles (zip/tar).
 Later candidates: MJPEG first-frame extraction, cookie/form-login cameras, camera
 client certificates (mTLS), WebDAV/HTTP PUT and S3 destinations, config
 export/import, Prometheus `/metrics`, daily digest notifications, image overlays
-(timestamp/watermark), resize per destination.
+(timestamp/watermark), resize per destination, cameras without destinations
+(see `docs/backlog.md`).
 
 ## 21. Review changelog (revision 2)
 
