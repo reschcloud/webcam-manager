@@ -30,8 +30,40 @@
       </label>
     </div>
     <label>Snapshot URL
-      <input name="url" value="{{ form.url }}" required placeholder="https://camera.example/snapshot.jpg">
+      <input name="url" id="camera_url" value="{{ form.url }}" required placeholder="https://camera.example/snapshot.jpg">
     </label>
+
+    <div class="subcard preset-card">
+      <div>
+        <strong>Example URLs</strong>
+        <span class="muted">Click a vendor to fill the URL. Replace <code>CAMERA-IP</code> and set credentials under Authentication.</span>
+      </div>
+      <div class="preset-controls">
+        <label>Resolution
+          <select id="preset_resolution">
+            <option value="1920x1080">1920×1080</option>
+            <option value="1280x720" selected>1280×720</option>
+            <option value="640x480">640×480</option>
+            <option value="default">Camera default (omit)</option>
+          </select>
+        </label>
+        <label>Axis compression (0 = best, 100 = smallest)
+          <input type="number" id="preset_compression" min="0" max="100" value="25">
+        </label>
+      </div>
+      <div class="preset-buttons">
+        <button type="button" class="btn small" data-camera-preset="axis" data-auth="digest">Axis</button>
+        <button type="button" class="btn small" data-camera-preset="hikvision" data-auth="digest">Hikvision</button>
+        <button type="button" class="btn small" data-camera-preset="reolink" data-auth="basic">Reolink</button>
+        <button type="button" class="btn small" data-camera-preset="dahua" data-auth="digest">Dahua</button>
+        <button type="button" class="btn small" data-camera-preset="amcrest" data-auth="digest">Amcrest</button>
+        <button type="button" class="btn small" data-camera-preset="uniview" data-auth="digest">Uniview</button>
+      </div>
+      <p class="hint" id="preset_note">
+        Only Axis supports resolution and compression per snapshot. Hikvision may accept
+        an optional resolution; other vendors use their configured stream/snapshot quality.
+      </p>
+    </div>
     <div class="grid two">
       <label>Interval (seconds, min 10)
         <input type="number" name="interval_seconds" min="10" value="{{ form.interval_seconds }}" required>

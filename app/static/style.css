@@ -260,6 +260,17 @@ section { margin: 24px 0; }
 .link-name,
 .link-meta { min-width: 0; overflow-wrap: anywhere; }
 
+.preset-controls {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.preset-buttons { display: flex; flex-wrap: wrap; gap: 8px; }
+.preset-card .hint { margin: 0; }
+@media (max-width: 640px) {
+  .preset-controls { grid-template-columns: 1fr; }
+}
+
 .cards {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));

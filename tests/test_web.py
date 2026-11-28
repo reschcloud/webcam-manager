@@ -235,6 +235,16 @@ def test_root_path_rendering(client):
         assert 'action="/webcams/login"' in page.text
 
 
+def test_camera_form_has_vendor_url_presets(client):
+    login(client)
+    page = client.get("/cameras/new")
+    assert page.status_code == 200
+    for vendor in ("axis", "hikvision", "reolink", "dahua", "amcrest", "uniview"):
+        assert f'data-camera-preset="{vendor}"' in page.text
+    assert 'id="preset_resolution"' in page.text
+    assert 'id="preset_compression"' in page.text
+
+
 def test_new_destination_defaults_to_strict_host_keys(client):
     login(client)
     page = client.get("/destinations/new")

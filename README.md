@@ -142,6 +142,40 @@ destination page only after verifying a legitimate key change.
   `{destination_slug}`, `{timestamp}` (local, supports format specs), `{utc}`,
   `{date}`, `{time}`, `{ext}`.
 
+### Snapshot URL presets
+
+The camera form has an **Example URLs** card. Clicking a vendor fills the URL field,
+keeps an existing host/scheme when possible, and selects the usual authentication mode.
+Replace `CAMERA-IP` (and set username/password) before saving.
+
+| Vendor | Example | Per-request resolution | Per-request compression |
+|---|---|---|---|
+| **Axis** | `http://CAMERA-IP/axis-cgi/jpg/image.cgi?resolution=1280x720&compression=25` | yes | yes (`0..100`, higher = smaller/lower quality) |
+| **Hikvision** | `http://CAMERA-IP/ISAPI/Streaming/channels/101/picture?videoResolutionWidth=1280&videoResolutionHeight=720` | optional, often ignored | no; set on device |
+| **Reolink** | `http://CAMERA-IP/cgi-bin/api.cgi?cmd=Snap&channel=0&rs=abc12345` | no | no; follows main stream |
+| **Dahua** | `http://CAMERA-IP/cgi-bin/snapshot.cgi?channel=1` | no | no; follows snapshot format |
+| **Amcrest** | `http://CAMERA-IP/cgi-bin/snapshot.cgi?channel=1` | no | no; follows snapshot format |
+| **Uniview** | `http://CAMERA-IP/LAPI/V1.0/Channels/1/Media/Video/Streams/0/Snapshot` | no | no; stream 0 = main |
+
+Notes:
+
+- **Axis** is the only vendor here with documented resolution *and* compression per
+  snapshot. Use Digest over HTTP, Basic over HTTPS. High quality ≈ 10–25, preview ≈ 75+.
+- **Hikvision** uses Digest. Channel IDs are `camera × 100 + 1` (`101`, `201`, …).
+  The width/height parameters are documented but frequently ignored on NVR/DVR;
+  ISAPI has no quality parameter.
+- **Reolink** channels are 0-based; `rs` is a cache-buster. Basic auth works on most
+  firmware; the documented alternative is `user`/`password` query parameters.
+- **Dahua/Amcrest** use channel 1-based numbering; `subtype` is not a documented
+  snapshot parameter.
+- **Uniview** uses Digest; stream `0` is main, `1` is sub.
+- All URLs are HTTP examples. Use HTTPS where the camera supports it, and avoid
+  embedding credentials in the URL (use the Authentication fields).
+- Sources: [Axis VAPIX video streaming](https://developer.axis.com/vapix/network-video/video-streaming/),
+  [Hikvision ISAPI guide](https://github.com/loozhengyuan/hikvision-sdk/blob/master/resources/isapi.pdf),
+  [Reolink HTTP API v8](https://github.com/rgl/reolink-e1-zoom-playground/blob/main/reolink-camera-http-api-user-guide.pdf),
+  [Amcrest/Dahua CGI SDK](https://s3.amazonaws.com/amcrest-files/AMCREST_CGI_SDK_API.pdf).
+
 Uploads run through a persistent queue. A destination worker opens one connection per
 run and delivers a batch. For a fixed `latest` filename, only the newest queued
 version is uploaded after an outage. Retries back off 30 s, 2 min, 10 min, 30 min, then
