@@ -377,8 +377,11 @@ annotated tag and pushes it.
 
 ## License
 
-GNU Affero General Public License v3.0 only (`AGPL-3.0-only`), see
-[`LICENSE`](LICENSE). Because Webcam Manager is a network service, AGPL section 13
-applies: users interacting with it over a network must be able to obtain the
-corresponding source. The source is published at
-<https://github.com/reschcloud/webcam-manager>.
+European Union Public Licence v1.2 only (`EUPL-1.2`), see [`LICENSE`](LICENSE).
+EUPL-1.2 is a copyleft licence: if you distribute or communicate the work or a
+modified version, the source must remain available under the EUPL or a compatible
+licence listed in its appendix. The source is published at
+<https://github.com/reschcloud/webcam-manager>, and the running web interface links
+to it in the footer.
+
+The dependency licence audit is documented in [`docs/licensing.md`](docs/licensing.md).

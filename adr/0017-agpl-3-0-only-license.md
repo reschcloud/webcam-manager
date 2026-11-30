@@ -1,6 +1,6 @@
 # 0017 – AGPL-3.0-only license
 
-- Status: accepted
+- Status: superseded by `0020-eupl-1-2-license.md`
 - Date: 2026-11-28
 - Supersedes: the MIT decision in `PLAN.md` (never recorded as its own ADR)
 

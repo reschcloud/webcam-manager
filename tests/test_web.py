@@ -258,6 +258,13 @@ def test_theme_asset_is_served(client):
     assert "prefers-color-scheme" in response.text
 
 
+def test_footer_links_to_source(client):
+    login(client)
+    page = client.get("/")
+    assert page.status_code == 200
+    assert 'href="https://github.com/reschcloud/webcam-manager"' in page.text
+
+
 def test_logout_requires_csrf(client):
     token = login(client)
     response = client.post("/logout", data={}, follow_redirects=False)

@@ -35,7 +35,7 @@ reverse proxy is the recommended production setup.
 | Worker model | Exactly one Uvicorn worker per container. |
 | Retention | Snapshot files 30 days, raw snapshot/transfer rows 30 days, events 90 days, hourly stats 400 days. `0` disables. Optional total cache quota. |
 | UI language | English. |
-| License | AGPL-3.0-only. |
+| License | EUPL-1.2. |
 
 ## 3. Technology
 
@@ -362,6 +362,7 @@ Written in phase 0 from this plan; updated whenever a decision changes.
 17. `0017-agpl-3-0-only-license.md`
 18. `0018-security-and-recovery-hardening.md`
 19. `0019-vendor-snapshot-url-presets.md`
+20. `0020-eupl-1-2-license.md`
 
 Format: status, context, decision, consequences, alternatives considered.
 
@@ -430,7 +431,7 @@ Tests are written **with each phase**, not at the end.
 6. **Packaging** – [x] Dockerfile, compose, entrypoint, TLS modes, install script,
    tag-based update, rollback, backup and smoke test. Fresh install, update to a tag
    and rollback were exercised in a temporary checkout.
-7. **Documentation + hardening** – [x] README, AGENTS.md, 19 ADRs, smoke test,
+7. **Documentation + hardening** – [x] README, AGENTS.md, 20 ADRs, smoke test,
    retention/quota implementation. The 24 h load test with 20 cameras was not run.
 
 ## 19. Acceptance criteria
