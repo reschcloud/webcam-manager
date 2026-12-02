@@ -30,6 +30,11 @@ WCM_DATA_DIR=./data WCM_SECRET_KEY=dev-secret .venv/bin/alembic check
 docker compose up -d --build
 ./scripts/smoke-test.sh
 
+# install / update / rollback (same script)
+./scripts/install.sh
+./scripts/install.sh --update
+./scripts/install.sh --rollback
+
 # release (clean tree, notes file docs/release-notes/<version>.md)
 ./scripts/release.sh <major.minor.patch>
 ```

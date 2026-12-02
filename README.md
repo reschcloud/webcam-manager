@@ -1,9 +1,60 @@
 # Webcam Manager
 
-Self-hosted Docker service that fetches still images from HTTP(S) webcams, keeps a
-local cache, uploads them to one or more servers over FTPS, SFTP or SCP, and monitors
-camera and upload availability. Configuration and statistics are managed in a
-password-protected web GUI.
+Webcam Manager is a self-hosted Docker service that fetches still images from
+HTTP(S) webcams on a schedule, keeps a local cache, uploads them to one or more
+servers over FTPS, SFTP or SCP, and monitors camera and upload availability.
+Everything is configured and monitored in a password-protected web GUI.
+
+## Quick start
+
+Requirements: Docker with Compose v2, `git`, `openssl`, `curl`.
+
+```bash
+git clone https://github.com/reschcloud/webcam-manager.git
+cd webcam-manager
+./scripts/install.sh
+```
+
+The same script installs and updates. Without an action flag it installs a fresh
+checkout (no `.env`) and updates an existing installation (`.env` present):
+
+```bash
+./scripts/install.sh              # install, or update if already installed
+./scripts/install.sh --update     # force an update to the latest release tag
+./scripts/install.sh --rollback   # restore the previous version and its data
+./scripts/install.sh --help       # all options
+```
+
+`install.sh` creates `.env` with a random secret key and admin password, generates a
+self-signed certificate, builds the image, starts the container and waits for it to
+become healthy. An update stops the container, archives `data/` and `.env`, checks out
+the requested tag, rebuilds and verifies health.
+
+Open `https://localhost:8443/`, accept the self-signed certificate warning and sign in
+with `admin` and the password stored in `.env` (`WCM_ADMIN_PASSWORD`, mode `0600`).
+
+### Run the script outside a checkout
+
+If you keep `install.sh` outside a checkout, set `WCM_REPO_URL` (or pass
+`--repo-url`); the script clones into `$HOME/webcam-manager` (override with
+`WCM_INSTALL_DIR` or `--dir`):
+
+```bash
+WCM_REPO_URL=https://github.com/reschcloud/webcam-manager.git ./install.sh
+```
+
+### Manual start
+
+```bash
+cp .env.example .env
+# set a 32+ character WCM_SECRET_KEY and a strong WCM_ADMIN_PASSWORD, plus WCM_TZ;
+# startup refuses the template values unless WCM_ALLOW_INSECURE_DEFAULTS=true
+mkdir -p data certs
+./scripts/gen-certs.sh certs localhost
+docker compose up -d --build
+```
+
+## Features
 
 - Periodic, wall-clock aligned snapshots with basic, digest, bearer, query-token and
   custom-header authentication.
@@ -21,49 +72,10 @@ password-protected web GUI.
   [`microvms-acap`](https://github.com/reschcloud/microvms-acap), with an
   Auto / Light / Dark switch in the top bar.
 - Self-signed HTTPS by default; designed to sit behind a TLS reverse proxy.
-- Install, update, rollback and backup scripts.
+- Unified install/update script with rollback and backup helpers.
 
 Architecture decisions are documented in [`adr/`](adr/). The implementation plan is in
 [`PLAN.md`](PLAN.md).
-
-## Quick start
-
-Requirements: Docker with Compose v2, `git`, `openssl`, `curl`.
-
-### Install from GitHub
-
-```bash
-git clone https://github.com/<owner>/webcam-manager.git
-cd webcam-manager
-./scripts/install.sh
-```
-
-If you keep a copy of `install.sh` outside a checkout, set `WCM_REPO_URL`; the script
-then clones into `$HOME/webcam-manager` (override with `WCM_INSTALL_DIR`).
-
-The script creates `.env` with a random secret key and admin password, generates a
-self-signed certificate, builds the image, starts the container and waits for it to
-become healthy.
-
-### Install from an existing checkout
-
-```bash
-./scripts/install.sh
-```
-
-Open `https://localhost:8443/`, accept the self-signed certificate warning and sign in
-with `admin` and the password stored in `.env` (`WCM_ADMIN_PASSWORD`, mode `0600`).
-
-### Manual start
-
-```bash
-cp .env.example .env
-# set a 32+ character WCM_SECRET_KEY and a strong WCM_ADMIN_PASSWORD, plus WCM_TZ;
-# startup refuses the template values unless WCM_ALLOW_INSECURE_DEFAULTS=true
-mkdir -p data certs
-./scripts/gen-certs.sh certs localhost
-docker compose up -d --build
-```
 
 ## Configuration
 
@@ -250,21 +262,36 @@ trust store.
 
 ## Operations
 
+Install, update and rollback all use `scripts/install.sh`:
+
 ```bash
-./scripts/update.sh                 # latest release tag, stop, data archive, rebuild, health check
-./scripts/update.sh --ref v0.2.0    # specific tag or branch
-./scripts/update.sh --rollback      # previous commit + pre-update data archive, if unhealthy
-./scripts/backup.sh                 # online SQLite backup + .env copy
+./scripts/install.sh                 # install, or update if already installed
+./scripts/install.sh --update        # latest release tag, stop, data archive, rebuild, health check
+./scripts/install.sh --ref v0.1.5    # specific tag or branch
+./scripts/install.sh --rollback      # previous commit + pre-update data archive, if unhealthy
+./scripts/install.sh --allow-dirty   # update with local changes in the worktree
+./scripts/backup.sh                  # online SQLite backup + .env copy
 ./scripts/backup.sh --with-snapshots
 ./scripts/smoke-test.sh
 docker compose logs -f webcam-manager
 ```
 
-`update.sh` stops the container before taking its recovery point, archives the complete
-`data/` directory (database, snapshots, fallback images) plus `.env`, and restarts it
-after the new image is healthy. Rollback restores the database, payloads and `.env`.
-Expect update downtime proportional to the size of `data/`; for very large caches,
-clean old snapshots first.
+`scripts/update.sh` is kept as a deprecated wrapper around
+`scripts/install.sh --update`. All scripts accept `--help`:
+
+| Script | Purpose |
+|---|---|
+| `scripts/install.sh` | Install, update and roll back |
+| `scripts/backup.sh` | Consistent database and `.env` backup |
+| `scripts/gen-certs.sh` | Generate the self-signed certificate |
+| `scripts/smoke-test.sh` | Rebuild and check health/login |
+| `scripts/release.sh` | Set version, tag and push a release |
+
+`install.sh --update` stops the container before taking its recovery point, archives
+the complete `data/` directory (database, snapshots, fallback images) plus `.env`, and
+restarts it after the new image is healthy. Rollback restores the database, payloads
+and `.env`. Expect update downtime proportional to the size of `data/`; for very large
+caches, clean old snapshots first.
 
 Schema migrations run automatically at container start. Before a pending migration the
 app writes a consistent SQLite backup to `data/backups/pre-migration-*.sqlite3`.

@@ -10,15 +10,20 @@ a failed update must not destroy configuration or queue state.
 
 ## Decision
 
-- `scripts/install.sh` runs from a checkout or clones `WCM_REPO_URL`; it generates
-  `.env` (random secret, random admin password, proposed timezone), certificates,
-  builds, starts and waits for health.
-- `scripts/update.sh` tracks release tags (`v*`) by default, supports `--ref`,
-  requires a clean worktree (override with `--allow-dirty`), backs up the database
-  with the SQLite online backup API and the `.env`, checks out the target, rebuilds
-  and verifies health.
-- `scripts/update.sh --rollback` restores the previous commit, database and `.env`
-  from the latest update backup.
+- `scripts/install.sh` is the single install and update entry point. Without an
+  action flag it installs a directory without `.env` and updates a directory with
+  `.env`; `--install`, `--update` and `--rollback` select a mode explicitly.
+  It runs from a checkout or clones `WCM_REPO_URL` (`--repo-url`, `--dir`), and
+  generates `.env` (random secret, random admin password, proposed timezone),
+  certificates, builds, starts and waits for health.
+- Update mode tracks release tags (`v*`) by default, supports `--ref`, requires a
+  clean worktree (override with `--allow-dirty`), archives the complete `data/`
+  directory and `.env`, checks out the target, rebuilds and verifies health.
+- `--rollback` restores the previous commit, database, payloads and `.env` from the
+  latest update backup.
+- `scripts/update.sh` is a deprecated compatibility wrapper for
+  `scripts/install.sh --update`.
+- All operational scripts support `--help` and reject unknown options.
 - Schema changes use Alembic from the first release; the container runs
   `alembic upgrade head` on startup. A pending migration triggers a consistent
   pre-migration backup in `data/backups/`.

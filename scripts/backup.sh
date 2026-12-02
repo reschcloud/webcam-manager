@@ -1,13 +1,39 @@
 #!/usr/bin/env bash
+# Create a consistent online SQLite backup plus a copy of .env.
 set -euo pipefail
 
 umask 077
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 APP_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
-cd "$APP_DIR"
+
+usage() {
+    cat <<'EOF'
+Usage: ./scripts/backup.sh [options]
+
+Create a consistent online SQLite backup and copy .env into data/backups/.
+
+Options:
+  --with-snapshots     Also archive data/snapshots/ (can be large)
+  -h, --help           Show this help and exit
+
+The backup is written to data/backups/manual-<timestamp>.*.
+Store the .env copy securely: it contains the key needed to decrypt stored
+camera and destination credentials.
+EOF
+}
 
 WITH_SNAPSHOTS=0
-[ "${1:-}" = "--with-snapshots" ] && WITH_SNAPSHOTS=1
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --with-snapshots) WITH_SNAPSHOTS=1; shift ;;
+        -h|--help) usage; exit 0 ;;
+        --) shift; break ;;
+        *) echo "error: unknown option: $1 (try --help)" >&2; exit 1 ;;
+    esac
+done
+[ $# -eq 0 ] || { echo "error: unexpected argument: $1 (try --help)" >&2; exit 1; }
+
+cd "$APP_DIR"
 
 command -v docker >/dev/null 2>&1 || { echo "error: docker is required" >&2; exit 1; }
 docker compose version >/dev/null 2>&1 || { echo "error: docker compose v2 is required" >&2; exit 1; }
@@ -31,6 +57,7 @@ if [ -f .env ]; then
 fi
 
 if [ "$WITH_SNAPSHOTS" -eq 1 ] && [ -d data/snapshots ]; then
+    command -v tar >/dev/null 2>&1 || { echo "error: tar is required for --with-snapshots" >&2; exit 1; }
     tar -czf "data/backups/manual-${STAMP}-snapshots.tar.gz" -C data snapshots
     echo "Snapshot archive: data/backups/manual-${STAMP}-snapshots.tar.gz"
 fi

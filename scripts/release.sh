@@ -2,19 +2,49 @@
 # Set the version, create an annotated tag and push it.
 # The "Release" GitHub Actions workflow creates the GitHub release from
 # docs/release-notes/<version>.md and publishes a multi-arch GHCR image.
-# Usage: ./scripts/release.sh 0.1.0   (or ./scripts/release.sh v0.1.0)
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 APP_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
-cd "$APP_DIR"
 
-VERSION="${1#v}"
+usage() {
+    cat <<'EOF'
+Usage: ./scripts/release.sh <major.minor.patch> [options]
+
+Set the version in app/__init__.py and pyproject.toml, commit if needed, create
+an annotated tag and push it. Requires a clean worktree and an existing
+docs/release-notes/<version>.md.
+
+Options:
+  -h, --help       Show this help and exit
+
+Example:
+  ./scripts/release.sh 0.1.5
+EOF
+}
+
+VERSION=""
+while [ $# -gt 0 ]; do
+    case "$1" in
+        -h|--help) usage; exit 0 ;;
+        --) shift; break ;;
+        -*) echo "error: unknown option: $1 (try --help)" >&2; exit 1 ;;
+        *)
+            [ -z "$VERSION" ] || { echo "error: unexpected argument: $1 (try --help)" >&2; exit 1; }
+            VERSION="$1"; shift ;;
+    esac
+done
+[ $# -eq 0 ] || { echo "error: unexpected argument: $1 (try --help)" >&2; exit 1; }
+[ -n "$VERSION" ] || { echo "error: version is required (try --help)" >&2; exit 1; }
+
+VERSION="${VERSION#v}"
 case "$VERSION" in
     [0-9]*.[0-9]*.[0-9]*) ;;
     *) echo "usage: $0 <major.minor.patch>" >&2; exit 1 ;;
 esac
 TAG="v$VERSION"
+
+cd "$APP_DIR"
 
 [ -z "$(git status --porcelain)" ] || {
     echo "error: working tree is not clean" >&2

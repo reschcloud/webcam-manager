@@ -78,7 +78,8 @@ app/
   web/               auth, dashboard, cameras, destinations, events, settings, common
   templates/, static/
 adr/                 0001 … 0014
-scripts/             install.sh, update.sh, backup.sh, gen-certs.sh, entrypoint.sh, smoke-test.sh
+scripts/             install.sh (install/update/rollback), update.sh (wrapper), backup.sh,
+                     gen-certs.sh, entrypoint.sh, smoke-test.sh
 tests/               unit, integration (mocked), protocol (docker, opt-in)
 Dockerfile, docker-compose.yml, docker-compose.test.yml, .env.example, README.md, AGENTS.md
 ```
@@ -324,15 +325,17 @@ Deletes cascade for snapshots/transfers/links; event references are set to NULL.
 
 ## 14. Install, update, backup
 
-- `install.sh`: preflight (docker, compose v2, git, free port, disk), uses current
-  checkout or clones `WCM_REPO_URL` at the latest tag, creates `.env` with random
-  `WCM_SECRET_KEY` and admin password (hash), proposes `WCM_TZ`, generates certs,
-  builds, starts, waits for health, prints URL and credentials once.
-- `update.sh [--ref X]`: clean-checkout check, fetch tags, record current commit,
-  **online DB backup via the running container** (`python -m app.backup`, SQLite backup
-  API – plain file copies of a WAL database are unsafe), `.env` backup, checkout target,
-  rebuild, restart, wait for health. On failure prints/executes `update.sh --rollback`
-  (previous commit + DB restore).
+- `install.sh`: one entry point for install and update. Without an action flag it
+  installs a checkout without `.env` and updates one with `.env`; `--install`,
+  `--update` and `--rollback` select a mode explicitly. Preflight (docker, compose v2,
+  git, free port, disk), uses the current checkout or clones `WCM_REPO_URL`, creates
+  `.env` with random `WCM_SECRET_KEY` and admin password (hash), proposes `WCM_TZ`,
+  generates certs, builds, starts, waits for health, prints URL and credentials once.
+- `install.sh --update [--ref X]`: clean-checkout check, fetch tags, record current
+  commit, stop the container, archive the complete `data/` directory and `.env`
+  (`update.sh` remains a deprecated wrapper), checkout target, rebuild, restart, wait
+  for health. On failure prints `install.sh --rollback` (previous commit + full data
+  restore).
 - Migrations run on container start (`alembic upgrade head`), after an automatic
   pre-migration backup when a migration is pending.
 - `backup.sh`: DB (online), `.env`, optional snapshots, timestamped archive; restore
@@ -447,7 +450,8 @@ Tests are written **with each phase**, not at the end.
 - Exactly one notification per outage and per recovery (cameras and destinations).
 - Dashboard availability excludes manual tests and inactive hours.
 - Credentials are unreadable in the SQLite file without `WCM_SECRET_KEY`.
-- `install.sh`, `update.sh` and `update.sh --rollback` work from a GitHub checkout.
+- `install.sh` (install/update), `install.sh --rollback` and the deprecated
+  `update.sh` wrapper work from a GitHub checkout.
 - Data and queue survive container restarts; no duplicate or lost transfers.
 - The app starts with a self-signed certificate by default.
 
