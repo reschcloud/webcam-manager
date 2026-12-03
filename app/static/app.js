@@ -654,7 +654,7 @@
     if (!form) return;
     var endpoint = form.dataset.linkPreviewUrl;
     if (!endpoint) return;
-    var containers = Array.from(document.querySelectorAll('[id^="remote_preview_"]'));
+    var containers = Array.from(document.querySelectorAll("dl[data-preview-kind]"));
     if (!containers.length) return;
     var timer = null;
     var controller = null;
@@ -672,13 +672,15 @@
       }
       var destinations = (data && data.destinations) || {};
       containers.forEach(function (container) {
-        var id = container.id.replace(/^remote_preview_/, "");
-        var rows = destinations[id] || [];
+        var kind = container.dataset.previewKind;
+        var rows = destinations[container.dataset.destination] || [];
         container.innerHTML = "";
         rows.forEach(function (row) {
-          var term = document.createElement("dt");
-          term.textContent = row.variant;
-          container.appendChild(term);
+          if (rows.length > 1) {
+            var term = document.createElement("dt");
+            term.textContent = row.variant;
+            container.appendChild(term);
+          }
           var detail = document.createElement("dd");
           if (row.error) {
             var error = document.createElement("span");
@@ -686,13 +688,9 @@
             error.textContent = row.error;
             detail.appendChild(error);
           } else {
-            [["archive", "Archive"], ["latest", "Current"]].forEach(function (pair) {
-              if (!row[pair[0]]) return;
-              var code = document.createElement("code");
-              code.title = pair[1];
-              code.textContent = row[pair[0]];
-              detail.appendChild(code);
-            });
+            var code = document.createElement("code");
+            code.textContent = row[kind] || "";
+            detail.appendChild(code);
           }
           container.appendChild(detail);
         });
@@ -989,6 +987,24 @@
     });
   }
 
+  // A checkbox that reveals its settings and fills a sensible default name.
+  function initToggleFields() {
+    document.querySelectorAll("input[data-toggle-field]").forEach(function (checkbox) {
+      var target = document.getElementById(checkbox.dataset.toggleField);
+      if (!target) return;
+      var input = target.querySelector("input");
+      function sync() {
+        target.hidden = !checkbox.checked;
+        if (checkbox.checked && input && !input.value.trim() && checkbox.dataset.default) {
+          input.value = checkbox.dataset.default;
+          input.dispatchEvent(new Event("input", { bubbles: true }));
+        }
+      }
+      checkbox.addEventListener("change", sync);
+      target.hidden = !checkbox.checked;
+    });
+  }
+
   function initAutoSubmit() {
     document.querySelectorAll("form[data-autosubmit] select").forEach(function (select) {
       select.addEventListener("change", function () {
@@ -1026,6 +1042,7 @@
     initAddVariant();
     initRowMenus();
     initAutoSubmit();
+    initToggleFields();
     confirmForms();
     busyButtons();
     if (!markErrorField()) focusAlert();

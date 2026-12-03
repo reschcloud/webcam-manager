@@ -198,10 +198,10 @@
         </div>
         <div class="grid three">
           <label>Local file<input name="variant_{{ variant.slot }}_local_filename_template" value="{{ variant.local_filename_template }}" {% if variant.enabled %}required{% endif %}></label>
-          <label>Archive file<input name="variant_{{ variant.slot }}_archive" value="{{ variant.archive_filename_template }}" placeholder="Destination default"></label>
-          <label>Current file<input name="variant_{{ variant.slot }}_latest" value="{{ variant.latest_filename }}" placeholder="Destination default"></label>
+          <label>Latest image name<input name="variant_{{ variant.slot }}_latest" value="{{ variant.latest_filename }}" placeholder="As set under Upload"></label>
+          <label>All images pattern<input name="variant_{{ variant.slot }}_archive" value="{{ variant.archive_filename_template }}" placeholder="As set under Upload"></label>
         </div>
-        <p class="field-help">Placeholders: <code>{camera_slug}</code> <code>{variant_slug}</code> <code>{timestamp}</code> <code>{date}</code> <code>{time}</code>. Archive and current file override the destination's names for this set.</p>
+        <p class="field-help">Placeholders: <code>{camera_slug}</code> <code>{variant_slug}</code> <code>{timestamp}</code> <code>{date}</code> <code>{time}</code>. The two names replace the ones under Upload for this set only.</p>
       </details>
     </details>
     {% endfor %}
@@ -220,17 +220,37 @@
           <span>{{ destination.name }}<span class="link-meta">{{ destination.protocol|upper }} · {{ destination.host }}</span></span>
         </label>
         <div id="link-fields-{{ destination.id }}" class="link-fields">
-          <div class="grid three">
+          {% set rows = link_previews.get(destination.id, []) %}
+          <input type="hidden" name="link_{{ destination.id }}_modes" value="1">
+          <div class="grid two">
             <label>Folder<span class="affix"><span class="affix-prefix">{{ destination.base_dir.rstrip('/') }}/</span><input name="link_{{ destination.id }}_remote" value="{{ link.remote_dir_template }}"></span></label>
-            <label>Archive file<input name="link_{{ destination.id }}_archive" value="{{ link.archive_filename_template }}"></label>
-            <label>Current file (optional)<input name="link_{{ destination.id }}_latest" value="{{ link.latest_filename }}"><span class="field-help">Overwritten on every capture.</span></label>
           </div>
-          <dl class="remote-preview" id="remote_preview_{{ destination.id }}" aria-live="polite" aria-label="Resolved file names">
-            {% for item in link_previews.get(destination.id, []) %}
-              <dt>{{ item.variant }}</dt>
-              <dd>{% if item.error %}<span class="error-text">{{ item.error }}</span>{% else %}{% if item.archive %}<code title="Archive">{{ item.archive }}</code>{% endif %}{% if item.latest %}<code title="Current">{{ item.latest }}</code>{% endif %}{% endif %}</dd>
-            {% endfor %}
-          </dl>
+
+          <div class="upload-choice">
+            <label class="check"><input type="checkbox" name="link_{{ destination.id }}_latest_on"
+                   data-toggle-field="link_{{ destination.id }}_latest_wrap" data-default="{variant_slug}.jpg"
+                   {% if link.latest_filename %}checked{% endif %}>
+              <span>Latest image<span class="field-help">One file that is replaced with every capture – for a website or live view.</span></span></label>
+            <div class="choice-body" id="link_{{ destination.id }}_latest_wrap">
+              <label>File name<input name="link_{{ destination.id }}_latest" value="{{ link.latest_filename }}"></label>
+              <dl class="remote-preview" data-preview-kind="latest" data-destination="{{ destination.id }}" aria-live="polite" aria-label="Resulting files">
+                {% for item in rows %}{% if rows|length > 1 %}<dt>{{ item.variant }}</dt>{% endif %}<dd>{% if item.error %}<span class="error-text">{{ item.error }}</span>{% else %}<code>{{ item.latest or '' }}</code>{% endif %}</dd>{% endfor %}
+              </dl>
+            </div>
+          </div>
+
+          <div class="upload-choice">
+            <label class="check"><input type="checkbox" name="link_{{ destination.id }}_archive_on"
+                   data-toggle-field="link_{{ destination.id }}_archive_wrap" data-default="{variant_slug}_{timestamp:%Y%m%d-%H%M%S%z}.jpg"
+                   {% if link.archive_filename_template %}checked{% endif %}>
+              <span>All images<span class="field-help">A new file for every capture, named by date and time – a complete history. Webcam Manager never deletes files on the server.</span></span></label>
+            <div class="choice-body" id="link_{{ destination.id }}_archive_wrap">
+              <label>File name pattern<input name="link_{{ destination.id }}_archive" value="{{ link.archive_filename_template }}"></label>
+              <dl class="remote-preview" data-preview-kind="archive" data-destination="{{ destination.id }}" aria-live="polite" aria-label="Example file">
+                {% for item in rows %}{% if rows|length > 1 %}<dt>{{ item.variant }}</dt>{% endif %}<dd>{% if item.error %}<span class="error-text">{{ item.error }}</span>{% else %}<code>{{ item.archive or '' }}</code>{% endif %}</dd>{% endfor %}
+              </dl>
+            </div>
+          </div>
         </div>
       </div>
     {% else %}
