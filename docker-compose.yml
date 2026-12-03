@@ -5,7 +5,7 @@ services:
     restart: unless-stopped
     env_file: .env
     ports:
-      - "${WCM_PUBLISH_HOST:-0.0.0.0}:${WCM_PUBLISH_PORT:-8443}:8443"
+      - "${WCM_PUBLISH_HOST:-0.0.0.0}:${WCM_PUBLISH_PORT:-8443}:${WCM_PORT:-8443}"
     volumes:
       - ./data:/data
       - ./certs:/certs

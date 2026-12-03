@@ -101,8 +101,8 @@ environment.
 | `WCM_ADMIN_PASSWORD_HASH` | empty | Preferred scrypt hash; generate with `python -m app.cli hash-password`. |
 | `WCM_SESSION_VERSION` | `1` | Changing this invalidates all issued sessions. |
 | `WCM_ALLOW_INSECURE_DEFAULTS` | `false` | Only for local development; startup refuses default/short secrets otherwise. |
-| `WCM_PORT` | `8443` | Listen port inside the container. |
-| `WCM_PUBLISH_HOST` / `WCM_PUBLISH_PORT` | `0.0.0.0` / `8443` | Compose port binding. |
+| `WCM_PORT` | `8443` | Listen port inside the container and target of the published port. |
+| `WCM_PUBLISH_HOST` / `WCM_PUBLISH_PORT` | `0.0.0.0` / `8443` | Host address and port published by Compose. |
 | `WCM_TLS_MODE` | `self-signed` | `self-signed`, `custom` or `off`. |
 | `WCM_SSL_CERTFILE` / `WCM_SSL_KEYFILE` | `/certs/server.crt|key` | Certificate paths. |
 | `WCM_CERT_HOST` | `localhost` | Hostname for generated certificate SAN. |
