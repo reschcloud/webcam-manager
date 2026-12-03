@@ -26,9 +26,11 @@ checkout (no `.env`) and updates an existing installation (`.env` present):
 ```
 
 `install.sh` creates `.env` with a random secret key and admin password, generates a
-self-signed certificate, builds the image, starts the container and waits for it to
-become healthy. An update stops the container, archives `data/` and `.env`, checks out
-the requested tag, rebuilds and verifies health.
+self-signed certificate, pulls the published GHCR image for the selected release,
+starts the container and waits for it to become healthy. An update stops the container,
+archives `data/` and `.env`, checks out the requested tag, pulls the matching image and
+verifies health. Use `--build` only if you want to build the selected release yourself
+instead of pulling the published image.
 
 Open `https://localhost:8443/`, accept the self-signed certificate warning and sign in
 with `admin` and the password stored in `.env` (`WCM_ADMIN_PASSWORD`, mode `0600`).
@@ -51,7 +53,14 @@ cp .env.example .env
 # startup refuses the template values unless WCM_ALLOW_INSECURE_DEFAULTS=true
 mkdir -p data certs
 ./scripts/gen-certs.sh certs localhost
-docker compose up -d --build
+docker compose pull
+docker compose up -d
+```
+
+For a local build instead of the published image:
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
 ```
 
 ## Features
@@ -118,7 +127,9 @@ holds the generated certificate. Both are bind-mounted into the container.
 
 ### Destinations
 
-Create destinations first. Supported protocols:
+Cameras can be created and previewed before any destination exists; images are then
+only stored in the local cache. Create destinations when you want uploads. Supported
+protocols:
 
 - **FTPS** – explicit (`AUTH TLS`, normally port 21) or implicit (TLS from connect,
   normally port 990), password authentication, passive/active mode, optional
@@ -266,9 +277,10 @@ Install, update and rollback all use `scripts/install.sh`:
 
 ```bash
 ./scripts/install.sh                 # install, or update if already installed
-./scripts/install.sh --update        # latest release tag, stop, data archive, rebuild, health check
-./scripts/install.sh --ref v0.1.5    # specific tag or branch
-./scripts/install.sh --rollback      # previous commit + pre-update data archive, if unhealthy
+./scripts/install.sh --update        # latest release tag, stop, data archive, pull, health check
+./scripts/install.sh --ref v0.1.6    # specific release tag
+./scripts/install.sh --build         # build the selected release instead of pulling GHCR
+./scripts/install.sh --rollback      # previous commit/image + pre-update data archive
 ./scripts/install.sh --allow-dirty   # update with local changes in the worktree
 ./scripts/backup.sh                  # online SQLite backup + .env copy
 ./scripts/backup.sh --with-snapshots
@@ -284,14 +296,23 @@ docker compose logs -f webcam-manager
 | `scripts/install.sh` | Install, update and roll back |
 | `scripts/backup.sh` | Consistent database and `.env` backup |
 | `scripts/gen-certs.sh` | Generate the self-signed certificate |
-| `scripts/smoke-test.sh` | Rebuild and check health/login |
+| `scripts/smoke-test.sh` | Start the configured image and check health/login (`--build` for a local build) |
 | `scripts/release.sh` | Set version, tag and push a release |
 
-`install.sh --update` stops the container before taking its recovery point, archives
-the complete `data/` directory (database, snapshots, fallback images) plus `.env`, and
-restarts it after the new image is healthy. Rollback restores the database, payloads
-and `.env`. Expect update downtime proportional to the size of `data/`; for very large
-caches, clean old snapshots first.
+`install.sh --update` pulls the target release image before stopping the running
+container. It then stops the container, archives the complete `data/` directory
+(database, snapshots, fallback images) plus `.env`, and restarts it after the new image
+is healthy. Rollback fetches the previous image first, then restores the database,
+payloads and `.env`. Expect update downtime proportional to the size of `data/`; for
+very large caches, clean old snapshots first.
+
+### Container images and local builds
+
+The default `docker-compose.yml` pulls `ghcr.io/reschcloud/webcam-manager:<version>`.
+`install.sh` pins `WCM_IMAGE` in `.env` to the installed release tag and records
+`WCM_BUILD=0`. `--build` switches to `webcam-manager:local` and uses
+`docker-compose.build.yml`; this is useful for development (`--ref main --build`), forks,
+or refs that have no published image. The base Compose file never builds implicitly.
 
 Schema migrations run automatically at container start. Before a pending migration the
 app writes a consistent SQLite backup to `data/backups/pre-migration-*.sqlite3`.

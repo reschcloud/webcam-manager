@@ -18,7 +18,8 @@ a failed update must not destroy configuration or queue state.
   certificates, builds, starts and waits for health.
 - Update mode tracks release tags (`v*`) by default, supports `--ref`, requires a
   clean worktree (override with `--allow-dirty`), archives the complete `data/`
-  directory and `.env`, checks out the target, rebuilds and verifies health.
+  directory and `.env`, checks out the target, pulls (or builds) the image and
+  verifies health.
 - `--rollback` restores the previous commit, database, payloads and `.env` from the
   latest update backup.
 - `scripts/update.sh` is a deprecated compatibility wrapper for
@@ -36,7 +37,8 @@ a failed update must not destroy configuration or queue state.
 - Database backups are WAL-safe; plain file copies are not.
 - Rollback also restores the schema-compatible database, so migrations are safe.
 - A dirty worktree blocks updates to avoid losing local changes.
-- Prebuilt images/GHCR are intentionally not required.
+- Prebuilt images from GHCR are the default since ADR 0022; local builds are opt-in
+  with `--build` for development and refs without a published image.
 
 ## Alternatives
 

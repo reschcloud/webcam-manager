@@ -26,9 +26,9 @@ WCM_TLS_MODE=off WCM_SCHEDULER_ENABLED=false WCM_ALLOW_INSECURE_DEFAULTS=true \
 WCM_DATA_DIR=./data WCM_SECRET_KEY=dev-secret .venv/bin/alembic upgrade head
 WCM_DATA_DIR=./data WCM_SECRET_KEY=dev-secret .venv/bin/alembic check
 
-# docker
-docker compose up -d --build
-./scripts/smoke-test.sh
+# docker (local build; production installs pull the GHCR image via install.sh)
+docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
+./scripts/smoke-test.sh --build
 
 # install / update / rollback (same script)
 ./scripts/install.sh

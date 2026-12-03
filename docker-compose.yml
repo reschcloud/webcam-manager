@@ -1,7 +1,6 @@
 services:
   webcam-manager:
-    build: .
-    image: ${WCM_IMAGE:-webcam-manager:local}
+    image: ${WCM_IMAGE:-ghcr.io/reschcloud/webcam-manager:latest}
     container_name: webcam-manager
     restart: unless-stopped
     env_file: .env

@@ -5,7 +5,24 @@
 set -euo pipefail
 
 umask 077
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+# Run from a temporary copy. Updating or rolling back can check out another
+# release, which replaces this script on disk while bash is still reading it.
+if [ -z "${WCM_INSTALLER_COPY:-}" ]; then
+    installer_copy="$(mktemp "${TMPDIR:-/tmp}/wcm-install.XXXXXX")"
+    cp "${BASH_SOURCE[0]}" "$installer_copy"
+    chmod 700 "$installer_copy"
+    WCM_INSTALLER_SOURCE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+    export WCM_INSTALLER_COPY="$installer_copy"
+    export WCM_INSTALLER_SOURCE_DIR
+    exec bash "$installer_copy" "$@"
+fi
+cleanup_installer_copy() {
+    [ -z "${WCM_INSTALLER_COPY:-}" ] || rm -f "$WCM_INSTALLER_COPY"
+}
+trap cleanup_installer_copy EXIT
+
+SCRIPT_DIR="${WCM_INSTALLER_SOURCE_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)}"
 SOURCE_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 
 MODE=""
@@ -14,7 +31,10 @@ TARGET_ARG=""
 REPO_URL="${WCM_REPO_URL:-}"
 DEFAULT_INSTALL_DIR="${WCM_INSTALL_DIR:-$HOME/webcam-manager}"
 ALLOW_DIRTY=0
+BUILD=0
 SERVICE_STOPPED=0
+IMAGE_REPO="${WCM_IMAGE_REPO:-ghcr.io/reschcloud/webcam-manager}"
+LOCAL_IMAGE="webcam-manager:local"
 
 usage() {
     cat <<'EOF'
@@ -27,21 +47,24 @@ Without an action flag the mode is detected automatically: an existing
 installation (a checkout with .env) is updated, otherwise it is installed.
 
 Actions:
-  --install            Install: create .env and certificate, build and start
-  --update             Update: latest release tag, data backup, rebuild, health check
-  --rollback           Restore the previous commit, database, payloads and .env
+  --install            Install: create .env and certificate, pull and start
+  --update             Update: latest release tag, data backup, pull, health check
+  --rollback           Restore the previous commit, image, database, payloads and .env
   -h, --help           Show this help and exit
 
 Options:
   --ref REF            Tag or branch to install/update (default: latest v* tag)
   --dir DIR            Target checkout (default: this checkout or $WCM_INSTALL_DIR)
   --repo-url URL       Clone URL when the target does not exist
+  --build              Build the image locally instead of pulling from GHCR
   --allow-dirty        Allow --update with local changes in the worktree
   --                   End of options
 
 Environment:
   WCM_REPO_URL         Default clone URL when not running from a checkout
   WCM_INSTALL_DIR      Clone destination when not running from a checkout
+  WCM_IMAGE_REPO       Container image repository
+                       (default: ghcr.io/reschcloud/webcam-manager)
   WCM_TZ               Proposed timezone for a new .env
   WCM_CERT_HOST        Certificate hostname for a new .env (default: localhost)
   WCM_PUBLISH_PORT     Port printed after install (default: 8443)
@@ -49,7 +72,8 @@ Environment:
 Examples:
   ./scripts/install.sh                    # install, or update if already installed
   ./scripts/install.sh --update           # force an update to the latest release
-  ./scripts/install.sh --ref v0.1.5       # install/update a specific tag or branch
+  ./scripts/install.sh --ref v0.1.6       # install/update a specific release tag
+  ./scripts/install.sh --build            # build the selected release locally
   ./scripts/install.sh --rollback         # undo the last update
   ./scripts/install.sh --help
 EOF
@@ -79,6 +103,7 @@ while [ $# -gt 0 ]; do
             REPO_URL="$2"; shift 2 ;;
         --repo-url=*)
             REPO_URL="${1#*=}"; [ -n "$REPO_URL" ] || die "--repo-url requires a value (try --help)"; shift ;;
+        --build) BUILD=1; shift ;;
         --allow-dirty) ALLOW_DIRTY=1; shift ;;
         --) shift; break ;;
         -*)
@@ -125,6 +150,76 @@ resolve_target() {
 TARGET="$(resolve_target)"
 cd "$TARGET"
 
+env_value() {
+    grep -m1 "^$1=" .env 2>/dev/null | cut -d= -f2- || true
+}
+
+env_uses_build() {
+    [ "$(env_value WCM_BUILD)" = "1" ]
+}
+
+compose() {
+    if env_uses_build && [ -f docker-compose.build.yml ]; then
+        docker compose -f docker-compose.yml -f docker-compose.build.yml "$@"
+    else
+        docker compose "$@"
+    fi
+}
+
+set_image_env() {
+    local image="$1" build="$2"
+    if grep -q '^WCM_IMAGE=' .env 2>/dev/null; then
+        sed -i "s|^WCM_IMAGE=.*|WCM_IMAGE=${image}|" .env
+    else
+        printf '\nWCM_IMAGE=%s\n' "$image" >> .env
+    fi
+    if grep -q '^WCM_BUILD=' .env 2>/dev/null; then
+        sed -i "s|^WCM_BUILD=.*|WCM_BUILD=${build}|" .env
+    else
+        printf 'WCM_BUILD=%s\n' "$build" >> .env
+    fi
+}
+
+version_from_checkout() {
+    sed -n 's/^__version__ = "\([^"]*\)"/\1/p' app/__init__.py 2>/dev/null | head -n 1
+}
+
+latest_release_tag() {
+    git tag --list 'v[0-9]*' --sort=-v:refname | head -n 1
+}
+
+target_image() {
+    if [ "$BUILD" -eq 1 ]; then
+        printf '%s' "$LOCAL_IMAGE"
+        return
+    fi
+    local version
+    version="$(version_from_checkout)"
+    [ -n "$version" ] || die "cannot determine the version from app/__init__.py"
+    printf '%s:%s' "$IMAGE_REPO" "$version"
+}
+
+fetch_image() {
+    local image="$1" build="$2"
+    if [ "$build" -eq 1 ]; then
+        info "Building $image from the current checkout..."
+        if [ -f docker-compose.build.yml ]; then
+            docker compose -f docker-compose.yml -f docker-compose.build.yml build webcam-manager
+        else
+            # Release checkouts before the build override existed.
+            docker build -t "$image" .
+        fi
+    else
+        info "Pulling $image..."
+        docker pull "$image" || die \
+            "could not pull $image; check network access and GHCR access (docker login ghcr.io)"
+    fi
+}
+
+start_container() {
+    compose up -d --no-build
+}
+
 if [ -z "$MODE" ]; then
     if [ -f .env ]; then
         MODE=update
@@ -144,11 +239,11 @@ require_git() {
 }
 
 running() {
-    docker compose ps --status running --quiet webcam-manager 2>/dev/null | grep -q .
+    compose ps --status running --quiet webcam-manager 2>/dev/null | grep -q .
 }
 
 stop_service() {
-    docker compose stop webcam-manager >/dev/null 2>&1 || return 1
+    compose stop webcam-manager >/dev/null 2>&1 || return 1
     ! running
 }
 
@@ -160,7 +255,7 @@ wait_healthy() {
         sleep 2
     done
     echo "container did not become healthy (status: $status)" >&2
-    docker compose logs --tail=100 webcam-manager >&2 || true
+    compose logs --tail=100 webcam-manager >&2 || true
     return 1
 }
 
@@ -168,8 +263,9 @@ restart_on_error() {
     local rc=$?
     if [ "$SERVICE_STOPPED" -eq 1 ]; then
         echo "restarting the previous container after an error" >&2
-        docker compose up -d >/dev/null 2>&1 || true
+        compose up -d --no-build >/dev/null 2>&1 || true
     fi
+    cleanup_installer_copy
     return "$rc"
 }
 trap restart_on_error EXIT
@@ -186,18 +282,41 @@ detect_timezone() {
     printf '%s\n' "$tz"
 }
 
-checkout_ref_install() {
-    [ -n "$REF" ] || return 0
+checkout_target() {
+    local ref="$REF"
     require_git
-    info "Fetching $REF..."
-    git fetch --tags --force
-    if ! git checkout --detach "$REF" 2>/dev/null; then
-        git checkout --detach "origin/$REF"
+    info "Fetching release tags..."
+    if ! git fetch --tags --force >/dev/null 2>&1; then
+        info "Could not fetch tags; using the local checkout."
+    fi
+
+    if [ -z "$ref" ]; then
+        ref="$(latest_release_tag)"
+        if [ -z "$ref" ]; then
+            if [ "$BUILD" -eq 1 ]; then
+                info "No release tag found; building the current checkout."
+                return 0
+            fi
+            die "no release tag found; pass --ref or use --build"
+        fi
+    fi
+
+    case "$ref" in
+        v[0-9]*.[0-9]*.[0-9]*) ;;
+        *)
+            [ "$BUILD" -eq 1 ] || die \
+                "container images are published for release tags only; use --build for $ref"
+            ;;
+    esac
+
+    info "Checking out $ref..."
+    if ! git checkout --detach "$ref" 2>/dev/null; then
+        git checkout --detach "origin/$ref"
     fi
 }
 
 run_install() {
-    checkout_ref_install
+    checkout_target
 
     local new_password=""
     if [ ! -f .env ]; then
@@ -225,8 +344,13 @@ run_install() {
         "$TARGET/scripts/gen-certs.sh" certs "${WCM_CERT_HOST:-localhost}"
     fi
 
-    info "Building and starting the container..."
-    docker compose up -d --build
+    local image
+    image="$(target_image)"
+    fetch_image "$image" "$BUILD"
+    set_image_env "$image" "$BUILD"
+
+    info "Starting the container..."
+    start_container
 
     local status="unknown"
     for _ in $(seq 1 60); do
@@ -238,7 +362,7 @@ run_install() {
     local port="${WCM_PUBLISH_PORT:-8443}"
     if [ "$status" != "healthy" ]; then
         echo "Container did not become healthy (status: $status)." >&2
-        docker compose logs --tail=80 webcam-manager >&2 || true
+        compose logs --tail=80 webcam-manager >&2 || true
         exit 1
     fi
 
@@ -270,16 +394,51 @@ run_rollback() {
     command -v tar >/dev/null 2>&1 || die "tar is required for --rollback"
 
     mkdir -p data/backups
-    BACKUP_DIR="$(find data/backups -maxdepth 1 -type d -name 'update-*' ! -name '*.rolled-back' | sort | tail -n 1)"
-    [ -n "$BACKUP_DIR" ] || die "no update backup found under data/backups"
+    BACKUP_DIR="$(
+        find data/backups -maxdepth 1 -type d -name 'update-*' ! -name '*.rolled-back' \
+            | sort \
+            | while read -r dir; do
+                [ -f "$dir/commit.txt" ] || continue
+                if [ -f "$dir/data.tar.gz" ] || [ -f "$dir/pre-update.sqlite3" ] \
+                    || [ -d "$dir/payloads" ]; then
+                    printf '%s\n' "$dir"
+                fi
+            done \
+            | tail -n 1
+    )"
+    [ -n "$BACKUP_DIR" ] || die "no usable update backup found under data/backups"
     [ -f "$BACKUP_DIR/commit.txt" ] || die "$BACKUP_DIR has no commit.txt"
     TARGET_COMMIT="$(cat "$BACKUP_DIR/commit.txt")"
     info "Rolling back to $TARGET_COMMIT (backup: $BACKUP_DIR)"
 
+    git checkout --detach "$TARGET_COMMIT"
+
+    local image build_status
+    image="$(cat "$BACKUP_DIR/image.txt" 2>/dev/null || true)"
+    if [ -z "$image" ] && [ -f "$BACKUP_DIR/env" ]; then
+        image="$(grep -m1 '^WCM_IMAGE=' "$BACKUP_DIR/env" 2>/dev/null | cut -d= -f2- || true)"
+    fi
+    if [ -z "$image" ]; then
+        local version
+        version="$(version_from_checkout)"
+        [ -n "$version" ] || die "cannot determine the previous image version"
+        image="$IMAGE_REPO:$version"
+    fi
+    build_status="$(cat "$BACKUP_DIR/build.txt" 2>/dev/null || true)"
+    if [ -z "$build_status" ]; then
+        if [ "$image" = "$LOCAL_IMAGE" ]; then
+            build_status=1
+        else
+            build_status=0
+        fi
+    fi
+
+    # Fetch/build the previous image before stopping the running service, so a
+    # missing registry image or failed build leaves the installation untouched.
+    fetch_image "$image" "$build_status"
+
     stop_service || die "could not stop the container; refusing to replace the database"
     SERVICE_STOPPED=1
-
-    git checkout --detach "$TARGET_COMMIT"
 
     if [ -f "$BACKUP_DIR/data.tar.gz" ]; then
         mkdir -p data
@@ -301,8 +460,10 @@ run_rollback() {
         cp "$BACKUP_DIR/env" .env
         chmod 600 .env
     fi
+    set_image_env "$image" "$build_status"
 
-    docker compose up -d --build
+    info "Starting the restored container..."
+    start_container
     SERVICE_STOPPED=0
     if wait_healthy; then
         mv "$BACKUP_DIR" "${BACKUP_DIR}.rolled-back"
@@ -319,19 +480,38 @@ run_update() {
     if [ "$ALLOW_DIRTY" -eq 0 ] && [ -n "$(git status --porcelain)" ]; then
         die "working tree is dirty; commit/stash changes or pass --allow-dirty"
     fi
+    [ -d data ] || die "data/ directory is missing; refusing to update without a recovery point"
 
-    local stamp backup_dir prev_commit ref
+    local stamp backup_dir prev_commit current_image current_build image version
+    prev_commit="$(git rev-parse HEAD)"
+    current_image="$(env_value WCM_IMAGE)"
+    current_build="$(env_value WCM_BUILD)"
+    [ -n "$current_build" ] || current_build=0
+    if [ -z "$current_image" ]; then
+        version="$(version_from_checkout)"
+        [ -n "$version" ] || die "cannot determine the current image version"
+        current_image="$IMAGE_REPO:$version"
+    fi
+    info "Previous commit: $prev_commit"
+    info "Previous image: $current_image"
+
+    checkout_target
+    image="$(target_image)"
+    fetch_image "$image" "$BUILD"
+
+    # Create the recovery point only after the target image is available, so a
+    # failed pull/build does not leave a half-written backup for --rollback.
     stamp="$(date +%Y%m%d-%H%M%S)"
     backup_dir="data/backups/update-${stamp}"
     mkdir -p "$backup_dir"
     chmod 700 "$backup_dir"
-    prev_commit="$(git rev-parse HEAD)"
     printf '%s\n' "$prev_commit" > "$backup_dir/commit.txt"
+    printf '%s\n' "$current_image" > "$backup_dir/image.txt"
+    printf '%s\n' "$current_build" > "$backup_dir/build.txt"
     if [ -f .env ]; then
         cp .env "$backup_dir/env"
         chmod 600 "$backup_dir/env"
     fi
-    info "Previous commit: $prev_commit"
     info "Backup directory: $backup_dir"
 
     # Stop workers before taking the recovery point so no transfer can delete a
@@ -341,34 +521,14 @@ run_update() {
         SERVICE_STOPPED=1
     fi
 
-    if [ -d data ]; then
-        info "Archiving data/ (database and payloads)..."
-        tar --exclude='./backups' -czf "$backup_dir/data.tar.gz" -C data .
-    else
-        die "data/ directory is missing; refusing to update without a recovery point"
-    fi
+    info "Archiving data/ (database and payloads)..."
+    tar --exclude='./backups' -czf "$backup_dir/data.tar.gz" -C data .
     [ -s "$backup_dir/data.tar.gz" ] || die "data archive is empty; refusing to update"
 
-    info "Fetching updates..."
-    git fetch --tags --force
+    set_image_env "$image" "$BUILD"
 
-    ref="$REF"
-    if [ -z "$ref" ]; then
-        ref="$(git tag --list 'v*' --sort=-v:refname | head -n 1 || true)"
-    fi
-
-    if [ -n "$ref" ]; then
-        info "Checking out $ref"
-        if ! git checkout --detach "$ref" 2>/dev/null; then
-            git checkout --detach "origin/$ref"
-        fi
-    else
-        info "No release tag found; pulling the current branch"
-        git pull --ff-only
-    fi
-
-    info "Rebuilding and restarting..."
-    docker compose up -d --build
+    info "Starting the updated container..."
+    start_container
     SERVICE_STOPPED=0
 
     if wait_healthy; then

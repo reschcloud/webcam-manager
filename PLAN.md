@@ -323,21 +323,27 @@ Deletes cascade for snapshots/transfers/links; event references are set to NULL.
   `restart: unless-stopped`, `stop_grace_period: 30s`, log rotation (10 MB × 3),
   configurable publish address/port.
 - Pushing a `v*` tag publishes a multi-arch image to GHCR through the release
-  workflow; local Compose still builds by default so no registry is required.
+  workflow. The default Compose setup and `install.sh` pull that image; local builds
+  use `docker-compose.build.yml` / `install.sh --build`.
 
 ## 14. Install, update, backup
 
 - `install.sh`: one entry point for install and update. Without an action flag it
   installs a checkout without `.env` and updates one with `.env`; `--install`,
   `--update` and `--rollback` select a mode explicitly. Preflight (docker, compose v2,
-  git, free port, disk), uses the current checkout or clones `WCM_REPO_URL`, creates
-  `.env` with random `WCM_SECRET_KEY` and admin password (hash), proposes `WCM_TZ`,
-  generates certs, builds, starts, waits for health, prints URL and credentials once.
+  git, free port, disk), uses the current checkout or clones `WCM_REPO_URL`, checks out
+  the latest release tag, pulls the matching GHCR image, creates `.env` with random
+  `WCM_SECRET_KEY` and admin password (hash), proposes `WCM_TZ`, generates certs,
+  starts, waits for health, prints URL and credentials once. `--build` builds from the
+  checkout instead of pulling.
 - `install.sh --update [--ref X]`: clean-checkout check, fetch tags, record current
-  commit, stop the container, archive the complete `data/` directory and `.env`
-  (`update.sh` remains a deprecated wrapper), checkout target, rebuild, restart, wait
-  for health. On failure prints `install.sh --rollback` (previous commit + full data
-  restore).
+  commit/image, checkout target, pull or build the target image, stop the container,
+  archive the complete `data/` directory and `.env` (`update.sh` remains a deprecated
+  wrapper), write the image pin, restart, wait for health. On failure prints
+  `install.sh --rollback` (previous commit + image + full data restore).
+- `--rollback` fetches the previous image before stopping the service, then restores
+  commit, `data/` and `.env`; older backups without image metadata fall back to the
+  version in the checked-out `app/__init__.py`.
 - Migrations run on container start (`alembic upgrade head`), after an automatic
   pre-migration backup when a migration is pending.
 - `backup.sh`: DB (online), `.env`, optional snapshots, timestamped archive; restore
@@ -506,7 +512,8 @@ Deviations and deferred items:
 - Notification delivery retries three times in-task; there is no persistent outbox.
 - Stale-camera recovery clears the state silently; no recovery notification is emitted
   for a merely frozen image.
-- Config export/import and archive bundles remain future work. Release tags now publish
-  a GitHub release from the notes and multi-arch images to GHCR.
+- Config export/import and archive bundles remain future work. Release tags publish a
+  GitHub release from the notes and multi-arch images to GHCR; installations pull the
+  release image by default and only build locally with `--build`.
 - `git init` was not run in this workspace; `update.sh` needs a git checkout with an
   `origin` remote.
