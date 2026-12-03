@@ -29,7 +29,7 @@ def test_camera_states_are_consistent():
     assert camera_state(camera(last_success_at="x"))["label"] == "online"
     assert camera_state(camera(is_offline=True, last_success_at="x"))["tone"] == "error"
     assert camera_state(camera(recovering=True))["label"] == "recovering"
-    assert camera_state(camera(is_stale=True))["label"] == "stale"
+    assert camera_state(camera(is_stale=True))["label"] == "frozen"
 
 
 def test_destination_states_are_consistent():

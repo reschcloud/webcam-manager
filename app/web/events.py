@@ -30,11 +30,23 @@ async def events_view(
     kind: str = "",
     camera_id: str = "",
     destination_id: str = "",
+    source: str = "",
     days: str = "",
     page: int = 1,
     db: Session = Depends(get_db),
 ):
     page = max(1, page)
+    # One "source" select in the UI: camera:<id> or destination:<id>.
+    if source.startswith("camera:"):
+        camera_id = source.split(":", 1)[1]
+    elif source.startswith("destination:"):
+        destination_id = source.split(":", 1)[1]
+    if not source:
+        source = (
+            f"camera:{camera_id}"
+            if camera_id.isdigit()
+            else (f"destination:{destination_id}" if destination_id.isdigit() else "")
+        )
     limit = 200
     filters = []
     if kind:
@@ -62,8 +74,7 @@ async def events_view(
             key: value
             for key, value in {
                 "kind": kind,
-                "camera_id": camera_id,
-                "destination_id": destination_id,
+                "source": source,
                 "days": days,
             }.items()
             if value
@@ -83,6 +94,7 @@ async def events_view(
         selected_camera=camera_id,
         selected_destination=destination_id,
         selected_days=days,
+        selected_source=source,
         query=query,
         page=page,
         total=total,

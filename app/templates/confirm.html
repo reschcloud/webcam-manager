@@ -1,13 +1,13 @@
 {% extends "base.html" %}
 {% block title %}{{ title }} · Webcam Manager{% endblock %}
 {% block content %}
-<section class="card confirm-page">
+<section class="narrow notice">
   <h1>{{ title }}</h1>
-  <p>{{ message }}</p>
+  <p class="muted">{{ message }}</p>
   <form method="post" action="{{ root }}{{ action }}" class="actions">
     <input type="hidden" name="_csrf" value="{{ csrf }}">
     <input type="hidden" name="confirmed" value="1">
-    <button class="btn {{ 'danger' if danger else 'warn' }}" type="submit">{{ button }}</button>
+    <button class="btn {{ 'danger primary' if danger else 'primary' }}" type="submit">{{ button }}</button>
     <a class="btn ghost" href="{{ root }}{{ cancel }}">Cancel</a>
   </form>
 </section>

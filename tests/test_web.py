@@ -192,10 +192,9 @@ def test_camera_without_destination_can_be_created_and_previewed(client):
 
     edit = client.get(f"/cameras/{camera_id}/edit")
     assert edit.status_code == 200
-    assert "No upload destination is assigned" in edit.text
-    assert "Test this set" in edit.text
-    assert "Parameter sets" in edit.text
-    assert "without a destination" in edit.text
+    assert "Not uploading – images stay on this server." in edit.text
+    assert 'id="variant_1_test"' in edit.text
+    assert "Images" in edit.text
 
     with SessionLocal() as db:
         relative = f"solo-cam/manual-{camera_id}.jpg"
@@ -305,7 +304,7 @@ def test_invalid_settings_preserves_submitted_values(client):
     )
     assert response.status_code == 400
     assert 'value="mail.example.test"' in response.text
-    assert "Enabled SMTP requires host, sender and recipients." in response.text
+    assert "Email needs a server, sender and recipients." in response.text
 
 
 def test_csrf_required_on_mutation(client):
@@ -358,7 +357,6 @@ def test_camera_form_has_simplified_sections_and_live_controls(client):
     assert 'id="camera_base_scheme"' in page.text
     assert 'name="url_host"' in page.text
     assert 'id="camera_base_host"' in page.text
-    assert 'id="camera_base_summary"' in page.text
     assert 'id="variant_1_path"' in page.text
     assert 'id="variant_1_summary"' in page.text
     assert 'id="variant_1_test"' in page.text
@@ -751,11 +749,13 @@ def test_theme_asset_is_served(client):
     assert "prefers-color-scheme" in response.text
 
 
-def test_footer_links_to_source(client):
+def test_footer_shows_version_only_when_signed_in(client):
     login(client)
     page = client.get("/")
     assert page.status_code == 200
-    assert 'href="https://github.com/reschcloud/webcam-manager"' in page.text
+    assert '<footer class="footer">Webcam Manager' in page.text
+    client.cookies.clear()
+    assert '<footer class="footer">' not in client.get("/login").text
 
 
 def test_logout_requires_csrf(client):

@@ -32,14 +32,14 @@ TOGGLES = (
     "notify_disk_low",
 )
 TOGGLE_LABELS = {
-    "notify_camera_offline": "Camera goes offline",
-    "notify_camera_recovery": "Camera comes back online",
-    "notify_camera_stale": "Camera image is frozen",
-    "notify_destination_offline": "Destination goes offline",
-    "notify_destination_recovery": "Destination comes back online",
-    "notify_fallback_failed": "Fallback upload fails",
-    "notify_uploads_expired": "Uploads are given up (too old or too many attempts)",
-    "notify_disk_low": "Data disk is running out of space",
+    "notify_camera_offline": "Camera offline",
+    "notify_camera_recovery": "Camera recovered",
+    "notify_camera_stale": "Image frozen",
+    "notify_destination_offline": "Destination offline",
+    "notify_destination_recovery": "Destination recovered",
+    "notify_fallback_failed": "Fallback upload failed",
+    "notify_uploads_expired": "Uploads given up",
+    "notify_disk_low": "Disk almost full",
 }
 
 
@@ -115,12 +115,9 @@ async def settings_save(request: Request, db: Session = Depends(get_db)):
         if smtp_mode not in {"starttls", "ssl", "plain"}:
             raise ValueError("Unknown SMTP security mode.")
         if smtp_mode == "plain" and smtp_user:
-            raise ValueError(
-                "SMTP authentication requires STARTTLS or SSL/TLS; "
-                "plain mode may only be used without login."
-            )
+            raise ValueError("Sign-in requires STARTTLS or SSL/TLS encryption.")
         if smtp_enabled and (not smtp_host or not smtp_to or not (smtp_from or smtp_user)):
-            raise ValueError("Enabled SMTP requires host, sender and recipients.")
+            raise ValueError("Email needs a server, sender and recipients.")
         stored_host = (appsettings.get_setting(db, "smtp_host") or "").strip().lower()
         stored_port = appsettings.get_int(db, "smtp_port", 587)
         if (
@@ -145,10 +142,16 @@ async def settings_save(request: Request, db: Session = Depends(get_db)):
         if telegram_enabled and not new_token and not existing_token:
             raise ValueError("Enabled Telegram requires a bot token.")
 
-        snapshot_retention = form_int(form, "snapshot_retention_days", 30)
-        event_retention = form_int(form, "event_retention_days", 90)
-        stats_retention = form_int(form, "stats_retention_days", 400)
-        quota = form_int(form, "cache_quota_mb", 0)
+        snapshot_retention = form_int(
+            form, "snapshot_retention_days", appsettings.get_int(db, "snapshot_retention_days", 30)
+        )
+        event_retention = form_int(
+            form, "event_retention_days", appsettings.get_int(db, "event_retention_days", 90)
+        )
+        stats_retention = form_int(
+            form, "stats_retention_days", appsettings.get_int(db, "stats_retention_days", 400)
+        )
+        quota = form_int(form, "cache_quota_mb", appsettings.get_int(db, "cache_quota_mb", 0))
         if not 0 <= snapshot_retention <= 3650:
             raise ValueError("Snapshot retention must be between 0 and 3650 days.")
         if not 0 <= event_retention <= 3650:
@@ -211,27 +214,3 @@ async def settings_save(request: Request, db: Session = Depends(get_db)):
             error=str(exc),
             status_code=400,
         )
-
-
-@router.post("/settings/test-email", name="settings_test_email")
-async def settings_test_email(request: Request):
-    form = await request.form()
-    verify_csrf(request, form)
-    try:
-        await send_test_email()
-        flash(request, "Test email sent.")
-    except Exception as exc:
-        flash(request, f"Test email failed: {exc}", "error")
-    return redirect_to(request, "/settings")
-
-
-@router.post("/settings/test-telegram", name="settings_test_telegram")
-async def settings_test_telegram(request: Request):
-    form = await request.form()
-    verify_csrf(request, form)
-    try:
-        await send_test_telegram()
-        flash(request, "Test Telegram message sent.")
-    except Exception as exc:
-        flash(request, f"Test Telegram message failed: {exc}", "error")
-    return redirect_to(request, "/settings")

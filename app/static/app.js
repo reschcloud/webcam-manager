@@ -194,25 +194,19 @@
     var url = variantUrlFromForm(slot);
     summary.innerHTML = "";
     if (!url) {
-      summary.textContent = "Enter the camera address above, then set this set's path.";
+      summary.textContent = "Enter IP / domain above.";
       return;
     }
-    summary.appendChild(document.createTextNode("Requests: "));
     var code = document.createElement("code");
     code.textContent = url;
     summary.appendChild(code);
   }
 
   function updateCameraBaseSummary() {
-    var summary = document.getElementById("camera_base_summary");
-    if (!summary) return;
-    var host = formBaseHost();
-    summary.innerHTML = "";
-    summary.appendChild(document.createTextNode("All parameter sets use this camera address: "));
-    var code = document.createElement("code");
-    code.textContent = formBaseScheme() + "://" + (host || "CAMERA-IP") + "/";
-    summary.appendChild(code);
     for (var slot = 1; slot <= 3; slot += 1) updateVariantSummary(slot);
+    // The certificate option only matters for HTTPS cameras.
+    var verify = document.getElementById("verify_tls_row");
+    if (verify) verify.hidden = formBaseScheme() !== "https";
   }
 
   function initCameraAddress() {
@@ -665,10 +659,6 @@
     var timer = null;
     var controller = null;
 
-    function text(value) {
-      return value === null || value === undefined || value === "" ? "—" : String(value);
-    }
-
     function render(data) {
       if (data && data.error) {
         containers.forEach(function (container) {
@@ -685,39 +675,26 @@
         var id = container.id.replace(/^remote_preview_/, "");
         var rows = destinations[id] || [];
         container.innerHTML = "";
-        if (!rows.length) {
-          var empty = document.createElement("span");
-          empty.className = "field-help";
-          empty.textContent = "Enable this destination to see resolved filenames.";
-          container.appendChild(empty);
-          return;
-        }
         rows.forEach(function (row) {
-          var line = document.createElement("div");
-          line.className = "remote-preview-row";
-          var name = document.createElement("strong");
-          name.textContent = row.variant;
-          line.appendChild(name);
+          var term = document.createElement("dt");
+          term.textContent = row.variant;
+          container.appendChild(term);
+          var detail = document.createElement("dd");
           if (row.error) {
             var error = document.createElement("span");
             error.className = "error-text";
             error.textContent = row.error;
-            line.appendChild(error);
+            detail.appendChild(error);
           } else {
-            var archive = document.createElement("span");
-            archive.appendChild(document.createTextNode("archive "));
-            var archiveCode = document.createElement("code");
-            archiveCode.textContent = text(row.archive);
-            archive.appendChild(archiveCode);
-            line.appendChild(archive);
-            var latest = document.createElement("span");
-            latest.appendChild(document.createTextNode("latest "));
-            var latestCode = document.createElement("code");
-            latestCode.textContent = text(row.latest);
-            latest.appendChild(latestCode);
-            line.appendChild(latest);
+            [["archive", "Archive"], ["latest", "Current"]].forEach(function (pair) {
+              if (!row[pair[0]]) return;
+              var code = document.createElement("code");
+              code.title = pair[1];
+              code.textContent = row[pair[0]];
+              detail.appendChild(code);
+            });
           }
-          container.appendChild(line);
+          container.appendChild(detail);
         });
       });
     }
@@ -905,6 +882,17 @@
     return true;
   }
 
+  function formatInterval(value) {
+    var minutes = parseFloat(value);
+    if (isNaN(minutes)) return "";
+    var seconds = Math.round(minutes * 60);
+    if (seconds < 60) return seconds + " s";
+    if (seconds % 86400 === 0) return seconds / 86400 + (seconds === 86400 ? " day" : " days");
+    if (seconds % 3600 === 0) return seconds / 3600 + " h";
+    var rest = seconds % 60;
+    return Math.floor(seconds / 60) + " min" + (rest ? " " + rest + " s" : "");
+  }
+
   function liveVariantBadges() {
     for (var slot = 1; slot <= 3; slot += 1) {
       (function (slot) {
@@ -915,19 +903,20 @@
         var interval = document.getElementById("variant_" + slot + "_interval_minutes");
         var badge = card.querySelector("summary .badge");
         var title = card.querySelector("summary .variant-title");
-        var every = card.querySelector("summary .muted.small");
+        var every = card.querySelector("summary .muted");
         function sync() {
-          if (badge && enabled) {
-            badge.textContent = enabled.checked ? "enabled" : "disabled";
-            badge.className = "badge " + (enabled.checked ? "ok" : "muted");
-          }
-          if (title && name) {
-            title.textContent = "Set " + slot + " · " + (name.value.trim() || "Unnamed");
-          }
+          if (badge && enabled) badge.hidden = enabled.checked;
+          if (title && name) title.textContent = name.value.trim() || "Set " + slot;
           if (every && interval) {
-            var minutes = parseFloat(interval.value);
-            every.textContent = isNaN(minutes) ? "" : "every " + minutes + " min";
+            var text = formatInterval(interval.value);
+            every.textContent = text ? "every " + text : "";
           }
+          card.querySelectorAll("[data-variant-interval]").forEach(function (chip) {
+            chip.setAttribute(
+              "aria-pressed",
+              String(parseFloat(interval.value) === parseFloat(chip.dataset.intervalMinutes))
+            );
+          });
         }
         [enabled, name, interval].forEach(function (input) {
           if (input) {
@@ -935,8 +924,77 @@
             input.addEventListener("change", sync);
           }
         });
+        sync();
       })(slot);
     }
+  }
+
+  // Empty parameter-set slots stay hidden until "Add image set" is pressed.
+  function initAddVariant() {
+    var button = document.getElementById("add_variant");
+    if (!button) return;
+    var empty = Array.from(document.querySelectorAll(".variant-card[data-empty-slot]"));
+    empty.forEach(function (card) {
+      card.hidden = true;
+    });
+    function sync() {
+      button.hidden = !empty.some(function (card) {
+        return card.hidden;
+      });
+    }
+    button.addEventListener("click", function () {
+      var card = empty.find(function (item) {
+        return item.hidden;
+      });
+      if (!card) return;
+      card.hidden = false;
+      card.open = true;
+      var checkbox = card.querySelector('input[type="checkbox"][id$="_enabled"]');
+      if (checkbox && !checkbox.checked) {
+        checkbox.checked = true;
+        checkbox.dispatchEvent(new Event("change", { bubbles: true }));
+      }
+      var name = card.querySelector('input[name$="_name"]');
+      if (name) name.focus();
+      sync();
+    });
+    sync();
+  }
+
+  // One open row menu at a time; Escape or a click outside closes it.
+  function initRowMenus() {
+    var menus = Array.from(document.querySelectorAll("details.row-menu"));
+    if (!menus.length) return;
+    menus.forEach(function (menu) {
+      menu.addEventListener("toggle", function () {
+        if (!menu.open) return;
+        menus.forEach(function (other) {
+          if (other !== menu) other.open = false;
+        });
+      });
+    });
+    document.addEventListener("click", function (event) {
+      menus.forEach(function (menu) {
+        if (menu.open && !menu.contains(event.target)) menu.open = false;
+      });
+    });
+    document.addEventListener("keydown", function (event) {
+      if (event.key !== "Escape") return;
+      menus.forEach(function (menu) {
+        if (!menu.open) return;
+        menu.open = false;
+        var summary = menu.querySelector("summary");
+        if (summary) summary.focus();
+      });
+    });
+  }
+
+  function initAutoSubmit() {
+    document.querySelectorAll("form[data-autosubmit] select").forEach(function (select) {
+      select.addEventListener("change", function () {
+        select.form.requestSubmit();
+      });
+    });
   }
 
   function focusAlert() {
@@ -965,6 +1023,9 @@
     syncLinkToggles();
     syncUploadMode();
     liveVariantBadges();
+    initAddVariant();
+    initRowMenus();
+    initAutoSubmit();
     confirmForms();
     busyButtons();
     if (!markErrorField()) focusAlert();

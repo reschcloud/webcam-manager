@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_row_menu.html" import row_menu %}
 {% block title %}Destinations · Webcam Manager{% endblock %}
 {% block content %}
 <div class="page-head">
@@ -6,73 +7,53 @@
   <a class="btn primary" href="{{ root }}/destinations/new">Add destination</a>
 </div>
 
-<div class="table-wrap">
+{% if destinations %}
+<div class="table-wrap list no-thumb">
   <table>
-    <caption class="sr-only">Upload destinations and their current state</caption>
+    <caption class="sr-only">Upload destinations</caption>
     <thead>
       <tr>
         <th scope="col">Destination</th>
-        <th scope="col" class="col-optional">Protocol</th>
-        <th scope="col">Status</th>
-        <th scope="col" class="col-optional">Used by</th>
-        <th scope="col" class="col-optional">Upload mode</th>
-        <th scope="col" class="col-optional">Last success</th>
-        <th scope="col">Actions</th>
+        <th scope="col" class="col-status">Status</th>
+        <th scope="col" class="col-optional">Queue</th>
+        <th scope="col" class="col-optional">Last upload</th>
+        <th scope="col" class="col-menu"><span class="sr-only">Actions</span></th>
       </tr>
     </thead>
     <tbody>
     {% for destination in destinations %}
+      {% set state = destination_state(destination) %}
+      {% set q = queue.get(destination.id, {'pending': 0, 'failed': 0}) %}
       <tr>
-        <td>
-          <a href="{{ root }}/destinations/{{ destination.id }}/edit">{{ destination.name }}</a>
-          <div class="muted small">{{ destination.username }}@{{ destination.host }}:{{ destination.port }}{{ destination.base_dir }}</div>
+        <td class="col-main">
+          <a class="row-link" href="{{ root }}/destinations/{{ destination.id }}/edit">{{ destination.name }}</a>
+          <div class="meta">{{ destination.protocol|upper }}{% if destination.protocol == 'ftps' %} {{ destination.ftps_mode }}{% endif %} · {{ destination.host }}</div>
         </td>
-        <td class="col-optional">
-          {{ destination.protocol|upper }}
-          {% if destination.protocol == 'ftps' %}<span class="muted small">({{ destination.ftps_mode }})</span>{% endif %}
+        <td class="col-status"><span class="badge {{ state.tone }}">{{ state.label|capitalize }}</span></td>
+        <td class="col-optional nowrap">
+          {% if q.pending %}{{ q.pending }} pending{% elif not q.failed %}<span class="muted">—</span>{% endif %}{% if q.failed %}{% if q.pending %} · {% endif %}<span class="error-text">{{ q.failed }} failed</span>{% endif %}
         </td>
-        {% set state = destination_state(destination) %}
-        <td><span class="badge {{ state.tone }}">{{ state.label }}</span></td>
-        <td class="col-optional">
-          {% set used = usage.get(destination.id, []) %}
-          {% if used %}{{ used|join(', ') }}{% else %}<span class="muted">no camera</span>{% endif %}
-        </td>
-        <td class="col-optional">
-          {% if destination.upload_mode == 'interval' %}every {{ destination.upload_interval_seconds|minutes }} min{% else %}immediate{% endif %}
-        </td>
-        <td class="col-optional">{{ destination.last_success_at|dt }}</td>
-        <td>
-          <div class="actions" role="group" aria-label="Actions for {{ destination.name }}">
-            <a class="btn small" href="{{ root }}/destinations/{{ destination.id }}/edit"
-               aria-label="Edit {{ destination.name }}">Edit</a>
+        <td class="col-optional nowrap"><time title="{{ destination.last_success_at|dt }}">{{ destination.last_success_at|ago }}</time></td>
+        <td class="col-menu">
+          {% call row_menu(destination.name) %}
             <form method="post" action="{{ root }}/destinations/{{ destination.id }}/test">
               <input type="hidden" name="_csrf" value="{{ csrf }}">
-              <button class="btn small" type="submit"
-                      data-busy-label="Testing…"
-                      aria-label="Test connection to {{ destination.name }}">Test connection</button>
+              <button type="submit" data-busy-label="Testing…">Test connection</button>
             </form>
-            <details class="row-menu">
-              <summary class="btn small ghost" aria-label="More actions for {{ destination.name }}">More</summary>
-              <div class="row-menu-panel">
-                <form method="post" action="{{ root }}/destinations/{{ destination.id }}/delete"
-                      data-confirm="Delete destination '{{ destination.name }}'?{% if usage.get(destination.id) %} Used by: {{ usage[destination.id]|join(', ') }}.{% endif %} Queued transfers are removed.">
-                  <input type="hidden" name="_csrf" value="{{ csrf }}">
-                  <input type="hidden" name="confirmed" value="">
-                  <button class="btn small danger" type="submit">Delete</button>
-                </form>
-              </div>
-            </details>
-          </div>
+            <form method="post" action="{{ root }}/destinations/{{ destination.id }}/delete"
+                  data-confirm="Delete destination '{{ destination.name }}'?{% if usage.get(destination.id) %} Used by: {{ usage[destination.id]|join(', ') }}.{% endif %} Queued uploads are removed.">
+              <input type="hidden" name="_csrf" value="{{ csrf }}">
+              <input type="hidden" name="confirmed" value="">
+              <button class="danger" type="submit">Delete…</button>
+            </form>
+          {% endcall %}
         </td>
       </tr>
-    {% else %}
-      <tr><td colspan="7" class="muted">
-        No destinations yet. A destination is an FTPS, SFTP or SCP server that receives
-        the images. <a href="{{ root }}/destinations/new">Add one</a> when you want uploads;
-        cameras also work without.
-      </td></tr>
     {% endfor %}
     </tbody>
   </table>
 </div>
+{% else %}
+<p class="muted">No destinations. Images stay on this server until you <a href="{{ root }}/destinations/new">add one</a>.</p>
+{% endif %}
 {% endblock %}

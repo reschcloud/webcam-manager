@@ -4,7 +4,7 @@ import asyncio
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import HTMLResponse
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from ..config import get_settings
@@ -128,7 +128,10 @@ def _form_from_request(form, current: dict) -> dict:
         "private_key": str(form.get("private_key", "")),
         "key_passphrase": str(form.get("key_passphrase", "")),
         "base_dir": form_text(form, "base_dir", "/"),
-        "passive": form_bool(form, "passive"),
+        # Not shown in the UI any more: keep the stored value when absent.
+        "passive": form_bool(form, "passive")
+        if "passive" in form
+        else current.get("passive", True),
         "verify_tls": form_bool(form, "verify_tls"),
         "strict_host_key": form_bool(form, "strict_host_key"),
         "atomic_upload": form_bool(form, "atomic_upload"),
@@ -136,10 +139,12 @@ def _form_from_request(form, current: dict) -> dict:
         "upload_interval_seconds": form_minutes(
             form, "upload_interval_minutes", 300, "upload_interval_seconds"
         ),
-        "max_batch_size": form_int(form, "max_batch_size", 50),
-        "max_attempts": form_int(form, "max_attempts", 10),
-        "max_age_hours": form_int(form, "max_age_hours", 24),
-        "failure_threshold": form_int(form, "failure_threshold", 2),
+        "max_batch_size": form_int(form, "max_batch_size", int(current.get("max_batch_size", 50))),
+        "max_attempts": form_int(form, "max_attempts", int(current.get("max_attempts", 10))),
+        "max_age_hours": form_int(form, "max_age_hours", int(current.get("max_age_hours", 24))),
+        "failure_threshold": form_int(
+            form, "failure_threshold", int(current.get("failure_threshold", 2))
+        ),
         "enabled": form_bool(form, "enabled"),
         "has_password": current.get("has_password", False)
         and not form_bool(form, "clear_password"),
@@ -178,9 +183,9 @@ def _validate(db: Session, data: dict, destination_id: int | None) -> None:
         if not data["private_key"] and not data["has_private_key"]:
             raise FieldError("A private key is required for key authentication.", "private_key")
     if not data["base_dir"].startswith("/"):
-        raise FieldError("Base directory must be an absolute remote path.", "base_dir")
+        raise FieldError("Remote folder must start with /.", "base_dir")
     if ".." in data["base_dir"].replace("\\", "/").split("/"):
-        raise FieldError("Base directory must not contain '..'.", "base_dir")
+        raise FieldError("Remote folder must not contain '..'.", "base_dir")
     if data["upload_mode"] not in UPLOAD_MODES:
         raise FieldError("Unknown upload mode.", "upload_mode")
     if data["upload_mode"] == "interval" and data["upload_interval_seconds"] < 10:
@@ -191,9 +196,9 @@ def _validate(db: Session, data: dict, destination_id: int | None) -> None:
     if not 1 <= data["max_batch_size"] <= 500:
         raise FieldError("Batch size must be between 1 and 500.", "max_batch_size")
     if not 1 <= data["max_attempts"] <= 100:
-        raise FieldError("Max attempts must be between 1 and 100.", "max_attempts")
+        raise FieldError("Attempts per file must be between 1 and 100.", "max_attempts")
     if not 0 <= data["max_age_hours"] <= 8760:
-        raise FieldError("Max age must be between 0 and 8760 hours.", "max_age_hours")
+        raise FieldError("Give up after must be between 0 and 8760 hours.", "max_age_hours")
     if not 1 <= data["failure_threshold"] <= 100:
         raise FieldError("Failure threshold must be between 1 and 100.", "failure_threshold")
     _check_secret_target(db, data, destination_id)
@@ -312,7 +317,29 @@ async def _run_destination_test(destination: Destination, db: Session) -> str:
 @router.get("/destinations", response_class=HTMLResponse, name="destinations")
 async def destinations_view(request: Request, db: Session = Depends(get_db)):
     destinations = db.scalars(select(Destination).order_by(Destination.name)).all()
-    return render(request, "destinations.html", destinations=destinations, usage=_camera_usage(db))
+    return render(
+        request,
+        "destinations.html",
+        destinations=destinations,
+        usage=_camera_usage(db),
+        queue=_queue_by_destination(db),
+    )
+
+
+def _queue_by_destination(db: Session) -> dict[int, dict[str, int]]:
+    counts: dict[int, dict[str, int]] = {}
+    rows = db.execute(
+        select(Transfer.destination_id, Transfer.status, func.count()).group_by(
+            Transfer.destination_id, Transfer.status
+        )
+    ).all()
+    for destination_id, status, count in rows:
+        entry = counts.setdefault(destination_id, {"pending": 0, "failed": 0})
+        if status in ("pending", "in_progress"):
+            entry["pending"] += count
+        elif status in ("failed", "expired"):
+            entry["failed"] += count
+    return counts
 
 
 def _camera_usage(db: Session) -> dict[int, list[str]]:

@@ -50,3 +50,22 @@ Reuse the visual tokens and rules from `microvms-acap`:
   a nonce/hash; an external blocking script achieves the same without that trade-off.
 - Adopt a CSS framework: would not reproduce the specific calm token system and adds a
   build or CDN dependency.
+
+## Update 0.2.1 – minimal layout
+
+- One surface level: cards never nest; repeated items (parameter sets, destination
+  links) are separated by lines, not by grey boxes.
+- One primary button per view; buttons are outlined, primary filled, ghost for
+  "Cancel", danger only for destructive actions.
+- Field rows use CSS subgrid (label | control | help), so controls in a row align even
+  when a label wraps. Labels are short; units go in parentheses, explanations in a
+  single help line under the field. Placeholders are examples ("e.g. …"), never states.
+- Each form section shows only what is needed to get an image uploaded; everything
+  else sits behind one closed "Advanced" disclosure that opens automatically when it
+  holds a non-default value or a validation error.
+- Lists: the whole row links to the item; secondary actions live in one ⋯ menu. On
+  phones list rows become two-line cards.
+- The dashboard answers "is everything OK?": a status line, a list of current issues
+  and a grid of camera images. Metric tiles were removed.
+- Theme selection moved from the top bar to Settings → Appearance; the top bar holds
+  only the brand (home), four sections and "Sign out".

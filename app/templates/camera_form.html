@@ -1,57 +1,40 @@
 {% extends "base.html" %}
-{% block title %}{{ 'Edit' if camera else 'New' }} camera · Webcam Manager{% endblock %}
+{% block title %}{{ camera.name if camera else 'New camera' }} · Webcam Manager{% endblock %}
 {% block content %}
 <div class="page-head">
   <div>
-    <h1>{{ 'Edit camera' if camera else 'New camera' }}</h1>
+    <h1>{{ camera.name if camera else 'New camera' }}</h1>
     {% if camera %}
       {% set state = camera_state(camera) %}
-      <p class="muted">
-        <span class="badge {{ state.tone }}">{{ state.label }}</span>
-        · {{ camera.consecutive_failures }} failure(s)
-        · last attempt {{ camera.last_attempt_at|dt }}
-      </p>
+      <p class="sub"><span class="badge {{ state.tone }}">{{ state.label|capitalize }}</span></p>
     {% endif %}
   </div>
   {% if camera %}
-  <div class="actions">
-    <form method="post" action="{{ root }}/cameras/{{ camera.id }}/test" class="inline">
-      <input type="hidden" name="_csrf" value="{{ csrf }}">
-      <input type="hidden" name="next" value="/cameras/{{ camera.id }}/edit">
-      <button class="btn secondary small" type="submit" data-busy-label="Capturing…">Capture now</button>
-    </form>
-    <a class="btn ghost small" href="{{ root }}/cameras">Back</a>
-  </div>
+  <form method="post" action="{{ root }}/cameras/{{ camera.id }}/test">
+    <input type="hidden" name="_csrf" value="{{ csrf }}">
+    <input type="hidden" name="next" value="/cameras/{{ camera.id }}/edit">
+    <button class="btn" type="submit" data-busy-label="Capturing…">Capture now</button>
+  </form>
   {% endif %}
 </div>
 
 {% if camera %}
-<section class="card preview-card" aria-labelledby="latest_heading">
-  <div class="section-head">
-    <h2 id="latest_heading">Latest image</h2>
-    {% if latest %}<span class="muted">captured {{ latest.captured_at|dt }}</span>{% endif %}
-  </div>
-  {% if latest %}
-    <div class="preview">
+<section class="card preview-card" aria-label="Latest image">
+  <div class="preview-row">
+    {% if latest %}
       <img src="{{ root }}/cameras/{{ camera.id }}/latest.jpg?v={{ latest.id }}"
            alt="Latest image from {{ camera.name }}, captured {{ latest.captured_at|dt }}">
+    {% endif %}
+    <div class="stack">
+      {% if latest %}<p class="muted">Captured <time title="{{ latest.captured_at|dt }}">{{ latest.captured_at|ago }}</time></p>
+      {% else %}<p class="muted">No image yet – use Capture now.</p>{% endif %}
+      {% if camera.last_error %}<p class="error-text">{{ camera.last_error }}</p>{% endif %}
     </div>
-  {% else %}
-    <p class="field-help">No image yet. Use <strong>Capture now</strong> and reload the page after a few seconds.</p>
-  {% endif %}
-  {% if camera.last_error %}
-    <p class="error-text">Last error: {{ camera.last_error }}</p>
-  {% endif %}
+  </div>
 </section>
 {% endif %}
 
-{% if camera and not camera.enabled_links %}
-<div class="flash warn">
-  No upload destination is assigned. Images are still captured and kept locally.
-  <a href="#destinations">Choose a destination</a> when you want uploads.
-</div>
-{% endif %}
-
+{% set adv_errors = error_field or '' %}
 <form method="post" enctype="multipart/form-data" id="camera_form"
       data-link-preview-url="{{ root }}/cameras/link-preview"
       {% if error_field %}data-error-field="{{ error_field }}"{% endif %}
@@ -60,239 +43,101 @@
   <input type="hidden" name="_csrf" value="{{ csrf }}">
   <input type="hidden" name="camera_id" value="{{ form.id or '' }}">
 
-  <section class="card" id="source">
+  <section class="card" id="source" aria-labelledby="camera_heading">
     <div class="section-head">
-      <h2>Camera</h2>
-      <span class="muted">Identity, login and request defaults</span>
+      <h2 id="camera_heading">Camera</h2>
+      <label class="check"><input type="checkbox" class="switch" role="switch" name="enabled" {% if form.enabled %}checked{% endif %}> Active</label>
     </div>
-
     <div class="grid two">
-      <label>Name
-        <input name="name" value="{{ form.name }}" required maxlength="120" {% if not camera and not error %}autofocus{% endif %}>
-      </label>
-      <label class="check field-check">
-        <input type="checkbox" name="enabled" {% if form.enabled %}checked{% endif %}>
-        Enabled — capture parameter sets on schedule
-      </label>
+      <label>Name<input name="name" value="{{ form.name }}" required maxlength="120" {% if not camera and not error %}autofocus{% endif %}></label>
+      <div class="grid address">
+        <label>Protocol
+          <select name="url_scheme" id="camera_base_scheme">
+            <option value="http" {% if form.url_scheme != 'https' %}selected{% endif %}>http</option>
+            <option value="https" {% if form.url_scheme == 'https' %}selected{% endif %}>https</option>
+          </select>
+        </label>
+        <label>IP / domain<input name="url_host" id="camera_base_host" value="{{ form.url_host }}" required placeholder="e.g. 192.168.1.10" autocomplete="off"></label>
+      </div>
     </div>
-
-    <div class="grid three">
-      <label>Protocol
-        <select name="url_scheme" id="camera_base_scheme">
-          <option value="http" {% if form.url_scheme != 'https' %}selected{% endif %}>http</option>
-          <option value="https" {% if form.url_scheme == 'https' %}selected{% endif %}>https</option>
-        </select>
-      </label>
-      <label>IP / domain
-        <input name="url_host" id="camera_base_host" value="{{ form.url_host }}" required
-               placeholder="192.168.1.10:8080" autocomplete="off">
-      </label>
-    </div>
-    <p class="field-help" id="camera_base_summary">
-      All parameter sets use this camera address:
-      <code>{{ form.url_scheme }}://{{ form.url_host or 'CAMERA-IP' }}/</code>
-    </p>
-
     <div class="grid two">
       <label>Authentication
         <select name="auth_type" id="auth_type">
-          {% for value, label in [('none','None'), ('basic','Basic'), ('digest','Digest'), ('bearer','Bearer token'), ('query','Token in query parameter'), ('header','Token in custom header')] %}
+          {% for value, label in [('none','None'), ('basic','Basic'), ('digest','Digest'), ('bearer','Bearer token'), ('query','Token in query parameter'), ('header','Token in header')] %}
             <option value="{{ value }}" {% if form.auth_type == value %}selected{% endif %}>{{ label }}</option>
           {% endfor %}
         </select>
       </label>
-      <label class="check field-check">
-        <input type="checkbox" name="verify_tls" {% if form.verify_tls %}checked{% endif %}>
-        Verify the camera's HTTPS certificate
-      </label>
     </div>
-
-    <div id="auth-basic" class="subcard">
+    <div id="auth-basic" class="grid two">
+      <label>Username<input name="username" value="{{ form.username }}" autocomplete="off"></label>
+      <label>Password<input type="password" name="password" autocomplete="new-password">{% if form.has_password %}<span class="field-help">Saved. Leave empty to keep it.</span>{% endif %}</label>
+      {% if form.has_password %}<label class="check full"><input type="checkbox" name="clear_password"> Remove saved password</label>{% endif %}
+    </div>
+    <div id="auth-token" class="grid two">
+      <label>Token<input type="password" name="token" autocomplete="off">{% if form.has_token %}<span class="field-help">Saved. Leave empty to keep it.</span>{% endif %}</label>
+      <label id="auth-param-wrap"><span id="auth-param-label">Header / query parameter</span><input name="auth_param_name" id="auth_param_name" value="{{ form.auth_param_name }}" placeholder="e.g. X-Api-Key"></label>
+      {% if form.has_token %}<label class="check full"><input type="checkbox" name="clear_token"> Remove saved token</label>{% endif %}
+    </div>
+    <details class="advanced" id="request_options" {% if adv_errors in ['timeout_seconds', 'extra_headers'] or form.timeout_seconds != 20 or form.extra_headers.strip() not in ['{}', ''] %}open{% endif %}>
+      <summary>Advanced</summary>
+      <label class="check" id="verify_tls_row"><input type="checkbox" name="verify_tls" {% if form.verify_tls %}checked{% endif %}> Verify HTTPS certificate</label>
       <div class="grid two">
-        <label>Username
-          <input name="username" value="{{ form.username }}" autocomplete="off">
-        </label>
-        <label>Password
-          <input type="password" name="password" autocomplete="new-password"
-                 placeholder="{{ 'leave blank to keep current' if form.has_password else '' }}">
-        </label>
+        <label>Timeout (s)<input type="number" name="timeout_seconds" min="1" max="30" value="{{ form.timeout_seconds }}" required></label>
+        <label class="full">Extra headers (JSON)<textarea name="extra_headers" rows="3" spellcheck="false">{{ form.extra_headers }}</textarea><span class="field-help">No secrets – use the token fields.</span></label>
       </div>
-      {% if form.has_password %}
-        <label class="check"><input type="checkbox" name="clear_password"> Remove stored password</label>
-      {% endif %}
-    </div>
-
-    <div id="auth-token" class="subcard">
-      <div class="grid two">
-        <label>Token
-          <input type="password" name="token" autocomplete="off"
-                 placeholder="{{ 'leave blank to keep current' if form.has_token else '' }}">
-        </label>
-        <div id="auth-param-wrap">
-          <label><span id="auth-param-label">Header / query parameter</span>
-            <input name="auth_param_name" id="auth_param_name" value="{{ form.auth_param_name }}"
-                   placeholder="X-Api-Key">
-          </label>
-        </div>
-      </div>
-      {% if form.has_token %}
-        <label class="check"><input type="checkbox" name="clear_token"> Remove stored token</label>
-      {% endif %}
-    </div>
-
-    <details class="advanced" id="request_options">
-      <summary>Request options (timeout, extra headers)</summary>
-      <div class="grid three">
-        <label>Request timeout (seconds)
-          <input type="number" name="timeout_seconds" min="1" max="30" value="{{ form.timeout_seconds }}" required>
-        </label>
-      </div>
-      <label>Extra HTTP headers (JSON object, non-secret values)
-        <textarea name="extra_headers" rows="3" spellcheck="false">{{ form.extra_headers }}</textarea>
-      </label>
-      <p class="field-help">Only needed for unusual cameras. Use the token fields for secrets.</p>
     </details>
   </section>
 
-  <section id="parameter-sets">
-    <div class="section-head">
-      <h2>Parameter sets</h2>
-      <span class="muted">Up to {{ form.variants|length }} — each with its own URL, schedule and filenames</span>
-    </div>
-    <p class="field-help">
-      A parameter set is one image variant, for example a small preview and a large
-      snapshot. Disable a set to pause it without losing its settings.
-    </p>
+  <section id="parameter-sets" aria-labelledby="images_heading">
+    <div class="section-head"><h2 id="images_heading">Images</h2></div>
 
     {% for variant in form.variants %}
     {% set slot_prefix = 'variant_' ~ variant.slot ~ '_' %}
+    {% set slot_error = error_field and error_field.startswith(slot_prefix) %}
+    {% set empty_slot = not variant.id and not variant.enabled and not variant.name and variant.url_path in ['', '/'] and not slot_error %}
     <details class="card variant-card" id="variant_{{ variant.slot }}_card"
-             {% if variant.slot == 1 or variant.enabled or (error_field and error_field.startswith(slot_prefix)) %}open{% endif %}>
+             {% if empty_slot %}data-empty-slot{% endif %}
+             {% if variant.slot == 1 or variant.enabled or slot_error %}open{% endif %}>
       <summary>
-        <span class="variant-title">Set {{ variant.slot }} · {{ variant.name or 'Unnamed' }}</span>
-        <span class="badge {{ 'ok' if variant.enabled else 'muted' }}">{{ 'enabled' if variant.enabled else 'disabled' }}</span>
-        <span class="muted small">every {{ variant.interval_seconds|minutes }} min</span>
+        <span class="variant-title">{{ variant.name or 'Set ' ~ variant.slot }}</span>
+        <span class="muted">every {{ variant.interval_seconds|every }}</span>
+        <span class="badge" {% if variant.enabled %}hidden{% endif %}>Paused</span>
       </summary>
 
       <input type="hidden" name="variant_{{ variant.slot }}_id" value="{{ variant.id or '' }}">
-      <label class="check field-check">
-        <input type="checkbox" name="variant_{{ variant.slot }}_enabled"
-               id="variant_{{ variant.slot }}_enabled" {% if variant.enabled %}checked{% endif %}>
-        Enable this parameter set
-      </label>
+      <label class="check"><input type="checkbox" name="variant_{{ variant.slot }}_enabled"
+             id="variant_{{ variant.slot }}_enabled" {% if variant.enabled %}checked{% endif %}> Active</label>
 
-      <div class="grid two">
-        <label>Name
-          <input name="variant_{{ variant.slot }}_name" value="{{ variant.name }}"
-                 placeholder="Small or Large" {% if variant.enabled %}required{% endif %}>
-        </label>
-        <label>Path and parameters
-          <input name="variant_{{ variant.slot }}_path" id="variant_{{ variant.slot }}_path"
-                 value="{{ variant.url_path }}" autocomplete="off"
-                 placeholder="/axis-cgi/jpg/image.cgi?resolution=1280x720&amp;compression=25">
-        </label>
+      <div class="grid name-path">
+        <label>Name<input name="variant_{{ variant.slot }}_name" value="{{ variant.name }}" placeholder="e.g. Large" {% if variant.enabled %}required{% endif %}></label>
+        <label>Path<input name="variant_{{ variant.slot }}_path" id="variant_{{ variant.slot }}_path"
+                 value="{{ variant.url_path }}" autocomplete="off" placeholder="e.g. /axis-cgi/jpg/image.cgi"></label>
       </div>
-      <p class="field-help" id="variant_{{ variant.slot }}_summary">
-        {% if form.url_host %}Requests: <code>{{ form.url_scheme }}://{{ form.url_host }}{{ variant.url_path }}</code>{% else %}Enter the camera address above, then set this set's path.{% endif %}
-      </p>
 
-      <div class="test-row">
-        <button type="button" class="btn secondary variant-test"
-                id="variant_{{ variant.slot }}_test"
+      <div class="url-row">
+        <p class="url-line" id="variant_{{ variant.slot }}_summary">{% if form.url_host %}<code>{{ form.url_scheme }}://{{ form.url_host }}{{ variant.url_path }}</code>{% else %}Enter IP / domain above.{% endif %}</p>
+        <span id="variant_{{ variant.slot }}_test_status" class="test-status" role="status" aria-live="polite"></span>
+        <button type="button" class="btn small variant-test" id="variant_{{ variant.slot }}_test"
+                title="Fetches an image with the unsaved settings"
                 data-preview-url="{{ root }}/cameras/preview"
                 data-variant-path="variant_{{ variant.slot }}_path"
                 data-base-scheme="camera_base_scheme"
                 data-base-host="camera_base_host"
                 data-status="variant_{{ variant.slot }}_test_status"
-                data-result="variant_{{ variant.slot }}_test_result">Test this set</button>
-        <span class="field-help">Uses the current form values and does not save.</span>
-        <span id="variant_{{ variant.slot }}_test_status" class="test-status" role="status" aria-live="polite"></span>
+                data-result="variant_{{ variant.slot }}_test_result">Test</button>
       </div>
       <div id="variant_{{ variant.slot }}_test_result" class="test-result" hidden>
-        <img id="variant_{{ variant.slot }}_test_image" alt="Test snapshot for {{ variant.name or 'this parameter set' }}">
-        <p class="field-help" id="variant_{{ variant.slot }}_test_meta"></p>
+        <img id="variant_{{ variant.slot }}_test_image" alt="Test image for {{ variant.name or 'this set' }}">
+        <p class="muted" id="variant_{{ variant.slot }}_test_meta"></p>
       </div>
-
-      <div class="grid three">
-        <label>Capture every (minutes)
-          <input type="number" name="variant_{{ variant.slot }}_interval_minutes"
-                 id="variant_{{ variant.slot }}_interval_minutes"
-                 min="0.17" step="any" value="{{ variant.interval_seconds|minutes }}"
-                 {% if variant.enabled %}required{% endif %}>
-        </label>
-        <label>Random spread (seconds, 0 = off)
-          <input type="number" name="variant_{{ variant.slot }}_random_offset_seconds" min="0"
-                 value="{{ variant.random_offset_seconds }}">
-        </label>
-        <div class="quick-picks" role="group" aria-label="Common intervals for set {{ variant.slot }}">
-          {% for value, label in [('0.17','10 s'), ('0.5','30 s'), ('1','1 min'), ('5','5 min'), ('15','15 min')] %}
-            <button type="button" class="chip" data-variant-interval="{{ variant.slot }}"
-                    data-interval-minutes="{{ value }}">{{ label }}</button>
-          {% endfor %}
-        </div>
-      </div>
-      <p class="field-help" id="variant_{{ variant.slot }}_schedule_summary">
-        Captures every {{ variant.interval_seconds|minutes }} min.
-      </p>
-
-      <input type="hidden" name="variant_{{ variant.slot }}_active_window_shown" value="1">
-      <label class="check field-check">
-        <input type="checkbox" id="variant_{{ variant.slot }}_active_window"
-               name="variant_{{ variant.slot }}_active_window"
-               {% if variant.active_from %}checked{% endif %}>
-        Only capture this set during a time window
-      </label>
-      <div class="grid two" id="variant_{{ variant.slot }}_active_fields">
-        <label>From (local time)
-          <input type="time" name="variant_{{ variant.slot }}_active_from" value="{{ variant.active_from }}">
-        </label>
-        <label>Until (local time)
-          <input type="time" name="variant_{{ variant.slot }}_active_until" value="{{ variant.active_until }}">
-        </label>
-      </div>
-
-      <label>Local filename template
-        <input name="variant_{{ variant.slot }}_local_filename_template"
-               value="{{ variant.local_filename_template }}"
-               {% if variant.enabled %}required{% endif %}>
-      </label>
-      <p class="field-help">
-        Supports <code>{camera_slug}</code>, <code>{variant_slug}</code> (this parameter
-        set's name), <code>{timestamp}</code>, <code>{date}</code>, <code>{time}</code>,
-        <code>{ext}</code>.
-      </p>
-
-      <details class="advanced" id="variant_{{ variant.slot }}_advanced"
-               {% if variant.offset_seconds or variant.archive_filename_template or variant.latest_filename or (error_field and error_field in [slot_prefix ~ 'offset_seconds', slot_prefix ~ 'archive', slot_prefix ~ 'latest']) %}open{% endif %}>
-        <summary>Advanced: fixed offset and per-set upload filenames</summary>
-        <div class="grid three">
-          <label>Fixed offset (seconds after the slot)
-            <input type="number" name="variant_{{ variant.slot }}_offset_seconds" min="0"
-                   value="{{ variant.offset_seconds }}">
-          </label>
-          <label>Archive filename for this set
-            <input name="variant_{{ variant.slot }}_archive"
-                   value="{{ variant.archive_filename_template }}"
-                   placeholder="use the destination's pattern">
-          </label>
-          <label>Current-image filename for this set
-            <input name="variant_{{ variant.slot }}_latest"
-                   value="{{ variant.latest_filename }}"
-                   placeholder="use the destination's filename">
-          </label>
-        </div>
-        <p class="field-help">
-          Leave the filenames empty to use each destination's settings. A per-set filename
-          replaces the destination's filename for this set only (the folder stays the same).
-        </p>
-      </details>
 
       <details class="advanced preset-card">
-        <summary>Start this set from a camera brand (optional)</summary>
-        <div class="grid two">
-          <label>Camera brand
+        <summary>Don't know the path? Pick a brand</summary>
+        <div class="grid three">
+          <label>Brand
             <select id="variant_{{ variant.slot }}_vendor">
-              <option value="">Custom URL</option>
+              <option value="">Custom</option>
               <option value="axis">Axis</option>
               <option value="hikvision">Hikvision</option>
               <option value="reolink">Reolink</option>
@@ -309,133 +154,124 @@
               <option value="default">Camera default</option>
             </select>
           </label>
-          <label id="variant_{{ variant.slot }}_compression_wrap">Compression (0 = best, 100 = smallest)
+          <label id="variant_{{ variant.slot }}_compression_wrap">Compression (0–100)
             <input type="number" id="variant_{{ variant.slot }}_compression" min="0" max="100" value="25">
           </label>
         </div>
-        <p class="field-help" id="variant_{{ variant.slot }}_preset_note">Choose a brand after entering this set's URL.</p>
+        <p class="field-help" id="variant_{{ variant.slot }}_preset_note">Fills in the path for common brands.</p>
         <div id="variant_{{ variant.slot }}_preset_conflict" class="preset-conflict" hidden>
-          <span>This replaces the current path and parameters.</span>
-          <button type="button" class="btn small secondary"
-                  data-preset-action="keep" data-variant="{{ variant.slot }}">Keep current</button>
-          <button type="button" class="btn small"
-                  data-preset-action="replace" data-variant="{{ variant.slot }}">Use example</button>
+          <span>This replaces the current path.</span>
+          <button type="button" class="btn small" data-preset-action="keep" data-variant="{{ variant.slot }}">Keep current</button>
+          <button type="button" class="btn small primary" data-preset-action="replace" data-variant="{{ variant.slot }}">Use example</button>
         </div>
       </details>
-    </details>
-    {% endfor %}
-  </section>
 
-  <section class="card" id="destinations">
-    <div class="section-head">
-      <h2>Where images are uploaded <span class="muted">(optional)</span></h2>
-      <span class="muted">Folder and filenames per destination</span>
-    </div>
-    <p class="field-help">
-      Images are captured and kept locally even without a destination. The preview below
-      always shows the resolved paths for the current settings.
-    </p>
-    {% for destination in destinations %}
-      {% set link = form.links[destination.id] %}
-      <div class="link-card">
-        <label class="check strong">
-          <input type="checkbox" name="link_{{ destination.id }}_enabled"
-                 data-link-toggle="link-fields-{{ destination.id }}"
-                 {% if link.enabled %}checked{% endif %}>
-          <span class="link-label">
-            <span class="link-name">{{ destination.name }}</span>
-            <span class="muted small link-meta">{{ destination.protocol|upper }} · {{ destination.host }}{{ destination.base_dir }}</span>
-          </span>
-        </label>
-        <div id="link-fields-{{ destination.id }}" class="link-fields">
-          <label>Folder on server
-            <input name="link_{{ destination.id }}_remote" value="{{ link.remote_dir_template }}">
-          </label>
-          <p class="field-help">Relative to <code>{{ destination.base_dir }}</code>.</p>
-          <div class="grid two">
-            <label>Archive filename pattern
-              <input name="link_{{ destination.id }}_archive" value="{{ link.archive_filename_template }}">
-            </label>
-            <label>Current-image filename
-              <input name="link_{{ destination.id }}_latest" value="{{ link.latest_filename }}"
-                     placeholder="current.jpg">
-            </label>
-          </div>
-          <p class="field-help">
-            With several parameter sets, use <code>{variant_slug}</code> in the filenames
-            or a per-set filename (parameter set → Advanced) so each set gets its own file.
-          </p>
-          <strong>Resolved filenames</strong>
-          <div class="remote-preview" id="remote_preview_{{ destination.id }}" aria-live="polite">
-            {% for item in link_previews.get(destination.id, []) %}
-              <div class="remote-preview-row">
-                <strong>{{ item.variant }}</strong>
-                {% if item.error %}
-                  <span class="error-text">{{ item.error }}</span>
-                {% else %}
-                  <span>archive <code>{{ item.archive or '—' }}</code></span>
-                  <span>latest <code>{{ item.latest or '—' }}</code></span>
-                {% endif %}
-              </div>
-            {% else %}
-              <span class="field-help">Enable this destination to see resolved filenames.</span>
+      <div class="interval">
+        <label for="variant_{{ variant.slot }}_interval_minutes">Capture every (minutes)</label>
+        <div class="interval-row">
+          <input type="number" name="variant_{{ variant.slot }}_interval_minutes"
+                 id="variant_{{ variant.slot }}_interval_minutes"
+                 min="0.17" step="any" value="{{ variant.interval_seconds|minutes }}"
+                 {% if variant.enabled %}required{% endif %}>
+          <div class="quick-picks" role="group" aria-label="Common intervals">
+            {% for value, label in [('0.5','30 s'), ('1','1 min'), ('5','5 min'), ('15','15 min')] %}
+              <button type="button" class="chip" data-variant-interval="{{ variant.slot }}"
+                      data-interval-minutes="{{ value }}" aria-pressed="false">{{ label }}</button>
             {% endfor %}
           </div>
         </div>
       </div>
-    {% else %}
-      <p class="field-help">
-        No destinations exist yet. <a href="{{ root }}/destinations/new">Create one</a>
-        whenever you want to start uploading.
-      </p>
+
+      {% set advanced_open = variant.random_offset_seconds or variant.offset_seconds or variant.active_from or variant.archive_filename_template or variant.latest_filename or slot_error %}
+      <details class="advanced" id="variant_{{ variant.slot }}_advanced" {% if advanced_open %}open{% endif %}>
+        <summary>Advanced</summary>
+        <div class="grid three">
+          <label>Random delay (s)<input type="number" name="variant_{{ variant.slot }}_random_offset_seconds" min="0" value="{{ variant.random_offset_seconds }}"></label>
+          <label>Offset (s)<input type="number" name="variant_{{ variant.slot }}_offset_seconds" min="0" value="{{ variant.offset_seconds }}"></label>
+        </div>
+        <input type="hidden" name="variant_{{ variant.slot }}_active_window_shown" value="1">
+        <label class="check"><input type="checkbox" id="variant_{{ variant.slot }}_active_window"
+               name="variant_{{ variant.slot }}_active_window" {% if variant.active_from %}checked{% endif %}> Only between</label>
+        <div class="grid three" id="variant_{{ variant.slot }}_active_fields">
+          <label>From<input type="time" name="variant_{{ variant.slot }}_active_from" value="{{ variant.active_from }}"></label>
+          <label>Until<input type="time" name="variant_{{ variant.slot }}_active_until" value="{{ variant.active_until }}"></label>
+        </div>
+        <div class="grid three">
+          <label>Local file<input name="variant_{{ variant.slot }}_local_filename_template" value="{{ variant.local_filename_template }}" {% if variant.enabled %}required{% endif %}></label>
+          <label>Archive file<input name="variant_{{ variant.slot }}_archive" value="{{ variant.archive_filename_template }}" placeholder="Destination default"></label>
+          <label>Current file<input name="variant_{{ variant.slot }}_latest" value="{{ variant.latest_filename }}" placeholder="Destination default"></label>
+        </div>
+        <p class="field-help">Placeholders: <code>{camera_slug}</code> <code>{variant_slug}</code> <code>{timestamp}</code> <code>{date}</code> <code>{time}</code>. Archive and current file override the destination's names for this set.</p>
+      </details>
+    </details>
     {% endfor %}
+    <button type="button" class="btn small" id="add_variant" hidden>Add image set</button>
   </section>
 
-  <section class="card" id="monitoring">
+  <section class="card" id="destinations" aria-labelledby="upload_heading">
+    <h2 id="upload_heading">Upload</h2>
+    {% for destination in destinations %}
+      {% set link = form.links[destination.id] %}
+      <div class="link-card">
+        <label class="check">
+          <input type="checkbox" name="link_{{ destination.id }}_enabled"
+                 data-link-toggle="link-fields-{{ destination.id }}"
+                 {% if link.enabled %}checked{% endif %}>
+          <span>{{ destination.name }}<span class="link-meta">{{ destination.protocol|upper }} · {{ destination.host }}</span></span>
+        </label>
+        <div id="link-fields-{{ destination.id }}" class="link-fields">
+          <div class="grid three">
+            <label>Folder<span class="affix"><span class="affix-prefix">{{ destination.base_dir.rstrip('/') }}/</span><input name="link_{{ destination.id }}_remote" value="{{ link.remote_dir_template }}"></span></label>
+            <label>Archive file<input name="link_{{ destination.id }}_archive" value="{{ link.archive_filename_template }}"></label>
+            <label>Current file (optional)<input name="link_{{ destination.id }}_latest" value="{{ link.latest_filename }}"><span class="field-help">Overwritten on every capture.</span></label>
+          </div>
+          <dl class="remote-preview" id="remote_preview_{{ destination.id }}" aria-live="polite" aria-label="Resolved file names">
+            {% for item in link_previews.get(destination.id, []) %}
+              <dt>{{ item.variant }}</dt>
+              <dd>{% if item.error %}<span class="error-text">{{ item.error }}</span>{% else %}{% if item.archive %}<code title="Archive">{{ item.archive }}</code>{% endif %}{% if item.latest %}<code title="Current">{{ item.latest }}</code>{% endif %}{% endif %}</dd>
+            {% endfor %}
+          </dl>
+        </div>
+      </div>
+    {% else %}
+      <p class="muted">Not uploading – images stay on this server. <a href="{{ root }}/destinations/new">Add a destination</a></p>
+    {% endfor %}
+    {% if destinations and camera and not camera.enabled_links %}
+      <p class="muted">Not uploading – images stay on this server.</p>
+    {% endif %}
+  </section>
+
+  <section class="card" id="monitoring" aria-labelledby="alerts_heading">
     <div class="section-head">
-      <h2>Monitoring & alerts</h2>
-      <span class="muted">When to warn or use a fallback image</span>
-    </div>
-    <label class="check field-check">
-      <input type="checkbox" name="muted" {% if form.muted %}checked{% endif %}>
-      Mute alerts for this camera
-    </label>
-    <div class="grid three">
-      <label>Mark offline after N failed captures
-        <input type="number" name="failure_threshold" min="1" max="100" value="{{ form.failure_threshold }}">
-      </label>
-      <label>Mark online after N successes
-        <input type="number" name="recovery_threshold" min="1" max="100" value="{{ form.recovery_threshold }}">
-      </label>
-      <label>Warn if image is unchanged for N captures (0 = off)
-        <input type="number" name="stale_threshold" min="0" max="10000" value="{{ form.stale_threshold }}">
-      </label>
+      <h2 id="alerts_heading">Alerts</h2>
+      <label class="check"><input type="checkbox" name="muted" {% if form.muted %}checked{% endif %}> Mute</label>
     </div>
     <div class="grid two">
-      <label>When the camera is offline
+      <label>When offline
         <select name="fallback_mode">
           <option value="off" {% if form.fallback_mode == 'off' %}selected{% endif %}>Upload nothing</option>
-          <option value="once" {% if form.fallback_mode == 'once' %}selected{% endif %}>Upload the last good image once</option>
-          <option value="every_slot" {% if form.fallback_mode == 'every_slot' %}selected{% endif %}>Upload a placeholder for every missed capture</option>
+          <option value="once" {% if form.fallback_mode == 'once' %}selected{% endif %}>Upload a placeholder once</option>
+          <option value="every_slot" {% if form.fallback_mode == 'every_slot' %}selected{% endif %}>Upload a placeholder each time</option>
         </select>
       </label>
-      <label>Custom fallback image (JPEG/PNG, max 10 MB)
-        <input type="file" name="fallback_image" accept="image/*">
-      </label>
     </div>
-    {% if form.fallback_exists %}
-      <label class="check"><input type="checkbox" name="clear_fallback"> Remove stored fallback image</label>
-    {% endif %}
-    <label class="check field-check">
-      <input type="checkbox" name="keep_local_after_upload" {% if form.keep_local_after_upload %}checked{% endif %}>
-      Keep originals on this server after upload
-    </label>
+    <details class="advanced" {% if adv_errors in ['failure_threshold', 'recovery_threshold', 'stale_threshold', 'fallback_image'] or form.failure_threshold != 1 or form.recovery_threshold != 2 or form.stale_threshold or form.keep_local_after_upload %}open{% endif %}>
+      <summary>Advanced</summary>
+      <div class="grid three">
+        <label>Offline after (failures)<input type="number" name="failure_threshold" min="1" max="100" value="{{ form.failure_threshold }}"></label>
+        <label>Online after (successes)<input type="number" name="recovery_threshold" min="1" max="100" value="{{ form.recovery_threshold }}"></label>
+        <label>Unchanged after (0 = off)<input type="number" name="stale_threshold" min="0" max="10000" value="{{ form.stale_threshold }}"></label>
+        <label class="full">Placeholder image<input type="file" name="fallback_image" accept="image/*"><span class="field-help">JPEG or PNG, max 10 MB.</span></label>
+      </div>
+      {% if form.fallback_exists %}<label class="check"><input type="checkbox" name="clear_fallback"> Remove saved placeholder</label>{% endif %}
+      <label class="check"><input type="checkbox" name="keep_local_after_upload" {% if form.keep_local_after_upload %}checked{% endif %}> Keep local copy after upload</label>
+    </details>
   </section>
 
   <div class="form-actions sticky-actions">
     <button class="btn primary" type="submit" data-busy-label="Saving…">Save camera</button>
     <a class="btn ghost" href="{{ root }}/cameras">Cancel</a>
-    <span class="field-help" id="dirty_state" role="status"></span>
+    <span class="muted" id="dirty_state" role="status"></span>
   </div>
 </form>
 {% endblock %}

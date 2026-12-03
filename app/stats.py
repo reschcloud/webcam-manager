@@ -102,95 +102,88 @@ def _availability(bucket: dict[str, int]) -> float | None:
 
 
 def dashboard(db: Session, settings: Settings) -> dict:
+    """Everything the overview needs: is all well, and if not, what is wrong."""
     now = utcnow()
-    since = now - WINDOWS["30d"]
-
-    camera_buckets: dict[int, dict[str, dict[str, int]]] = defaultdict(
-        lambda: {name: {"attempts": 0, "ok": 0, "stale": 0, "failed": 0} for name in WINDOWS}
-    )
+    since = now - WINDOWS["24h"]
+    buckets: dict[int, dict[str, int]] = defaultdict(lambda: {"attempts": 0, "ok": 0})
     for row in db.scalars(select(CameraStatHourly).where(CameraStatHourly.hour >= since)):
-        age = now - row.hour
-        for name, window in WINDOWS.items():
-            if age > window:
-                continue
-            bucket = camera_buckets[row.camera_id][name]
-            bucket["attempts"] += row.attempts
-            bucket["ok"] += row.ok
-            bucket["stale"] += row.stale
-            bucket["failed"] += row.failed
+        bucket = buckets[row.camera_id]
+        bucket["attempts"] += row.attempts
+        bucket["ok"] += row.ok
 
     cameras = db.scalars(select(Camera).order_by(Camera.name)).all()
-    camera_rows = []
-    for camera in cameras:
-        buckets = camera_buckets[camera.id]
-        camera_rows.append(
-            {
-                "camera": camera,
-                "availability": {name: _availability(buckets[name]) for name in WINDOWS},
-                "stale_24h": buckets["24h"]["stale"],
-                "next_run": next_run_for(camera.id),
-                "latest": latest_snapshot(db, camera.id),
-            }
-        )
-
-    totals_bucket = {
-        "attempts": sum(camera_buckets[c.id]["24h"]["attempts"] for c in cameras),
-        "ok": sum(camera_buckets[c.id]["24h"]["ok"] for c in cameras),
-        "stale": sum(camera_buckets[c.id]["24h"]["stale"] for c in cameras),
-        "failed": sum(camera_buckets[c.id]["24h"]["failed"] for c in cameras),
-    }
-
-    dest_buckets: dict[int, dict[str, int]] = defaultdict(
-        lambda: {"ok": 0, "failed": 0, "bytes": 0}
-    )
-    for row in db.scalars(
-        select(DestinationStatHourly).where(DestinationStatHourly.hour >= now - WINDOWS["24h"])
-    ):
-        bucket = dest_buckets[row.destination_id]
-        bucket["ok"] += row.ok
-        bucket["failed"] += row.failed
-        bucket["bytes"] += row.bytes
-
     destinations = db.scalars(select(Destination).order_by(Destination.name)).all()
-    destination_rows = []
-    for destination in destinations:
-        bucket = dest_buckets[destination.id]
-        attempts = bucket["ok"] + bucket["failed"]
-        destination_rows.append(
-            {
-                "destination": destination,
-                "ok": bucket["ok"],
-                "failed": bucket["failed"],
-                "bytes": bucket["bytes"],
-                "success_rate": (round(bucket["ok"] * 100 / attempts, 1) if attempts else None),
-            }
-        )
-
-    transfer_ok = sum(row["ok"] for row in destination_rows)
-    transfer_failed = sum(row["failed"] for row in destination_rows)
-    transfer_attempts = transfer_ok + transfer_failed
     queue = _queue_state(db)
     disk = storage.disk_usage(settings)
+    disk_low = disk["free"] < storage.disk_low_threshold(disk["total"])
+
+    camera_rows = [
+        {
+            "camera": camera,
+            "availability": _availability(buckets[camera.id]),
+            "latest": latest_snapshot(db, camera.id),
+        }
+        for camera in cameras
+    ]
+
+    issues: list[dict] = []
+    for camera in cameras:
+        if not camera.enabled:
+            continue
+        href = f"/cameras/{camera.id}/edit"
+        if camera.is_offline:
+            issues.append(_issue("error", "Offline", camera.name, camera.last_error, href))
+        elif camera.is_stale:
+            issues.append(_issue("warn", "Frozen", camera.name, "The image has not changed", href))
+    for destination in destinations:
+        if destination.enabled and destination.is_offline:
+            issues.append(
+                _issue(
+                    "error",
+                    "Offline",
+                    destination.name,
+                    destination.last_error,
+                    f"/destinations/{destination.id}/edit",
+                )
+            )
+    if queue["failed"]:
+        issues.append(
+            _issue(
+                "warn",
+                "Failed",
+                f"{queue['failed']} upload(s)",
+                "Open the destination to retry them",
+                "/destinations",
+            )
+        )
+    if disk_low:
+        from .util import human_bytes
+
+        issues.append(
+            _issue(
+                "error",
+                "Disk low",
+                f"{human_bytes(disk['free'])} free",
+                "Lower the snapshot retention",
+                "/settings",
+            )
+        )
+    issues.sort(key=lambda item: 0 if item["tone"] == "error" else 1)
+    worst = "error" if any(i["tone"] == "error" for i in issues) else ("warn" if issues else "ok")
 
     return {
         "cameras": camera_rows,
-        "cameras_total": len(cameras),
-        "cameras_enabled": sum(1 for camera in cameras if camera.enabled),
-        "cameras_online": sum(1 for camera in cameras if camera.enabled and not camera.is_offline),
-        "totals_24h": totals_bucket,
-        "availability_24h": _availability(totals_bucket),
-        "destinations": destination_rows,
-        "transfer_ok": transfer_ok,
-        "transfer_failed": transfer_failed,
-        "transfer_success": (
-            round(transfer_ok * 100 / transfer_attempts, 1) if transfer_attempts else None
-        ),
-        "uploaded_bytes": sum(row["bytes"] for row in destination_rows),
-        "events": db.scalars(select(Event).order_by(Event.created_at.desc()).limit(8)).all(),
+        "destinations_total": len(destinations),
+        "issues": issues,
+        "worst_tone": worst,
+        "events": db.scalars(select(Event).order_by(Event.created_at.desc()).limit(5)).all(),
         "queue": queue,
         "disk": disk,
-        "disk_low": disk["free"] < storage.disk_low_threshold(disk["total"]),
     }
+
+
+def _issue(tone: str, label: str, name: str, detail: str | None, href: str) -> dict:
+    return {"tone": tone, "label": label, "name": name, "detail": detail or "", "href": href}
 
 
 def _queue_state(db: Session) -> dict:

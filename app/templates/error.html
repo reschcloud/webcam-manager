@@ -1,12 +1,12 @@
 {% extends "base.html" %}
 {% block title %}{{ title }} · Webcam Manager{% endblock %}
 {% block content %}
-<section class="card error-page">
+<section class="narrow notice">
   <h1>{{ title }}</h1>
-  <p>{{ message }}</p>
-  <p class="actions">
-    {% if back %}<a class="btn" href="{{ root }}{{ back }}">Go back</a>{% endif %}
+  <p class="muted">{{ message }}</p>
+  <div class="actions">
+    {% if back %}<a class="btn primary" href="{{ root }}{{ back }}">Go back</a>{% endif %}
     <a class="btn {{ 'ghost' if back else 'primary' }}" href="{{ root }}/">Dashboard</a>
-  </p>
+  </div>
 </section>
 {% endblock %}

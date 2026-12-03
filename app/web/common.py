@@ -3,7 +3,7 @@ from __future__ import annotations
 import math
 import re
 import secrets
-from datetime import UTC
+from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -35,6 +35,67 @@ def _display_datetime(value) -> str:
     return value.astimezone(get_settings().zone).strftime("%Y-%m-%d %H:%M:%S %Z")
 
 
+def _local(value):
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=UTC)
+    return value.astimezone(get_settings().zone)
+
+
+def _short_datetime(value) -> str:
+    """Compact time: '22:15' today, '3 Dec 22:15' this year, else the full date."""
+    if value is None:
+        return "—"
+    local = _local(value)
+    now = _local(datetime.now(UTC))
+    if local.date() == now.date():
+        return local.strftime("%H:%M")
+    if local.year == now.year:
+        return f"{local.day} {local.strftime('%b %H:%M')}"
+    return local.strftime("%Y-%m-%d %H:%M")
+
+
+def _ago(value) -> str:
+    if value is None:
+        return "never"
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=UTC)
+    seconds = (datetime.now(UTC) - value).total_seconds()
+    if seconds < 60:
+        return "just now"
+    if seconds < 3600:
+        return f"{int(seconds // 60)} min ago"
+    if seconds < 86400:
+        return f"{int(seconds // 3600)} h ago"
+    return _short_datetime(value)
+
+
+def _host(url: str | None) -> str:
+    """Host[:port] of a URL, never userinfo, path or query."""
+    if not url:
+        return ""
+    parts = urlsplit(url)
+    host = parts.hostname or ""
+    try:
+        port = parts.port
+    except ValueError:
+        port = None
+    return f"{host}:{port}" if port else host
+
+
+def _every(seconds: int | None) -> str:
+    """Human interval: '10 s', '1 min', '1 min 30 s', '2 h', '1 day'."""
+    seconds = int(seconds or 0)
+    if seconds < 60:
+        return f"{seconds} s"
+    if seconds % 86400 == 0:
+        days = seconds // 86400
+        return f"{days} day" if days == 1 else f"{days} days"
+    if seconds % 3600 == 0:
+        return f"{seconds // 3600} h"
+    minutes, rest = divmod(seconds, 60)
+    return f"{minutes} min" + (f" {rest} s" if rest else "")
+
+
 def _minutes(seconds: int | None) -> str:
     if seconds is None:
         return "0"
@@ -46,6 +107,10 @@ templates.env.filters["dt"] = _display_datetime
 templates.env.filters["bytes"] = human_bytes
 templates.env.filters["duration"] = _duration
 templates.env.filters["minutes"] = _minutes
+templates.env.filters["dt_short"] = _short_datetime
+templates.env.filters["ago"] = _ago
+templates.env.filters["host"] = _host
+templates.env.filters["every"] = _every
 templates.env.globals["app_version"] = __version__
 
 
@@ -57,7 +122,7 @@ def camera_state(camera) -> dict[str, str]:
     if camera.recovering:
         return {"label": "recovering", "tone": "warn", "flash": "warn"}
     if camera.is_stale:
-        return {"label": "stale", "tone": "warn", "flash": "warn"}
+        return {"label": "frozen", "tone": "warn", "flash": "warn"}
     if camera.last_success_at:
         return {"label": "online", "tone": "ok", "flash": "ok"}
     return {"label": "pending", "tone": "muted", "flash": ""}
@@ -164,21 +229,21 @@ FIELD_LABELS = {
     "interval_minutes": "capture interval (minutes)",
     "interval_seconds": "capture interval (seconds)",
     "offset_seconds": "offset (seconds)",
-    "random_offset_seconds": "random spread (seconds)",
+    "random_offset_seconds": "random delay (seconds)",
     "timeout_seconds": "request timeout (seconds)",
     "failure_threshold": "offline threshold",
     "recovery_threshold": "online threshold",
     "stale_threshold": "unchanged-image threshold",
     "port": "port",
     "max_batch_size": "batch size",
-    "max_attempts": "maximum attempts",
-    "max_age_hours": "maximum age (hours)",
-    "upload_interval_minutes": "upload interval (minutes)",
+    "max_attempts": "attempts per file",
+    "max_age_hours": "give up after (hours)",
+    "upload_interval_minutes": "every (minutes)",
 }
 
 
 def field_label(key: str) -> str:
-    """Human label for a form key, e.g. 'Parameter set 2: random spread (seconds)'."""
+    """Human label for a form key, e.g. 'Parameter set 2: random delay (seconds)'."""
     match = re.fullmatch(r"variant_(\d+)_(.+)", key)
     if match:
         return f"Parameter set {match.group(1)}: {field_label(match.group(2))}"

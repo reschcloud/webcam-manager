@@ -13,23 +13,15 @@
 <a class="skip-link" href="#main">Skip to content</a>
 {% if user %}
 <header class="topbar">
-  <a class="brand" href="{{ root }}/">Webcam Manager</a>
-  <nav>
-    <a href="{{ root }}/" class="{{ 'active' if path == '/' else '' }}" {% if path == '/' %}aria-current="page"{% endif %}>Dashboard</a>
-    <a href="{{ root }}/cameras" class="{{ 'active' if path.startswith('/cameras') else '' }}" {% if path.startswith('/cameras') %}aria-current="page"{% endif %}>Cameras</a>
-    <a href="{{ root }}/destinations" class="{{ 'active' if path.startswith('/destinations') else '' }}" {% if path.startswith('/destinations') %}aria-current="page"{% endif %}>Destinations</a>
-    <a href="{{ root }}/events" class="{{ 'active' if path.startswith('/events') else '' }}" {% if path.startswith('/events') %}aria-current="page"{% endif %}>Events</a>
-    <a href="{{ root }}/settings" class="{{ 'active' if path.startswith('/settings') else '' }}" {% if path.startswith('/settings') %}aria-current="page"{% endif %}>Settings</a>
+  <a class="brand" href="{{ root }}/" {% if path == '/' %}aria-current="page"{% endif %}>Webcam Manager</a>
+  <nav aria-label="Main">
+    {% for href, label in [('/cameras', 'Cameras'), ('/destinations', 'Destinations'), ('/events', 'Events'), ('/settings', 'Settings')] %}
+      <a href="{{ root }}{{ href }}" class="{{ 'active' if path.startswith(href) else '' }}" {% if path.startswith(href) %}aria-current="page"{% endif %}>{{ label }}</a>
+    {% endfor %}
   </nav>
   <div class="topbar-right">
-    <div id="themeSeg" class="segmented" role="group" aria-label="Theme">
-      <button type="button" data-theme-pref="system" aria-pressed="true">Auto</button>
-      <button type="button" data-theme-pref="light" aria-pressed="false">Light</button>
-      <button type="button" data-theme-pref="dark" aria-pressed="false">Dark</button>
-    </div>
-    <form method="post" action="{{ root }}/logout" class="inline logout">
+    <form method="post" action="{{ root }}/logout">
       <input type="hidden" name="_csrf" value="{{ csrf }}">
-      <span class="user">{{ user }}</span>
       <button class="btn ghost small" type="submit">Sign out</button>
     </form>
   </div>
@@ -46,9 +38,8 @@
   {% block content %}{% endblock %}
 </main>
 
-<footer class="footer">
-  Webcam Manager {{ app_version }} · times in {{ tz }} ·
-  <a href="https://github.com/reschcloud/webcam-manager">Source</a>
-</footer>
+{% if user %}
+<footer class="footer">Webcam Manager {{ app_version }} · Times in {{ tz }}</footer>
+{% endif %}
 </body>
 </html>

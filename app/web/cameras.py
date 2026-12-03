@@ -20,7 +20,6 @@ from ..imaging import PreparedImage, prepare_image
 from ..models import Camera, CameraDestination, CameraVariant, Destination
 from ..scheduler import (
     image_limit,
-    next_run_for,
     reschedule_camera,
     spawn_capture,
     unschedule_camera,
@@ -590,7 +589,7 @@ def _validate(
             or variant["random_offset_seconds"] >= interval_seconds
         ):
             raise FieldError(
-                f"Parameter set '{variant_name}': random spread must be between 0 and "
+                f"Parameter set '{variant_name}': random delay must be between 0 and "
                 "interval-1 seconds.",
                 prefix + "random_offset_seconds",
             )
@@ -599,7 +598,7 @@ def _validate(
             # scheduler then silently skips.
             raise FieldError(
                 f"Parameter set '{variant_name}': request timeout "
-                f"({data['timeout_seconds']} s) plus random spread "
+                f"({data['timeout_seconds']} s) plus random delay "
                 f"({variant['random_offset_seconds']} s) must be shorter than the "
                 f"interval ({interval_seconds} s).",
                 prefix + "random_offset_seconds"
@@ -1027,7 +1026,6 @@ async def cameras_view(request: Request, db: Session = Depends(get_db)):
         "cameras.html",
         cameras=cameras,
         latest={camera.id: latest_snapshot(db, camera.id) for camera in cameras},
-        next_runs={camera.id: next_run_for(camera.id) for camera in cameras},
     )
 
 
