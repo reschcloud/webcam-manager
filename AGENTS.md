@@ -69,7 +69,13 @@ docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
 - **SSH host keys are strict by default**: entries in `WCM_KNOWN_HOSTS` are enforced,
   unknown hosts are pinned on first use (TOFU), and later key changes are rejected.
 - **No network I/O inside a DB transaction.** Load detached runtime/config data, close
-  the session, fetch/upload, then record results in a short transaction.
+  the session, fetch/upload, then record results in a short transaction. Never `await`
+  between a `flush()` and the `commit()` of a write (read uploads first).
+- **Synchronous DB work stays off the event loop** in scheduler, worker and notify
+  code: put it in a sync function and call it via `asyncio.to_thread`. Cleanup deletes in
+  committed chunks so the writer lock is held only briefly.
+- **Notifications never block captures or uploads.** Use `notify.dispatch(event_ids)`;
+  failed deliveries are retried every 5 min for 24 h (`Event.notify_attempts`).
 - **A camera has up to three parameter sets** (`CameraVariant`). Protocol and IP/domain
   belong to the camera; each set adds only its path/parameters, schedule and filenames.
   Legacy camera fields mirror the first enabled set. An empty variant list uses the
@@ -86,14 +92,20 @@ docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
   short suffix is added when an existing file would be overwritten.
 - **`age_anchor` is the expiry clock; `created_at` is the FIFO order.** Manual retries
   reset the former only. `claimed_at` recovers stranded `in_progress` rows.
+- **`max_attempts` counts real upload attempts only.** Connection failures and archives
+  skipped behind a failed older archive refund their attempt (`queue.defer_transfer`);
+  only `max_age_hours` gives up on them.
 - **Update takes a full `data/` archive** after stopping the container; rollback
   restores DB, payloads and `.env`. Do not replace this with an online DB-only copy.
+  Recovery points live in `recovery/` next to `.env`, never in the container-writable
+  `data/`; rollback validates every value it reads and extracts into a fresh directory.
 - **Interval-mode destinations** are normally timer-driven; a newly created worker
   gets one immediate wake-up. Use `wake_destinations(..., force=True)` for explicit
   retries.
 - **Secrets** are Fernet-encrypted with an HKDF key from `WCM_SECRET_KEY`. Changing the
   key without `WCM_SECRET_KEY_PREVIOUS` makes stored credentials unreadable. Never render
-  stored secrets in forms; blank input means "keep".
+  stored secrets in forms; blank input means "keep". A stored secret never follows a
+  changed camera address, destination server or SMTP host: require re-entry.
 - **SQLite** is single-writer. Keep transactions short; use the backup API, never a file
   copy of a live WAL DB.
 - **Alembic is mandatory** for schema changes. Do not use `create_all` in app code.
@@ -109,5 +121,13 @@ docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
 - **Container runs as UID/GID 1000** (entrypoint `setpriv`); `data/` and `certs/` are
   chowned at startup. Changing `WCM_PUID`/`WCM_PGID` is supported by the entrypoint.
 - **Times**: DB and scheduler use naive UTC; filenames/active hours use `WCM_TZ`.
+  Hourly-or-longer intervals that divide a day follow the local wall clock (cron
+  trigger in `WCM_TZ`, `slot_for(..., zone)`); shorter ones keep a UTC rhythm.
+- **Destructive POSTs need `confirmed=1`** (`confirmation_page` in `app/web/common.py`);
+  `app.js` sets it after the JS dialog, without JS the server asks.
+- **Runtime dependencies are locked** in `requirements.lock` (hashes, two-week cooldown).
+  After changing dependencies in `pyproject.toml`, regenerate it with
+  `uv pip compile pyproject.toml --universal --python-version 3.12 --generate-hashes
+  --exclude-newer <date two weeks ago> --no-header -o requirements.lock`.
 - **ADRs** are the place for cross-cutting decisions; update the relevant ADR or add a
   new one instead of only changing code.

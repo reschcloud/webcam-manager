@@ -861,3 +861,54 @@ tbody tr:hover { background: var(--surface-2); }
     animation-duration: 0.01ms !important;
   }
 }
+
+/* Skip link: visible only while focused (keyboard users). */
+.skip-link {
+  position: absolute;
+  left: 8px;
+  top: -48px;
+  z-index: 100;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: var(--accent-strong);
+  color: var(--on-accent);
+  text-decoration: none;
+}
+.skip-link:focus { top: 8px; }
+main:focus { outline: none; }
+
+/* Linked dashboard tiles */
+a.stat {
+  color: inherit;
+  text-decoration: none;
+  transition: background var(--dur) var(--ease);
+}
+a.stat:hover { background: var(--surface-2); }
+
+.getting-started ol {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding-left: 20px;
+}
+
+.error-page,
+.confirm-page { max-width: 680px; }
+.danger-zone { margin-top: 24px; }
+.preview-card .preview { margin: 0; }
+
+/* Field named by a server-side validation error */
+[aria-invalid="true"] {
+  border-color: var(--error) !important;
+  box-shadow: 0 0 0 1px var(--error);
+}
+
+.mobile-only { display: none; }
+@media (max-width: 900px) {
+  .mobile-only { display: block; }
+}
+
+/* Small screens: the two-row top bar scrolls away; the save bar stays. */
+@media (max-width: 640px) {
+  .topbar { position: static; }
+}

@@ -16,12 +16,20 @@ from ..camera import CameraRuntime, fetch_snapshot
 from ..config import get_settings
 from ..crypto import encrypt
 from ..db import get_db
-from ..imaging import prepare_image
+from ..imaging import PreparedImage, prepare_image
 from ..models import Camera, CameraDestination, CameraVariant, Destination
-from ..scheduler import next_run_for, reschedule_camera, spawn_capture, unschedule_camera
+from ..scheduler import (
+    image_limit,
+    next_run_for,
+    reschedule_camera,
+    spawn_capture,
+    unschedule_camera,
+)
 from ..stats import latest_snapshot
 from ..util import redact_text, utcnow
 from .common import (
+    FieldError,
+    confirmation_page,
     flash,
     form_bool,
     form_int,
@@ -39,9 +47,11 @@ log = logging.getLogger(__name__)
 AUTH_TYPES = {"none", "basic", "digest", "bearer", "query", "header"}
 FALLBACK_MODES = {"off", "once", "every_slot"}
 LOCAL_DEFAULT = "{camera_slug}/{timestamp:%Y/%m/%d}/{timestamp:%H%M%S}.jpg"
-ARCHIVE_DEFAULT = "{variant_slug}_{timestamp:%Y%m%d-%H%M%S}.jpg"
+# %z keeps names unique in the repeated hour when DST ends.
+ARCHIVE_DEFAULT = "{variant_slug}_{timestamp:%Y%m%d-%H%M%S%z}.jpg"
 MAX_VARIANTS = 3
 VARIANT_NAMES = ("Default", "", "")
+MAX_FALLBACK_BYTES = 10 * 1024 * 1024
 
 
 def split_camera_url(url: str) -> tuple[str, str, str]:
@@ -170,7 +180,9 @@ def _variant_form(
     }
 
 
-def _variant_from_request(form, index: int, existing, base_scheme: str, base_host: str) -> dict:
+def _variant_from_request(
+    form, index: int, existing: dict | None, base_scheme: str, base_host: str
+) -> dict:
     prefix = f"variant_{index}_"
     raw_url = form_text(form, prefix + "url")
     if prefix + "path" in form:
@@ -192,9 +204,17 @@ def _variant_from_request(form, index: int, existing, base_scheme: str, base_hos
             "/",
         )
     )
+    active_from = form_text(form, prefix + "active_from")
+    active_until = form_text(form, prefix + "active_until")
+    if prefix + "active_window_shown" in form and not form_bool(form, prefix + "active_window"):
+        # The "only during a time window" box is unchecked: ignore leftover
+        # times (relevant without JavaScript, which otherwise clears them).
+        active_from = active_until = ""
+    # ``existing`` is the stored set as rendered into the form (a dict).
+    stored = existing or {}
     return {
         "slot": index,
-        "id": existing.id if existing is not None else None,
+        "id": stored.get("id"),
         "name": form_text(form, prefix + "name"),
         "url": url,
         "url_display": safe_url,
@@ -207,23 +227,23 @@ def _variant_from_request(form, index: int, existing, base_scheme: str, base_hos
         "offset_seconds": form_int(
             form,
             prefix + "offset_seconds",
-            existing.offset_seconds if existing is not None else 0,
+            stored.get("offset_seconds", 0),
         ),
         "random_offset_seconds": form_int(form, prefix + "random_offset_seconds", 0),
-        "active_from": form_text(form, prefix + "active_from"),
-        "active_until": form_text(form, prefix + "active_until"),
+        "active_from": active_from,
+        "active_until": active_until,
         "local_filename_template": form_text(
             form, prefix + "local_filename_template", LOCAL_DEFAULT
         ),
         "archive_filename_template": form_text(
             form,
             prefix + "archive",
-            existing.archive_filename_template if existing is not None else "",
+            stored.get("archive_filename_template") or "",
         ),
         "latest_filename": form_text(
             form,
             prefix + "latest",
-            existing.latest_filename if existing is not None else "",
+            stored.get("latest_filename") or "",
         ),
         "enabled": form_bool(form, prefix + "enabled"),
     }
@@ -478,103 +498,129 @@ def _validate(
     db: Session, data: dict, camera_id: int | None
 ) -> tuple[dict, dict[int, Destination]]:
     if not data["name"]:
-        raise ValueError("Name is required.")
+        raise FieldError("Name is required.", "name")
     clash = db.scalar(
         select(Camera).where(Camera.name == data["name"], Camera.id != (camera_id or -1))
     )
     if clash is not None:
-        raise ValueError("A camera with this name already exists.")
+        raise FieldError("A camera with this name already exists.", "name")
     if data["auth_type"] not in AUTH_TYPES:
-        raise ValueError("Unknown authentication type.")
+        raise FieldError("Unknown authentication type.", "auth_type")
     if data["auth_type"] in {"basic", "digest"} and not data["username"]:
-        raise ValueError("Username is required for basic/digest authentication.")
+        raise FieldError("Username is required for basic/digest authentication.", "username")
     if data["auth_type"] in {"bearer", "header", "query"}:
         if not data["auth_param_name"] and data["auth_type"] != "bearer":
-            raise ValueError("A header or query parameter name is required.")
+            raise FieldError("A header or query parameter name is required.", "auth_param_name")
         if not data["token"] and not data["has_token"]:
-            raise ValueError("A token is required for this authentication type.")
+            raise FieldError("A token is required for this authentication type.", "token")
     if data["clear_token"]:
         data["has_token"] = False
 
     if not 1 <= data["failure_threshold"] <= 100:
-        raise ValueError("Failure threshold must be between 1 and 100.")
+        raise FieldError("Failure threshold must be between 1 and 100.", "failure_threshold")
     if not 1 <= data["recovery_threshold"] <= 100:
-        raise ValueError("Recovery threshold must be between 1 and 100.")
+        raise FieldError("Recovery threshold must be between 1 and 100.", "recovery_threshold")
     if not 0 <= data["stale_threshold"] <= 10000:
-        raise ValueError("Stale threshold must be between 0 and 10000.")
+        raise FieldError("Stale threshold must be between 0 and 10000.", "stale_threshold")
     if data["fallback_mode"] not in FALLBACK_MODES:
-        raise ValueError("Unknown fallback mode.")
-    if not data["timeout_seconds"] >= 1:
-        raise ValueError("Timeout must be at least 1 second.")
+        raise FieldError("Unknown fallback mode.", "fallback_mode")
+    if not 1 <= data["timeout_seconds"] <= 30:
+        raise FieldError("Request timeout must be between 1 and 30 seconds.", "timeout_seconds")
 
-    data["extra_headers_obj"] = _parse_extra_headers(data["extra_headers"])
+    try:
+        data["extra_headers_obj"] = _parse_extra_headers(data["extra_headers"])
+    except ValueError as exc:
+        raise FieldError(str(exc), "extra_headers") from exc
 
     enabled_variants = [variant for variant in data["variants"] if variant["enabled"]]
     if not enabled_variants:
-        raise ValueError("Enable at least one parameter set.")
+        raise FieldError("Enable at least one parameter set.", "variant_1_enabled")
     if len(data["variants"]) > MAX_VARIANTS:
         raise ValueError(f"At most {MAX_VARIANTS} parameter sets are allowed.")
     if data["url_scheme"] not in {"http", "https"} or not data["url_host"]:
-        raise ValueError("Camera address needs a protocol and an IP or hostname.")
+        raise FieldError("Camera address needs a protocol and an IP or hostname.", "url_host")
     base_origin = _url_origin(compose_camera_url(data["url_scheme"], data["url_host"], "/"))
+    _check_secret_origin(db, data, camera_id, base_origin)
 
     settings = get_settings()
     camera_stub = SimpleNamespace(name=data["name"])
     seen_names: set[str] = set()
     destinations = {destination.id: destination for destination in _all_destinations(db)}
+    remote_paths: dict[tuple[int, str], str] = {}
     for variant in enabled_variants:
+        prefix = f"variant_{variant['slot']}_"
         variant_name = variant["name"].strip()
         if not variant_name:
-            raise ValueError("Every enabled parameter set needs a name.")
+            raise FieldError("Every enabled parameter set needs a name.", prefix + "name")
         key = variant_name.casefold()
         if key in seen_names:
-            raise ValueError(f"A parameter set named '{variant_name}' already exists.")
+            raise FieldError(
+                f"A parameter set named '{variant_name}' already exists.", prefix + "name"
+            )
         seen_names.add(key)
         parts = urlsplit(variant["url"])
         if parts.scheme not in {"http", "https"} or not parts.netloc:
-            raise ValueError(
-                f"Parameter set '{variant_name}' needs an absolute http:// or https:// URL."
+            raise FieldError(
+                f"Parameter set '{variant_name}' needs an absolute http:// or https:// URL.",
+                prefix + "path",
             )
         if parts.username or parts.password:
-            raise ValueError(
-                f"Parameter set '{variant_name}' must not contain credentials in its URL."
+            raise FieldError(
+                f"Parameter set '{variant_name}' must not contain credentials in its URL.",
+                prefix + "path",
             )
         if _url_origin(variant["url"]) != base_origin:
-            raise ValueError(
-                f"Parameter set '{variant_name}' must use the camera address configured above."
+            raise FieldError(
+                f"Parameter set '{variant_name}' must use the camera address configured above.",
+                prefix + "path",
             )
         interval_seconds = int(variant["interval_seconds"])
         if interval_seconds < 10:
-            raise ValueError(
-                f"Parameter set '{variant_name}': interval must be at least 10 seconds."
-            )
-        if data["timeout_seconds"] >= interval_seconds:
-            raise ValueError(
-                f"Parameter set '{variant_name}': timeout must be shorter than its interval."
+            raise FieldError(
+                f"Parameter set '{variant_name}': interval must be at least 10 seconds.",
+                prefix + "interval_minutes",
             )
         if variant["offset_seconds"] < 0 or variant["offset_seconds"] >= interval_seconds:
-            raise ValueError(
-                f"Parameter set '{variant_name}': offset must be between 0 and interval-1 seconds."
+            raise FieldError(
+                f"Parameter set '{variant_name}': offset must be between 0 and interval-1 seconds.",
+                prefix + "offset_seconds",
             )
         if (
             variant["random_offset_seconds"] < 0
             or variant["random_offset_seconds"] >= interval_seconds
         ):
-            raise ValueError(
-                f"Parameter set '{variant_name}': random offset must be between 0 and "
-                "interval-1 seconds."
+            raise FieldError(
+                f"Parameter set '{variant_name}': random spread must be between 0 and "
+                "interval-1 seconds.",
+                prefix + "random_offset_seconds",
+            )
+        if data["timeout_seconds"] + variant["random_offset_seconds"] >= interval_seconds:
+            # Otherwise a slow capture overlaps the next slot, which the
+            # scheduler then silently skips.
+            raise FieldError(
+                f"Parameter set '{variant_name}': request timeout "
+                f"({data['timeout_seconds']} s) plus random spread "
+                f"({variant['random_offset_seconds']} s) must be shorter than the "
+                f"interval ({interval_seconds} s).",
+                prefix + "random_offset_seconds"
+                if variant["random_offset_seconds"]
+                else prefix + "interval_minutes",
             )
         if bool(variant["active_from"]) != bool(variant["active_until"]):
-            raise ValueError(
+            raise FieldError(
                 f"Parameter set '{variant_name}': set both active-from and active-until, "
-                "or neither."
+                "or neither.",
+                prefix + "active_from",
             )
         if variant["active_from"]:
             if (
                 timeslots.parse_hhmm(variant["active_from"]) is None
                 or timeslots.parse_hhmm(variant["active_until"]) is None
             ):
-                raise ValueError(f"Parameter set '{variant_name}': active hours must use HH:MM.")
+                raise FieldError(
+                    f"Parameter set '{variant_name}': active hours must use HH:MM.",
+                    prefix + "active_from",
+                )
 
         variant_stub = SimpleNamespace(
             name=variant_name,
@@ -585,7 +631,9 @@ def _validate(
         try:
             timeslots.render_local_relative(camera_stub, utcnow(), settings.zone, variant_stub)
         except ValueError as exc:
-            raise ValueError(f"Parameter set '{variant_name}': {exc}") from exc
+            raise FieldError(
+                f"Parameter set '{variant_name}': {exc}", prefix + "local_filename_template"
+            ) from exc
 
         for destination_id, item in data["links"].items():
             if not item["enabled"]:
@@ -594,9 +642,10 @@ def _validate(
             if destination is None:
                 raise ValueError("Unknown destination in link list.")
             if not item["archive_filename_template"] and not item["latest_filename"]:
-                raise ValueError(
+                raise FieldError(
                     f"Destination '{destination.name}' needs an archive filename, "
-                    "a latest filename, or both."
+                    "a latest filename, or both.",
+                    f"link_{destination_id}_archive",
                 )
             link_stub = SimpleNamespace(
                 remote_dir_template=item["remote_dir_template"],
@@ -604,7 +653,7 @@ def _validate(
                 latest_filename=item["latest_filename"] or None,
             )
             try:
-                timeslots.archive_path_for(
+                archive = timeslots.archive_path_for(
                     destination,
                     link_stub,
                     camera_stub,
@@ -612,7 +661,7 @@ def _validate(
                     settings.zone,
                     variant_stub,
                 )
-                timeslots.latest_path_for(
+                latest = timeslots.latest_path_for(
                     destination,
                     link_stub,
                     camera_stub,
@@ -621,10 +670,50 @@ def _validate(
                     variant_stub,
                 )
             except ValueError as exc:
-                raise ValueError(
-                    f"Parameter set '{variant_name}' / destination '{destination.name}': {exc}"
+                raise FieldError(
+                    f"Parameter set '{variant_name}' / destination '{destination.name}': {exc}",
+                    f"link_{destination_id}_remote",
                 ) from exc
+            for kind, path in (("archive", archive), ("latest", latest)):
+                if not path:
+                    continue
+                other = remote_paths.get((destination_id, path))
+                if other is not None:
+                    raise FieldError(
+                        f"Parameter sets '{other}' and '{variant_name}' would overwrite the "
+                        f"same {kind} file on '{destination.name}' ({path}). Add "
+                        "{variant_slug} to the filename or set a per-set filename.",
+                        f"link_{destination_id}_{kind}",
+                    )
+                remote_paths[(destination_id, path)] = variant_name
     return data, destinations
+
+
+def _check_secret_origin(
+    db: Session, data: dict, camera_id: int | None, base_origin: tuple[str, str, int]
+) -> None:
+    """Stored credentials must not silently follow a changed camera address.
+
+    Otherwise anyone with a (stolen) session could point the camera at their own
+    server and receive the stored password or token with the next capture.
+    """
+    if camera_id is None:
+        return
+    camera = db.get(Camera, camera_id)
+    if camera is None:
+        return
+    if _url_origin(camera.url) == base_origin:
+        return
+    if camera.password_enc and not data["password"] and not data["clear_password"]:
+        raise FieldError(
+            "The camera address changed: enter the password again (or remove the stored one).",
+            "password",
+        )
+    if camera.token_enc and not data["token"] and not data["clear_token"]:
+        raise FieldError(
+            "The camera address changed: enter the token again (or remove the stored one).",
+            "token",
+        )
 
 
 def _link_previews(
@@ -671,8 +760,21 @@ def _link_previews(
                     destination, link_stub, camera_stub, now, settings.zone, variant_stub
                 )
             except Exception as exc:
-                row["error"] = redact_text(f"{type(exc).__name__}: {exc}")
+                row["error"] = redact_text(str(exc))
             rows.append(row)
+        seen: dict[str, str] = {}
+        for row in rows:
+            for kind in ("archive", "latest"):
+                path = row[kind]
+                if not path or row["error"]:
+                    continue
+                if path in seen:
+                    row["error"] = (
+                        f"{kind} file {path} is the same as for '{seen[path]}'; "
+                        "add {variant_slug} or set a per-set filename"
+                    )
+                else:
+                    seen[path] = row["variant"]
         previews[destination_id] = rows
     return previews
 
@@ -748,14 +850,28 @@ def _apply(camera: Camera, data: dict, db: Session, destinations: dict[int, Dest
         link.latest_filename = item["latest_filename"] or None
 
 
-async def _apply_fallback_upload(form, camera: Camera, db: Session) -> None:
-    settings = get_settings()
+async def _read_fallback_upload(form) -> PreparedImage | None:
+    """Read and decode an uploaded fallback image.
+
+    Runs before anything is written to the database: awaiting file I/O while a
+    write transaction is open would hold the SQLite lock and stall captures.
+    """
     upload = form.get("fallback_image")
-    if upload is not None and getattr(upload, "filename", ""):
-        raw = await upload.read()
-        if len(raw) > 10 * 1024 * 1024:
-            raise ValueError("Fallback image must be smaller than 10 MB.")
-        prepared = prepare_image(raw)
+    if upload is None or not getattr(upload, "filename", ""):
+        return None
+    raw = await upload.read(MAX_FALLBACK_BYTES + 1)
+    if len(raw) > MAX_FALLBACK_BYTES:
+        raise FieldError("Fallback image must be smaller than 10 MB.", "fallback_image")
+    try:
+        async with image_limit():
+            return await asyncio.to_thread(prepare_image, raw)
+    except ValueError as exc:
+        raise FieldError(f"Fallback image: {exc}", "fallback_image") from exc
+
+
+def _apply_fallback_upload(form, camera: Camera, prepared: PreparedImage | None) -> None:
+    settings = get_settings()
+    if prepared is not None:
         camera.fallback_image = storage.save_fallback_image(settings, camera.id, prepared.data)
     elif form_bool(form, "clear_fallback"):
         storage.delete_fallback_image(settings, camera.id)
@@ -765,14 +881,15 @@ async def _apply_fallback_upload(form, camera: Camera, db: Session) -> None:
 def _preview_runtime(db: Session, form) -> CameraRuntime:
     """Build an unsaved runtime for the live preview/test endpoint."""
     settings = get_settings()
-    if any(key in form for key in ("url_scheme", "url_host", "url_path")):
+    # "Test this set" sends the set's full URL; the form's base address fields
+    # (protocol, host) are only a fallback without it.
+    url = form_text(form, "url")
+    if not url and any(key in form for key in ("url_scheme", "url_host", "url_path")):
         url = compose_camera_url(
             form_text(form, "url_scheme", "http"),
             form_text(form, "url_host"),
             form_text(form, "url_path", "/"),
         )
-    else:
-        url = form_text(form, "url")
     parts = urlsplit(url)
     if parts.scheme not in {"http", "https"} or not parts.netloc:
         raise ValueError("URL must be an absolute http:// or https:// URL.")
@@ -886,7 +1003,8 @@ async def camera_preview(request: Request, db: Session = Depends(get_db)):
             status_code=502,
         )
     try:
-        prepared = await asyncio.to_thread(prepare_image, result.data or b"")
+        async with image_limit():
+            prepared = await asyncio.to_thread(prepare_image, result.data or b"")
     except ValueError as exc:
         return JSONResponse({"error": str(exc)}, status_code=422)
     return Response(
@@ -938,29 +1056,49 @@ async def camera_create(request: Request, db: Session = Depends(get_db)):
     try:
         data = _form_from_request(form, destinations, data)
         data, destination_map = _validate(db, data, None)
+        fallback = await _read_fallback_upload(form)
         camera = Camera()
         _apply(camera, data, db, destination_map)
         db.add(camera)
         db.flush()
-        await _apply_fallback_upload(form, camera, db)
+        _apply_fallback_upload(form, camera, fallback)
         db.commit()
         reschedule_camera(camera.id)
-        flash(request, f"Camera '{camera.name}' created.")
-        return redirect_to(request, "/cameras")
-    except ValueError as exc:
-        return render(
+        first_capture = camera.enabled
+        if first_capture:
+            _start_capture(camera)
+        flash(
             request,
-            "camera_form.html",
-            form=data,
-            destinations=destinations,
-            camera=None,
-            link_previews=_link_previews(
-                data,
-                {destination.id: destination for destination in destinations},
-                get_settings(),
+            f"Camera '{camera.name}' created."
+            + (
+                " A first test capture is running; its image appears below."
+                if first_capture
+                else ""
             ),
-            error=str(exc),
-            status_code=400,
+        )
+        _warn_root_paths(request, data)
+        return redirect_to(request, f"/cameras/{camera.id}/edit")
+    except ValueError as exc:
+        db.rollback()
+        return _render_form_error(request, data, destinations, None, exc)
+
+
+def _warn_root_paths(request: Request, data: dict) -> None:
+    """A set that requests only '/' usually means the snapshot path was forgotten."""
+    names = [
+        variant["name"]
+        for variant in data["variants"]
+        if variant["enabled"]
+        and urlsplit(variant["url"]).path in ("", "/")
+        and not urlsplit(variant["url"]).query
+    ]
+    if names:
+        flash(
+            request,
+            f"Parameter set {', '.join(repr(name) for name in names)} requests the camera's "
+            "root path '/'. Most cameras serve snapshots under a specific path; use "
+            "“Test this set” to check.",
+            "warn",
         )
 
 
@@ -997,27 +1135,41 @@ async def camera_update(camera_id: int, request: Request, db: Session = Depends(
     try:
         data = _form_from_request(form, destinations, current)
         data, destination_map = _validate(db, data, camera_id)
+        fallback = await _read_fallback_upload(form)
         _apply(camera, data, db, destination_map)
-        await _apply_fallback_upload(form, camera, db)
+        _apply_fallback_upload(form, camera, fallback)
         db.commit()
         reschedule_camera(camera.id)
         flash(request, f"Camera '{camera.name}' updated.")
+        _warn_root_paths(request, data)
         return redirect_to(request, "/cameras")
     except ValueError as exc:
-        return render(
-            request,
-            "camera_form.html",
-            form=data,
-            destinations=destinations,
-            camera=camera,
-            link_previews=_link_previews(
-                data,
-                {destination.id: destination for destination in destinations},
-                get_settings(),
-            ),
-            error=str(exc),
-            status_code=400,
-        )
+        db.rollback()
+        camera = db.get(Camera, camera_id)
+        return _render_form_error(request, data, destinations, camera, exc)
+
+
+def _render_form_error(request: Request, data: dict, destinations, camera, exc: ValueError):
+    field = exc.field if isinstance(exc, FieldError) else None
+    message = str(exc)
+    if data.get("password") or data.get("token"):
+        message += " Secret fields and file uploads are not kept: enter them again."
+    return render(
+        request,
+        "camera_form.html",
+        form=data,
+        destinations=destinations,
+        camera=camera,
+        latest=None,
+        link_previews=_link_previews(
+            data,
+            {destination.id: destination for destination in destinations},
+            get_settings(),
+        ),
+        error=message,
+        error_field=field,
+        status_code=400,
+    )
 
 
 @router.post("/cameras/{camera_id}/delete", name="camera_delete")
@@ -1027,6 +1179,17 @@ async def camera_delete(camera_id: int, request: Request, db: Session = Depends(
     camera = db.get(Camera, camera_id)
     if camera is None:
         raise HTTPException(404, "Camera not found")
+    confirm = confirmation_page(
+        request,
+        form,
+        title=f"Delete camera '{camera.name}'?",
+        message="The camera, its parameter sets, its cached snapshots and its queued "
+        "uploads are deleted.",
+        button="Delete camera",
+        cancel="/cameras",
+    )
+    if confirm is not None:
+        return confirm
     name = camera.name
     settings = get_settings()
     paths = storage.camera_file_paths(db, camera)
@@ -1047,19 +1210,25 @@ async def camera_test(camera_id: int, request: Request, db: Session = Depends(ge
     camera = db.get(Camera, camera_id)
     if camera is None:
         raise HTTPException(404, "Camera not found")
+    count = _start_capture(camera)
+    suffix = f" ({count} parameter sets)" if count > 1 else ""
+    next_path = safe_next(str(form.get("next", "")) or f"/cameras/{camera.id}/edit")
+    flash(
+        request,
+        f"Capture for '{camera.name}' started{suffix}. "
+        "Reload the page in a few seconds to see the new image.",
+    )
+    return redirect_to(request, next_path)
+
+
+def _start_capture(camera: Camera) -> int:
     variants = [variant for variant in camera.variants if variant.enabled]
     if variants:
         for variant in variants:
             spawn_capture(camera.id, trigger="manual", variant_id=variant.id)
-        suffix = f" ({len(variants)} parameter set(s))"
-    else:
-        spawn_capture(camera.id, trigger="manual")
-        suffix = ""
-    flash(
-        request,
-        f"Capture for '{camera.name}' started{suffix}. Reload in a moment to see the preview.",
-    )
-    return redirect_to(request, safe_next(str(form.get("next", "")) or None))
+        return len(variants)
+    spawn_capture(camera.id, trigger="manual")
+    return 1
 
 
 @router.post("/cameras/{camera_id}/duplicate", name="camera_duplicate")

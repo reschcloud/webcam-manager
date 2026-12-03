@@ -6,34 +6,49 @@
   <span class="muted">Last 24 hours · times in {{ tz }}</span>
 </div>
 
+{% if not stats.cameras %}
+<section class="card getting-started" aria-labelledby="start_heading">
+  <h2 id="start_heading">Getting started</h2>
+  <ol>
+    <li><a href="{{ root }}/cameras/new">Add a camera</a>: its address and the snapshot path.
+      Use <strong>Test this set</strong> to see an image before saving.</li>
+    <li>Save it. The camera page then shows the first captured image.</li>
+    <li>Optional: <a href="{{ root }}/destinations/new">add an upload destination</a>
+      (FTPS, SFTP or SCP) and tick it in the camera's “Where images are uploaded” section.</li>
+  </ol>
+</section>
+{% else %}
 <div class="cards">
-  <div class="stat">
+  <a class="stat" href="{{ root }}/cameras">
     <div class="stat-value">{{ stats.cameras_online }}/{{ stats.cameras_enabled }}</div>
     <div class="stat-label">cameras online</div>
-  </div>
-  <div class="stat">
+  </a>
+  <a class="stat" href="{{ root }}/events?days=1">
     <div class="stat-value">{{ stats.totals_24h.ok }}</div>
     <div class="stat-label">captures (24 h)</div>
     {% if stats.availability_24h is not none %}
       <div class="stat-sub">{{ stats.availability_24h }}% available</div>
     {% endif %}
-  </div>
-  <div class="stat">
+  </a>
+  <a class="stat" href="{{ root }}/destinations">
     <div class="stat-value">
       {% if stats.transfer_success is not none %}{{ stats.transfer_success }}%{% else %}—{% endif %}
     </div>
     <div class="stat-label">upload success (24 h)</div>
     <div class="stat-sub">{{ stats.uploaded_bytes|bytes }} uploaded</div>
-  </div>
-  <div class="stat">
+  </a>
+  <a class="stat" href="{{ root }}/destinations">
     <div class="stat-value">{{ stats.queue.backlog }}</div>
     <div class="stat-label">pending uploads</div>
-    <div class="stat-sub">{{ stats.disk.free|bytes }} free disk</div>
-  </div>
+    <div class="stat-sub">
+      {% if stats.queue.failed %}{{ stats.queue.failed }} failed · {% endif %}{{ stats.disk.free|bytes }} free disk
+    </div>
+  </a>
 </div>
+{% endif %}
 
-{% if stats.disk.free < 1073741824 %}
-  <div class="flash warn">Less than 1 GB free disk space. Check retention and the cache quota.</div>
+{% if stats.disk_low %}
+  <div class="flash warn">Only {{ stats.disk.free|bytes }} free on the data disk. Lower the snapshot retention or set a cache quota in <a href="{{ root }}/settings">Settings</a>.</div>
 {% endif %}
 
 <section>
@@ -67,7 +82,17 @@
           </td>
           <td>
             <a href="{{ root }}/cameras/{{ camera.id }}/edit">{{ camera.name }}</a>
-            <div class="muted small">{{ camera.interval_seconds|minutes }} min interval</div>
+            <div class="muted small">
+              {% set sets = camera.enabled_variants %}
+              {% if sets|length > 1 %}
+                {% for variant in sets %}{{ variant.name }} every {{ variant.interval_seconds|minutes }} min{% if not loop.last %} · {% endif %}{% endfor %}
+              {% else %}
+                every {{ camera.interval_seconds|minutes }} min
+              {% endif %}
+            </div>
+            {% if camera.last_error and camera.is_offline %}
+              <div class="error-text small mobile-only">{{ camera.last_error }}</div>
+            {% endif %}
           </td>
           {% set state = camera_state(camera) %}
           <td>
@@ -122,6 +147,9 @@
           <td>
             <a href="{{ root }}/destinations/{{ destination.id }}/edit">{{ destination.name }}</a>
             <div class="muted small">{{ destination.protocol|upper }}{% if destination.protocol == 'ftps' %} ({{ destination.ftps_mode }}){% endif %} · {{ destination.host }}</div>
+            {% if destination.last_error and destination.is_offline %}
+              <div class="error-text small mobile-only">{{ destination.last_error }}</div>
+            {% endif %}
           </td>
           {% set state = destination_state(destination) %}
           <td><span class="badge {{ state.tone }}">{{ state.label }}</span></td>
@@ -131,7 +159,7 @@
           <td class="error-text col-optional">{{ destination.last_error or '' }}</td>
         </tr>
       {% else %}
-        <tr><td colspan="6" class="muted">No destinations configured yet.</td></tr>
+        <tr><td colspan="6" class="muted">No destinations yet. Images are kept locally; <a href="{{ root }}/destinations/new">add a destination</a> to upload them.</td></tr>
       {% endfor %}
       </tbody>
     </table>
@@ -139,7 +167,10 @@
 </section>
 
 <section>
-  <h2>Recent events</h2>
+  <div class="section-head">
+    <h2>Recent events</h2>
+    <a class="btn ghost small" href="{{ root }}/events">All events</a>
+  </div>
   <div class="table-wrap">
     <table>
       <caption class="sr-only">Recent events</caption>
@@ -148,7 +179,7 @@
       {% for event in stats.events %}
         <tr>
           <td>{{ event.created_at|dt }}</td>
-          <td><span class="badge {{ 'error' if 'offline' in event.kind or event.kind == 'fallback_failed' else ('ok' if 'recovery' in event.kind else 'warn') }}">{{ event.kind }}</span></td>
+          <td><span class="badge {{ event.kind|event_tone }}">{{ event.kind|event_label }}</span></td>
           <td>{{ event.message }}</td>
         </tr>
       {% else %}

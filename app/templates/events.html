@@ -3,10 +3,6 @@
 {% block content %}
 <div class="page-head">
   <h1>Events</h1>
-  <form method="post" action="{{ root }}/events/clear" data-confirm="Delete all events?">
-    <input type="hidden" name="_csrf" value="{{ csrf }}">
-    <button class="btn small danger" type="submit">Clear events</button>
-  </form>
 </div>
 
 <form method="get" action="{{ root }}/events" class="filters">
@@ -14,7 +10,7 @@
     <select name="kind">
       <option value="">All</option>
       {% for value in kinds %}
-        <option value="{{ value }}" {% if selected_kind == value %}selected{% endif %}>{{ value }}</option>
+        <option value="{{ value }}" {% if selected_kind == value %}selected{% endif %}>{{ value|event_label }}</option>
       {% endfor %}
     </select>
   </label>
@@ -23,6 +19,22 @@
       <option value="">All</option>
       {% for camera in cameras %}
         <option value="{{ camera.id }}" {% if selected_camera == camera.id|string %}selected{% endif %}>{{ camera.name }}</option>
+      {% endfor %}
+    </select>
+  </label>
+  <label>Destination
+    <select name="destination_id">
+      <option value="">All</option>
+      {% for destination in destinations %}
+        <option value="{{ destination.id }}" {% if selected_destination == destination.id|string %}selected{% endif %}>{{ destination.name }}</option>
+      {% endfor %}
+    </select>
+  </label>
+  <label>Period
+    <select name="days">
+      <option value="">Any time</option>
+      {% for value, label in periods.items() %}
+        <option value="{{ value }}" {% if selected_days == value %}selected{% endif %}>{{ label }}</option>
       {% endfor %}
     </select>
   </label>
@@ -35,7 +47,7 @@
     <thead>
       <tr>
         <th scope="col">Time</th><th scope="col">Kind</th>
-        <th scope="col" class="col-optional">Camera</th>
+        <th scope="col" class="col-optional">Camera / destination</th>
         <th scope="col">Message</th>
         <th scope="col" class="col-optional">Notified</th>
       </tr>
@@ -45,11 +57,15 @@
       <tr>
         <td class="nowrap">{{ event.created_at|dt }}</td>
         <td>
-          <span class="badge {{ 'error' if 'offline' in event.kind or event.kind == 'fallback_failed' else ('ok' if 'recovery' in event.kind else 'warn') }}">{{ event.kind }}</span>
+          <span class="badge {{ event.kind|event_tone }}">{{ event.kind|event_label }}</span>
         </td>
-        <td class="col-optional">{{ camera_names.get(event.camera_id, '—') }}</td>
+        <td class="col-optional">
+          {% if event.camera_id in camera_names %}{{ camera_names[event.camera_id] }}{% endif %}
+          {% if event.destination_id in destination_names %}{% if event.camera_id in camera_names %} → {% endif %}{{ destination_names[event.destination_id] }}{% endif %}
+          {% if event.camera_id not in camera_names and event.destination_id not in destination_names %}—{% endif %}
+        </td>
         <td>{{ event.message }}</td>
-        <td class="col-optional">{{ 'yes' if event.notified else 'no' }}</td>
+        <td class="col-optional">{{ 'yes' if event.notified else ('retrying' if event.notify_attempts else 'no') }}</td>
       </tr>
     {% else %}
       <tr><td colspan="5" class="muted">No events found.</td></tr>
@@ -61,13 +77,22 @@
 {% if total %}
   <div class="actions" style="margin-top: 12px;">
     <span class="muted">Showing {{ start }}–{{ end }} of {{ total }} matching events.</span>
-    {% set query = 'kind=' ~ selected_kind ~ '&camera_id=' ~ selected_camera %}
     {% if has_previous %}
-      <a class="btn small" href="?{{ query }}&page={{ page - 1 }}">Previous</a>
+      <a class="btn small" href="?{{ query }}&amp;page={{ page - 1 }}">Previous</a>
     {% endif %}
     {% if has_next %}
-      <a class="btn small" href="?{{ query }}&page={{ page + 1 }}">Next</a>
+      <a class="btn small" href="?{{ query }}&amp;page={{ page + 1 }}">Next</a>
     {% endif %}
   </div>
 {% endif %}
+
+<details class="advanced danger-zone">
+  <summary>Delete the event history</summary>
+  <form method="post" action="{{ root }}/events/clear" data-confirm="Delete all events?">
+    <input type="hidden" name="_csrf" value="{{ csrf }}">
+    <input type="hidden" name="confirmed" value="">
+    <p class="field-help">Removes every event. Old events are also removed automatically by the retention setting.</p>
+    <button class="btn small danger" type="submit">Clear events</button>
+  </form>
+</details>
 {% endblock %}

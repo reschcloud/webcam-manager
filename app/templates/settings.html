@@ -12,7 +12,7 @@
   <section class="card">
     <h2>Email notifications</h2>
     <label class="check"><input type="checkbox" name="smtp_enabled" {% if values.smtp_enabled == 'true' %}checked{% endif %}>
-      enable email notifications</label>
+      Send email notifications</label>
     <p class="field-help">Passwords and tokens are write-only: leave a field blank to keep the stored value.</p>
     <div class="grid three">
       <label>SMTP host
@@ -45,14 +45,14 @@
       <input name="smtp_to" value="{{ values.smtp_to }}" placeholder="ops@example.com">
     </label>
     {% if values.has_smtp_password %}
-      <label class="check"><input type="checkbox" name="clear_smtp_password"> clear stored SMTP password</label>
+      <label class="check"><input type="checkbox" name="clear_smtp_password"> Remove stored SMTP password</label>
     {% endif %}
   </section>
 
   <section class="card">
     <h2>Telegram notifications</h2>
     <label class="check"><input type="checkbox" name="telegram_enabled" {% if values.telegram_enabled == 'true' %}checked{% endif %}>
-      enable Telegram notifications</label>
+      Send Telegram notifications</label>
     <div class="grid two">
       <label>Bot token
         <input type="password" name="telegram_bot_token" autocomplete="off"
@@ -63,7 +63,7 @@
       </label>
     </div>
     {% if values.has_telegram_token %}
-      <label class="check"><input type="checkbox" name="clear_telegram_token"> clear stored bot token</label>
+      <label class="check"><input type="checkbox" name="clear_telegram_token"> Remove stored bot token</label>
     {% endif %}
   </section>
 
@@ -80,7 +80,7 @@
   <section class="card">
     <h2>Retention and cache</h2>
     <div class="grid three">
-      <label>Snapshot files and raw rows (days, 0 = keep)
+      <label>Snapshots and their upload history (days, 0 = keep)
         <input type="number" name="snapshot_retention_days" min="0" max="3650" value="{{ values.snapshot_retention_days or 30 }}">
       </label>
       <label>Events (days, 0 = keep)
@@ -93,13 +93,13 @@
     <label>Cache quota (MB, 0 = unlimited)
       <input type="number" name="cache_quota_mb" min="0" value="{{ values.cache_quota_mb or 0 }}">
     </label>
-    <p class="hint">Files referenced by pending uploads are never deleted. Statistics survive raw-row cleanup because they are aggregated hourly.</p>
+    <p class="hint">Files that still have to be uploaded are never deleted. Dashboard statistics are kept separately as hourly totals, so they survive snapshot cleanup. Unsent notifications are retried every 5 minutes for up to 24 hours.</p>
   </section>
 
   <div class="form-actions">
-    <button class="btn primary" type="submit">Save settings</button>
-    <button class="btn" type="submit" name="test_email" value="1">Save and send test email</button>
-    <button class="btn" type="submit" name="test_telegram" value="1">Save and send test Telegram message</button>
+    <button class="btn primary" type="submit" data-busy-label="Saving…">Save settings</button>
+    <button class="btn" type="submit" name="test_email" value="1" data-busy-label="Sending…">Save and send test email</button>
+    <button class="btn" type="submit" name="test_telegram" value="1" data-busy-label="Sending…">Save and send test Telegram message</button>
   </div>
 </form>
 {% endblock %}

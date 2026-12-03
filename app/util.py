@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+import string
 import unicodedata
 from datetime import UTC, datetime
 from pathlib import Path
@@ -24,9 +25,32 @@ class _TemplateContext(dict[str, Any]):
         raise KeyError(key)
 
 
+_FORMATTER = string.Formatter()
+_HUGE_WIDTH = re.compile(r"\d{4,}")
+MAX_RENDERED_LENGTH = 1000
+
+
+def _check_fields(template: str, what: str) -> None:
+    """Allow plain placeholders only: no attribute/index access, no huge widths."""
+    try:
+        fields = list(_FORMATTER.parse(template))
+    except ValueError as exc:
+        raise ValueError(f"invalid {what} {template!r}: {exc}") from exc
+    for _literal, field, spec, _conversion in fields:
+        if field is None:
+            continue
+        if not field.isidentifier():
+            raise ValueError(
+                f"invalid placeholder {{{field}}} in {what}: use names like {{camera_slug}}"
+            )
+        if spec and ("{" in spec or _HUGE_WIDTH.search(spec)):
+            raise ValueError(f"unsupported format {spec!r} for {{{field}}} in {what}")
+
+
 def render_template(template: str, context: dict[str, Any], *, what: str = "template") -> str:
     if not template or not template.strip():
         raise ValueError(f"{what} must not be empty")
+    _check_fields(template, what)
     try:
         rendered = template.format_map(_TemplateContext(context))
     except KeyError as exc:
@@ -35,6 +59,8 @@ def render_template(template: str, context: dict[str, Any], *, what: str = "temp
         raise ValueError(f"invalid {what} {template!r}: {exc}") from exc
     if not rendered.strip():
         raise ValueError(f"{what} {template!r} rendered an empty value")
+    if len(rendered) > MAX_RENDERED_LENGTH:
+        raise ValueError(f"{what} {template!r} renders more than {MAX_RENDERED_LENGTH} characters")
     return rendered
 
 

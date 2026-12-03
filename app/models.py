@@ -200,7 +200,9 @@ class Snapshot(Base):
         ForeignKey("camera_variants.id", ondelete="SET NULL"), index=True
     )
     slot_at: Mapped[datetime] = mapped_column(DateTime, index=True, nullable=False)
-    captured_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
+    captured_at: Mapped[datetime] = mapped_column(
+        DateTime, default=utcnow, index=True, nullable=False
+    )
     trigger: Mapped[str] = mapped_column(String(10), default="scheduled", nullable=False)
     status: Mapped[str] = mapped_column(String(10), nullable=False)
     duration_ms: Mapped[int | None] = mapped_column(Integer)
@@ -263,6 +265,9 @@ class Event(Base):
     kind: Mapped[str] = mapped_column(String(40), index=True, nullable=False)
     message: Mapped[str] = mapped_column(Text, nullable=False)
     notified: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    notify_attempts: Mapped[int] = mapped_column(
+        Integer, default=0, server_default="0", nullable=False
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime, default=utcnow, index=True, nullable=False
     )

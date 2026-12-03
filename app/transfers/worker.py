@@ -31,6 +31,14 @@ _workers: dict[int, TransferWorker] = {}
 _tasks: set[asyncio.Task] = set()
 _settings: Settings | None = None
 _semaphore: asyncio.Semaphore | None = None
+_shutting_down = False
+# One batch per destination at a time, even if a re-enabled destination briefly
+# has an old (closing) and a new worker.
+_destination_locks: dict[int, asyncio.Lock] = {}
+# Temporary remote files whose removal failed; retried on the next connection.
+_leftovers: dict[int, set[str]] = {}
+
+NOT_ATTEMPTED = "not attempted: an older archive upload failed"
 
 
 @dataclass(frozen=True, slots=True)
@@ -58,6 +66,7 @@ class ItemResult:
     duration_ms: int = 0
     size_bytes: int = 0
     permanent: bool = False
+    attempted: bool = True
 
 
 class TransferWorker:
@@ -81,7 +90,15 @@ class TransferWorker:
         log.info("transfer worker for destination %s started", self.destination_id)
         try:
             while not self._stop.is_set():
-                interval, immediate = await asyncio.to_thread(self._interval, settings)
+                try:
+                    interval, immediate = await asyncio.to_thread(self._interval, settings)
+                except Exception:
+                    # A transient database error must not end the worker; the
+                    # destination would otherwise sit idle until the next enqueue.
+                    log.exception(
+                        "transfer worker %s cannot read its settings", self.destination_id
+                    )
+                    interval, immediate = 30, False
                 timeout = interval if interval > 0 else 300
                 woken = False
                 try:
@@ -127,289 +144,384 @@ class TransferWorker:
         global _semaphore
         if _semaphore is None:
             _semaphore = asyncio.Semaphore(max(1, settings.max_upload_concurrency))
-        async with _semaphore:
-            now = utcnow()
-            with SessionLocal() as db:
-                destination = db.get(Destination, self.destination_id)
-                if destination is None or not destination.enabled:
-                    return 0
-                if queue.recover_stale_claims(
-                    db, destination.id, now, settings.claim_timeout_seconds
-                ):
-                    db.commit()
-                runtime = runtime_from_destination(destination, settings)
-                ids = queue.claim_batch(db, destination, now)
-                if not ids:
-                    db.commit()
-                    return 0
-                rows = db.execute(
-                    select(Transfer, Snapshot, Camera)
-                    .join(Snapshot, Transfer.snapshot_id == Snapshot.id)
-                    .join(Camera, Snapshot.camera_id == Camera.id)
-                    .where(Transfer.id.in_(ids))
-                ).all()
-                db.commit()
+        lock = _destination_locks.setdefault(self.destination_id, asyncio.Lock())
+        event_ids: list[int] = []
+        try:
+            async with lock, _semaphore:
+                return await self._process_batch(settings, event_ids)
+        finally:
+            # Notifications are sent after the upload slot is released, in the
+            # background, so a slow mail server never blocks uploads.
+            from ..notify import dispatch
 
-            by_id = {
-                transfer.id: (transfer, snapshot, camera) for transfer, snapshot, camera in rows
-            }
-            items: list[WorkItem] = []
-            for transfer_id in ids:
-                row = by_id.get(transfer_id)
-                if row is None:
-                    continue
-                transfer, snapshot, camera = row
-                items.append(
-                    WorkItem(
-                        transfer_id=transfer.id,
-                        snapshot_id=snapshot.id,
-                        destination_id=transfer.destination_id,
-                        kind=transfer.kind,
-                        remote_path=transfer.remote_path,
-                        local_path=snapshot.local_path,
-                        camera_id=camera.id,
-                        camera_name=camera.name,
-                        slot_at=snapshot.slot_at,
-                        fallback_image=camera.fallback_image,
-                        created_at=transfer.created_at,
-                        attempts=transfer.attempts,
-                    )
+            dispatch(event_ids)
+
+    async def _process_batch(self, settings: Settings, event_ids: list[int]) -> int:
+        claimed = await asyncio.to_thread(_claim, self.destination_id, settings, event_ids)
+        if claimed is None:
+            return 0
+        runtime, items = claimed
+        if not items:
+            return 0
+
+        try:
+            client = await asyncio.to_thread(open_remote_client, runtime, 30)
+        except Exception as exc:
+            event_ids.extend(
+                await asyncio.to_thread(
+                    _record_open_failure, items, runtime.id, redact_text(str(exc))
                 )
-            if not items:
-                return 0
-
-            try:
-                client = await asyncio.to_thread(open_remote_client, runtime, 30)
-            except Exception as exc:
-                await self._handle_open_failure(items, runtime, redact_text(str(exc)), settings)
-                return len(items)
-
-            results: list[ItemResult] = []
-            placeholders: dict[tuple[int, datetime], bytes] = {}
-            archive_blocked = False
-            for item in items:
-                if archive_blocked:
-                    results.append(
-                        ItemResult(
-                            transfer_id=item.transfer_id,
-                            snapshot_id=item.snapshot_id,
-                            success=False,
-                            error="not attempted: an older archive upload failed",
-                        )
-                    )
-                    continue
-                started = time.perf_counter()
-                try:
-                    data = await asyncio.to_thread(_payload_for, item, settings, placeholders)
-                    directory = posixpath.dirname(item.remote_path) or "/"
-                    await asyncio.to_thread(client.ensure_dir, directory)
-                    await asyncio.to_thread(
-                        client.upload, data, item.remote_path, runtime.atomic_upload
-                    )
-                    results.append(
-                        ItemResult(
-                            transfer_id=item.transfer_id,
-                            snapshot_id=item.snapshot_id,
-                            success=True,
-                            duration_ms=int((time.perf_counter() - started) * 1000),
-                            size_bytes=len(data),
-                        )
-                    )
-                except PermanentUploadError as exc:
-                    results.append(
-                        ItemResult(
-                            transfer_id=item.transfer_id,
-                            snapshot_id=item.snapshot_id,
-                            success=False,
-                            error=redact_text(str(exc)),
-                            duration_ms=int((time.perf_counter() - started) * 1000),
-                            permanent=True,
-                        )
-                    )
-                    if item.kind in queue.ARCHIVE_KINDS:
-                        archive_blocked = True
-                except Exception as exc:
-                    results.append(
-                        ItemResult(
-                            transfer_id=item.transfer_id,
-                            snapshot_id=item.snapshot_id,
-                            success=False,
-                            error=redact_text(str(exc)),
-                            duration_ms=int((time.perf_counter() - started) * 1000),
-                        )
-                    )
-                    if item.kind in queue.ARCHIVE_KINDS:
-                        archive_blocked = True
-            fingerprint = client.fingerprint
-            try:
-                await asyncio.to_thread(client.close)
-            except Exception:
-                pass
-            await self._record_results(results, runtime, fingerprint, settings)
+            )
             return len(items)
 
-    async def _handle_open_failure(
-        self,
-        items: list[WorkItem],
-        runtime: DestinationRuntime,
-        error: str,
-        settings: Settings,
-    ) -> None:
-        now = utcnow()
-        event_ids: list[int] = []
-        with SessionLocal() as db:
-            destination = db.get(Destination, runtime.id)
-            if destination is None:
-                return
-            failed_fallbacks = 0
-            for item in items:
-                transfer = db.get(Transfer, item.transfer_id)
-                if transfer is None or transfer.status != "in_progress":
-                    continue
-                transfer.error = error
-                queue.reschedule_transfer(db, transfer, destination, now)
-                if transfer.kind in queue.FALLBACK_KINDS and transfer.status in (
-                    "failed",
-                    "expired",
-                ):
-                    failed_fallbacks += 1
-            event_id = _destination_failure(db, destination, now, error)
-            if event_id is not None:
-                event_ids.append(event_id)
-            if failed_fallbacks:
-                event = Event(
-                    destination_id=destination.id,
-                    kind="fallback_failed",
-                    message=(
-                        f"{failed_fallbacks} fallback upload(s) to '{destination.name}' "
-                        f"failed permanently after a connection error: {error}"
-                    ),
-                )
-                db.add(event)
-                db.flush()
-                event_ids.append(event.id)
-            add_destination_stat(db, destination.id, now, 0, len(items), 0)
-            db.commit()
-        if event_ids:
-            from ..notify import notify_event
+        await _remove_leftovers(client, runtime.id)
 
-            for event_id in event_ids:
-                await notify_event(event_id)
-
-    async def _record_results(
-        self,
-        results: list[ItemResult],
-        runtime: DestinationRuntime,
-        fingerprint: str | None,
-        settings: Settings,
-    ) -> None:
-        now = utcnow()
-        event_ids: list[int] = []
-        with SessionLocal() as db:
-            destination = db.get(Destination, runtime.id)
-            if destination is None:
-                return
-            any_success = False
-            any_network_failure = False
-            failed_fallbacks = 0
-            ok_count = 0
-            failed_count = 0
-            uploaded_bytes = 0
-
-            for result in results:
-                transfer = db.get(Transfer, result.transfer_id)
-                if transfer is None:
-                    continue
-                if result.success:
-                    transfer.status = "ok"
-                    transfer.finished_at = now
-                    transfer.claimed_at = None
-                    transfer.size_bytes = result.size_bytes
-                    transfer.duration_ms = result.duration_ms
-                    transfer.error = None
-                    any_success = True
-                    ok_count += 1
-                    uploaded_bytes += result.size_bytes
-                else:
-                    transfer.error = result.error
-                    transfer.duration_ms = result.duration_ms
-                    if result.permanent:
-                        transfer.status = "failed"
-                        transfer.finished_at = now
-                        transfer.claimed_at = None
-                    else:
-                        queue.reschedule_transfer(db, transfer, destination, now)
-                        any_network_failure = True
-                    failed_count += 1
-                    if transfer.kind in queue.FALLBACK_KINDS and transfer.status in (
-                        "failed",
-                        "expired",
-                    ):
-                        failed_fallbacks += 1
-
-            add_destination_stat(
-                db,
-                destination.id,
-                now,
-                ok_count,
-                failed_count,
-                uploaded_bytes,
-            )
-
-            if any_success:
-                was_offline = destination.is_offline
-                destination.consecutive_failures = 0
-                destination.is_offline = False
-                destination.last_success_at = now
-                destination.last_error = None
-                if was_offline:
-                    event = Event(
-                        destination_id=destination.id,
-                        kind="destination_recovery",
-                        message=f"Upload destination '{destination.name}' is reachable again",
+        results: list[ItemResult] = []
+        placeholders: dict[tuple[int, datetime], bytes] = {}
+        archive_blocked = False
+        for item in items:
+            if archive_blocked and item.kind in queue.ARCHIVE_KINDS:
+                # Keep archive FIFO: newer archives wait for the failed older one,
+                # without spending one of their attempts.
+                results.append(
+                    ItemResult(
+                        transfer_id=item.transfer_id,
+                        snapshot_id=item.snapshot_id,
+                        success=False,
+                        error=NOT_ATTEMPTED,
+                        attempted=False,
                     )
-                    db.add(event)
-                    db.flush()
-                    event_ids.append(event.id)
-            elif any_network_failure:
+                )
+                continue
+            started = time.perf_counter()
+            try:
+                data = await asyncio.to_thread(_payload_for, item, settings, placeholders)
+                directory = posixpath.dirname(item.remote_path) or "/"
+                await asyncio.to_thread(client.ensure_dir, directory)
+                await asyncio.to_thread(
+                    client.upload, data, item.remote_path, runtime.atomic_upload
+                )
+                results.append(
+                    ItemResult(
+                        transfer_id=item.transfer_id,
+                        snapshot_id=item.snapshot_id,
+                        success=True,
+                        duration_ms=int((time.perf_counter() - started) * 1000),
+                        size_bytes=len(data),
+                    )
+                )
+            except PermanentUploadError as exc:
+                results.append(
+                    ItemResult(
+                        transfer_id=item.transfer_id,
+                        snapshot_id=item.snapshot_id,
+                        success=False,
+                        error=redact_text(str(exc)),
+                        duration_ms=int((time.perf_counter() - started) * 1000),
+                        permanent=True,
+                    )
+                )
+                if item.kind in queue.ARCHIVE_KINDS:
+                    archive_blocked = True
+            except Exception as exc:
+                results.append(
+                    ItemResult(
+                        transfer_id=item.transfer_id,
+                        snapshot_id=item.snapshot_id,
+                        success=False,
+                        error=redact_text(str(exc)),
+                        duration_ms=int((time.perf_counter() - started) * 1000),
+                    )
+                )
+                if item.kind in queue.ARCHIVE_KINDS:
+                    archive_blocked = True
+        fingerprint = client.fingerprint
+        if client.leftovers:
+            _leftovers.setdefault(runtime.id, set()).update(client.leftovers)
+        try:
+            await asyncio.to_thread(client.close)
+        except Exception:
+            pass
+        recorded, snapshot_ids = await asyncio.to_thread(
+            _record_results, results, runtime.id, fingerprint
+        )
+        event_ids.extend(recorded)
+        await asyncio.to_thread(_delete_uploaded_payloads, settings, snapshot_ids)
+        return len(items)
+
+
+async def _remove_leftovers(client, destination_id: int) -> None:
+    pending = _leftovers.pop(destination_id, set())
+    for remote_path in sorted(pending):
+        try:
+            await asyncio.to_thread(client.delete, remote_path)
+        except Exception:
+            _leftovers.setdefault(destination_id, set()).add(remote_path)
+
+
+def _claim(
+    destination_id: int, settings: Settings, event_ids: list[int]
+) -> tuple[DestinationRuntime, list[WorkItem]] | None:
+    now = utcnow()
+    with SessionLocal() as db:
+        destination = db.get(Destination, destination_id)
+        if destination is None or not destination.enabled:
+            return None
+        if queue.recover_stale_claims(db, destination.id, now, settings.claim_timeout_seconds):
+            db.commit()
+        try:
+            runtime = runtime_from_destination(destination, settings)
+        except Exception as exc:
+            # Typically a changed WCM_SECRET_KEY: stored credentials cannot be
+            # decrypted. Surface it like an unreachable destination instead of
+            # silently leaving the queue (and the disk) to grow.
+            pending = db.scalar(
+                select(func.count())
+                .select_from(Transfer)
+                .where(Transfer.destination_id == destination.id, Transfer.status == "pending")
+            )
+            if pending:
                 event_id = _destination_failure(
-                    db, destination, now, results[-1].error or "upload failed"
+                    db,
+                    destination,
+                    now,
+                    "cannot decrypt the stored credentials "
+                    f"(was WCM_SECRET_KEY changed?): {type(exc).__name__}",
                 )
                 if event_id is not None:
                     event_ids.append(event_id)
+                db.commit()
+            return None
+        expired = queue.expire_due(db, destination, now)
+        if expired:
+            event = Event(
+                destination_id=destination.id,
+                kind="uploads_expired",
+                message=(
+                    f"{expired} upload(s) to '{destination.name}' were given up because they "
+                    f"were older than {destination.max_age_hours} h"
+                ),
+            )
+            db.add(event)
+            db.flush()
+            event_ids.append(event.id)
+        ids = queue.claim_batch(db, destination, now)
+        if not ids:
+            db.commit()
+            return runtime, []
+        rows = db.execute(
+            select(Transfer, Snapshot, Camera)
+            .join(Snapshot, Transfer.snapshot_id == Snapshot.id)
+            .join(Camera, Snapshot.camera_id == Camera.id)
+            .where(Transfer.id.in_(ids))
+        ).all()
+        db.commit()
 
-            if fingerprint and not destination.host_key_fingerprint:
-                destination.host_key_fingerprint = fingerprint
+    by_id = {transfer.id: (transfer, snapshot, camera) for transfer, snapshot, camera in rows}
+    items: list[WorkItem] = []
+    for transfer_id in ids:
+        row = by_id.get(transfer_id)
+        if row is None:
+            continue
+        transfer, snapshot, camera = row
+        items.append(
+            WorkItem(
+                transfer_id=transfer.id,
+                snapshot_id=snapshot.id,
+                destination_id=transfer.destination_id,
+                kind=transfer.kind,
+                remote_path=transfer.remote_path,
+                local_path=snapshot.local_path,
+                camera_id=camera.id,
+                camera_name=camera.name,
+                slot_at=snapshot.slot_at,
+                fallback_image=camera.fallback_image,
+                created_at=transfer.created_at,
+                attempts=transfer.attempts,
+            )
+        )
+    return runtime, items
 
-            if failed_fallbacks:
+
+def _record_open_failure(items: list[WorkItem], destination_id: int, error: str) -> list[int]:
+    """The connection could not be opened: nothing was attempted.
+
+    Such outages do not consume per-transfer attempts (only ``max_age_hours``
+    gives up on them); the retry delay grows with the destination's
+    consecutive failures instead.
+    """
+    now = utcnow()
+    event_ids: list[int] = []
+    with SessionLocal() as db:
+        destination = db.get(Destination, destination_id)
+        if destination is None:
+            return []
+        event_id = _destination_failure(db, destination, now, error)
+        if event_id is not None:
+            event_ids.append(event_id)
+        failed_fallbacks = 0
+        expired = 0
+        for item in items:
+            transfer = db.get(Transfer, item.transfer_id)
+            if transfer is None or transfer.status != "in_progress":
+                continue
+            transfer.error = error
+            queue.defer_transfer(transfer, destination, now, destination.consecutive_failures)
+            if transfer.status == "expired":
+                expired += 1
+                if transfer.kind in queue.FALLBACK_KINDS:
+                    failed_fallbacks += 1
+        if failed_fallbacks:
+            event = Event(
+                destination_id=destination.id,
+                kind="fallback_failed",
+                message=(
+                    f"{failed_fallbacks} fallback upload(s) to '{destination.name}' "
+                    f"failed permanently after a connection error: {error}"
+                ),
+            )
+            db.add(event)
+            db.flush()
+            event_ids.append(event.id)
+        if expired > failed_fallbacks:
+            event = Event(
+                destination_id=destination.id,
+                kind="uploads_expired",
+                message=(
+                    f"{expired - failed_fallbacks} upload(s) to '{destination.name}' were "
+                    f"given up after {destination.max_age_hours} h without a connection"
+                ),
+            )
+            db.add(event)
+            db.flush()
+            event_ids.append(event.id)
+        add_destination_stat(db, destination.id, now, 0, len(items), 0)
+        db.commit()
+    return event_ids
+
+
+def _record_results(
+    results: list[ItemResult], destination_id: int, fingerprint: str | None
+) -> tuple[list[int], set[int]]:
+    now = utcnow()
+    event_ids: list[int] = []
+    with SessionLocal() as db:
+        destination = db.get(Destination, destination_id)
+        if destination is None:
+            return [], set()
+        any_success = False
+        any_network_failure = False
+        failed_fallbacks = 0
+        given_up = 0
+        ok_count = 0
+        failed_count = 0
+        uploaded_bytes = 0
+        last_error: str | None = None
+        snapshot_ids: set[int] = set()
+
+        for result in results:
+            transfer = db.get(Transfer, result.transfer_id)
+            # Skip rows that were deleted, recovered as stale or re-claimed in
+            # the meantime; this batch no longer owns them.
+            if transfer is None or transfer.status != "in_progress":
+                continue
+            if not result.attempted:
+                transfer.status = "pending"
+                transfer.claimed_at = None
+                transfer.attempts = max(0, transfer.attempts - 1)
+                transfer.next_attempt_at = now
+                transfer.error = result.error
+                continue
+            if result.success:
+                transfer.status = "ok"
+                transfer.finished_at = now
+                transfer.claimed_at = None
+                transfer.size_bytes = result.size_bytes
+                transfer.duration_ms = result.duration_ms
+                transfer.error = None
+                any_success = True
+                ok_count += 1
+                uploaded_bytes += result.size_bytes
+                snapshot_ids.add(result.snapshot_id)
+                continue
+            transfer.error = result.error
+            transfer.duration_ms = result.duration_ms
+            if result.permanent:
+                transfer.status = "failed"
+                transfer.finished_at = now
+                transfer.claimed_at = None
+            else:
+                queue.reschedule_transfer(db, transfer, destination, now)
+                any_network_failure = True
+                last_error = result.error
+            failed_count += 1
+            if transfer.status in ("failed", "expired"):
+                if transfer.kind in queue.FALLBACK_KINDS:
+                    failed_fallbacks += 1
+                elif not result.permanent:
+                    given_up += 1
+
+        add_destination_stat(db, destination.id, now, ok_count, failed_count, uploaded_bytes)
+
+        if any_success:
+            was_offline = destination.is_offline
+            destination.consecutive_failures = 0
+            destination.is_offline = False
+            destination.last_success_at = now
+            destination.last_error = None
+            if was_offline:
                 event = Event(
                     destination_id=destination.id,
-                    kind="fallback_failed",
-                    message=(
-                        f"{failed_fallbacks} fallback upload(s) to '{destination.name}' "
-                        "failed permanently"
-                    ),
+                    kind="destination_recovery",
+                    message=f"Upload destination '{destination.name}' is reachable again",
                 )
                 db.add(event)
                 db.flush()
                 event_ids.append(event.id)
+        elif any_network_failure:
+            event_id = _destination_failure(db, destination, now, last_error or "upload failed")
+            if event_id is not None:
+                event_ids.append(event_id)
 
-            snapshot_ids = {result.snapshot_id for result in results if result.success}
-            db.commit()
+        if fingerprint and not destination.host_key_fingerprint:
+            destination.host_key_fingerprint = fingerprint
 
-        # Terminal transfer states are now committed. Only after that is it safe
-        # to unlink cached payloads; a crash here leaves an orphan for cleanup,
-        # never an in-progress transfer pointing at a missing file.
-        for snapshot_id in snapshot_ids:
-            with SessionLocal() as cleanup_db:
-                _maybe_delete_local(cleanup_db, settings, snapshot_id)
-                cleanup_db.commit()
+        if failed_fallbacks:
+            event = Event(
+                destination_id=destination.id,
+                kind="fallback_failed",
+                message=(
+                    f"{failed_fallbacks} fallback upload(s) to '{destination.name}' "
+                    "failed permanently"
+                ),
+            )
+            db.add(event)
+            db.flush()
+            event_ids.append(event.id)
+        if given_up:
+            event = Event(
+                destination_id=destination.id,
+                kind="uploads_expired",
+                message=(
+                    f"{given_up} upload(s) to '{destination.name}' were given up after "
+                    f"{destination.max_attempts} attempts: {last_error or 'upload failed'}"
+                ),
+            )
+            db.add(event)
+            db.flush()
+            event_ids.append(event.id)
+        db.commit()
+    return event_ids, snapshot_ids
 
-        if event_ids:
-            from ..notify import notify_event
 
-            for event_id in event_ids:
-                await notify_event(event_id)
+def _delete_uploaded_payloads(settings: Settings, snapshot_ids: set[int]) -> None:
+    # Terminal transfer states are committed before this runs. Only then is it
+    # safe to unlink cached payloads; a crash here leaves an orphan for cleanup,
+    # never an in-progress transfer pointing at a missing file.
+    for snapshot_id in snapshot_ids:
+        with SessionLocal() as cleanup_db:
+            _maybe_delete_local(cleanup_db, settings, snapshot_id)
+            cleanup_db.commit()
 
 
 def _destination_failure(db, destination: Destination, now, error: str) -> int | None:
@@ -507,7 +619,7 @@ def _maybe_delete_local(db, settings: Settings, snapshot_id: int) -> None:
 
 
 def ensure_worker(destination_id: int) -> bool:
-    if _settings is None:
+    if _settings is None or _shutting_down:
         return False
     existing = _workers.get(destination_id)
     if existing is not None and not existing.closing:
@@ -541,8 +653,9 @@ def wake_destinations(destination_ids: set[int] | list[int], *, force: bool = Fa
 
 
 async def start_transfer_workers(settings: Settings) -> None:
-    global _settings, _semaphore
+    global _settings, _semaphore, _shutting_down
     _settings = settings
+    _shutting_down = False
     _semaphore = asyncio.Semaphore(max(1, settings.max_upload_concurrency))
     with SessionLocal() as db:
         queue.reset_in_progress(db)
@@ -552,6 +665,9 @@ async def start_transfer_workers(settings: Settings) -> None:
 
 
 async def stop_transfer_workers(timeout: float = 20.0) -> None:
+    global _shutting_down
+    # Captures finishing during shutdown must not spawn fresh workers.
+    _shutting_down = True
     for worker in list(_workers.values()):
         worker.stop()
     tasks = list(_tasks)

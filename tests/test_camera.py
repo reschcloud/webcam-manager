@@ -188,4 +188,4 @@ async def test_fetch_connection_error_is_redacted():
     )
     result = await fetch_snapshot(runtime(), FakeSettings(), transport=transport)
     assert not result.ok
-    assert "ConnectError" in result.error
+    assert "could not connect" in result.error

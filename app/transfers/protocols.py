@@ -116,6 +116,10 @@ class PinnedHostKeyPolicy(paramiko.MissingHostKeyPolicy):
 class RemoteClient:
     fingerprint: str | None = None
 
+    def __init__(self) -> None:
+        # Temporary files whose removal failed; the worker retries them later.
+        self.leftovers: list[str] = []
+
     def ensure_dir(self, path: str) -> None:
         raise NotImplementedError
 
@@ -173,6 +177,7 @@ class _ImplicitFTP_TLS(_ReusingFTP_TLS):
 
 class FtpsClient(RemoteClient):
     def __init__(self, runtime: DestinationRuntime, timeout: int) -> None:
+        super().__init__()
         context = ssl.create_default_context()
         if not runtime.verify_tls:
             context.check_hostname = False
@@ -231,8 +236,8 @@ class FtpsClient(RemoteClient):
             except Exception:
                 try:
                     self._ftp.delete(temp)
-                except ftplib.error_perm:
-                    pass
+                except Exception:
+                    self.leftovers.append(posixpath.join(directory, temp))
                 raise
         except Exception as exc:
             raise UploadError(f"FTPS upload failed for {remote_path}: {exc}") from exc
@@ -338,6 +343,7 @@ def _sftp_mkdirs(sftp: paramiko.SFTPClient, path: str) -> None:
 
 class SftpClient(RemoteClient):
     def __init__(self, runtime: DestinationRuntime, timeout: int) -> None:
+        super().__init__()
         self._ssh, self.fingerprint = _open_ssh(runtime, timeout)
         try:
             self._sftp = self._ssh.open_sftp()
@@ -372,8 +378,10 @@ class SftpClient(RemoteClient):
         except Exception:
             try:
                 self._sftp.remove(temp)
-            except OSError:
+            except FileNotFoundError:
                 pass
+            except Exception:
+                self.leftovers.append(temp)
             raise
 
     def delete(self, remote_path: str) -> None:
@@ -391,14 +399,21 @@ class SftpClient(RemoteClient):
 
 class ScpClient(RemoteClient):
     def __init__(self, runtime: DestinationRuntime, timeout: int) -> None:
+        super().__init__()
         self._timeout = timeout
         self._ssh, self.fingerprint = _open_ssh(runtime, timeout)
         self._dirs: set[str] = set()
 
     def _exec(self, command: str) -> None:
         _stdin, stdout, stderr = self._ssh.exec_command(command, timeout=self._timeout)
-        stdout.channel.settimeout(self._timeout)
-        status = stdout.channel.recv_exit_status()
+        channel = stdout.channel
+        channel.settimeout(self._timeout)
+        # recv_exit_status() waits without a timeout; a remote command hanging
+        # on a stuck filesystem would block the worker thread forever.
+        if not channel.status_event.wait(self._timeout):
+            channel.close()
+            raise UploadError(f"remote command timed out after {self._timeout}s")
+        status = channel.recv_exit_status()
         error = stderr.read().decode("utf-8", "replace").strip()
         if status != 0:
             raise UploadError(error or f"remote command failed: {command}")
@@ -429,7 +444,7 @@ class ScpClient(RemoteClient):
                 try:
                     self._exec(f"rm -f -- {shlex.quote(temp)}")
                 except Exception:
-                    pass
+                    self.leftovers.append(temp)
                 raise
         finally:
             scp.close()

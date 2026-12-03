@@ -8,8 +8,13 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont, UnidentifiedImageError
 
-# Guard against decompression bombs from untrusted camera endpoints.
-Image.MAX_IMAGE_PIXELS = 50_000_000
+# Guard against decompression bombs from untrusted camera endpoints. Pillow
+# only raises above twice this value, so prepare_image() checks it itself.
+MAX_PIXELS = 50_000_000
+Image.MAX_IMAGE_PIXELS = MAX_PIXELS
+# Formats a webcam realistically serves; everything else is refused to keep
+# the decoder attack surface small.
+ALLOWED_FORMATS = ("JPEG", "PNG", "WEBP", "GIF", "BMP")
 
 
 @dataclass(frozen=True, slots=True)
@@ -30,9 +35,13 @@ def prepare_image(data: bytes, quality: int = 92) -> PreparedImage:
     if not data:
         raise ValueError("empty image response")
     try:
-        with Image.open(BytesIO(data)) as image:
-            image.load()
+        with Image.open(BytesIO(data), formats=ALLOWED_FORMATS) as image:
             width, height = image.size
+            if width * height > MAX_PIXELS:
+                raise Image.DecompressionBombError(
+                    f"{width}x{height} pixels is more than {MAX_PIXELS}"
+                )
+            image.load()
             image_format = (image.format or "").upper()
             if image_format == "JPEG":
                 return PreparedImage(data, hashlib.sha256(data).hexdigest(), width, height, False)

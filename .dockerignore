@@ -15,3 +15,5 @@ docs
 AGENTS.md
 PLAN.md
 .github
+recovery
+.data-restore.*

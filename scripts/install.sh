@@ -81,6 +81,7 @@ EOF
 
 die() { echo "error: $*" >&2; exit 1; }
 info() { echo "$*"; }
+warn() { echo "warning: $*" >&2; }
 
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -166,18 +167,44 @@ compose() {
     fi
 }
 
+# Recovery points live next to .env, outside the container-writable data/
+# volume: a compromised container must not be able to plant a "backup" that a
+# later --rollback executes or extracts on the host.
+RECOVERY_DIR="recovery"
+
+valid_image() {
+    [[ "$1" =~ ^[A-Za-z0-9][A-Za-z0-9./:_@-]*$ ]]
+}
+
+valid_build() {
+    [[ "$1" =~ ^[01]$ ]]
+}
+
+# Rewrite KEY=value in .env without passing the value through sed, so it can
+# never be interpreted as a sed command (GNU sed's "e" flag runs shell code).
+set_env_value() {
+    local key="$1" value="$2" tmp
+    tmp="$(mktemp .env.XXXXXX)"
+    if [ -f .env ]; then
+        KEY="$key" VALUE="$value" awk '
+            BEGIN { key = ENVIRON["KEY"]; value = ENVIRON["VALUE"]; done = 0 }
+            index($0, key "=") == 1 { if (!done) { print key "=" value; done = 1 } ; next }
+            { print }
+            END { if (!done) print key "=" value }
+        ' .env > "$tmp"
+    else
+        printf '%s=%s\n' "$key" "$value" > "$tmp"
+    fi
+    chmod 600 "$tmp"
+    mv -f "$tmp" .env
+}
+
 set_image_env() {
     local image="$1" build="$2"
-    if grep -q '^WCM_IMAGE=' .env 2>/dev/null; then
-        sed -i "s|^WCM_IMAGE=.*|WCM_IMAGE=${image}|" .env
-    else
-        printf '\nWCM_IMAGE=%s\n' "$image" >> .env
-    fi
-    if grep -q '^WCM_BUILD=' .env 2>/dev/null; then
-        sed -i "s|^WCM_BUILD=.*|WCM_BUILD=${build}|" .env
-    else
-        printf 'WCM_BUILD=%s\n' "$build" >> .env
-    fi
+    valid_image "$image" || die "refusing invalid image name: $image"
+    valid_build "$build" || die "refusing invalid build flag: $build"
+    set_env_value WCM_IMAGE "$image"
+    set_env_value WCM_BUILD "$build"
 }
 
 version_from_checkout() {
@@ -382,49 +409,80 @@ run_install() {
 
 restore_payloads_compat() {
     local backup_dir="$1"
-    if [ -d "$backup_dir/payloads" ]; then
+    if [ -d "$backup_dir/payloads" ] && [ ! -L "$backup_dir/payloads" ]; then
+        rm -rf -- data/snapshots
         mkdir -p data/snapshots
         cp -a "$backup_dir/payloads/." data/snapshots/
         info "Payloads restored from $backup_dir/payloads"
     fi
 }
 
-run_rollback() {
-    require_git
-    command -v tar >/dev/null 2>&1 || die "tar is required for --rollback"
-
-    mkdir -p data/backups
-    BACKUP_DIR="$(
-        find data/backups -maxdepth 1 -type d -name 'update-*' ! -name '*.rolled-back' \
+find_recovery_point() {
+    local base
+    for base in "$RECOVERY_DIR" data/backups; do
+        [ -d "$base" ] && [ ! -L "$base" ] || continue
+        find "$base" -maxdepth 1 -mindepth 1 -type d -name 'update-*' ! -name '*.rolled-back' \
             | sort \
             | while read -r dir; do
-                [ -f "$dir/commit.txt" ] || continue
+                [ -f "$dir/commit.txt" ] && [ ! -L "$dir/commit.txt" ] || continue
                 if [ -f "$dir/data.tar.gz" ] || [ -f "$dir/pre-update.sqlite3" ] \
                     || [ -d "$dir/payloads" ]; then
                     printf '%s\n' "$dir"
                 fi
             done \
-            | tail -n 1
-    )"
-    [ -n "$BACKUP_DIR" ] || die "no usable update backup found under data/backups"
-    [ -f "$BACKUP_DIR/commit.txt" ] || die "$BACKUP_DIR has no commit.txt"
-    TARGET_COMMIT="$(cat "$BACKUP_DIR/commit.txt")"
+            | tail -n 1 \
+            | grep . && return 0
+    done
+    return 1
+}
+
+read_line() {
+    # First line of a small regular file (never follow symlinks).
+    local file="$1"
+    [ -f "$file" ] && [ ! -L "$file" ] || return 0
+    head -c 512 "$file" | head -n 1 | tr -d '\r'
+}
+
+run_rollback() {
+    require_git
+    command -v tar >/dev/null 2>&1 || die "tar is required for --rollback"
+
+    BACKUP_DIR="$(find_recovery_point || true)"
+    [ -n "$BACKUP_DIR" ] || die "no usable update backup found under $RECOVERY_DIR/ or data/backups/"
+    [ ! -L "$BACKUP_DIR" ] || die "$BACKUP_DIR is a symlink; refusing to use it"
+    local legacy=0
+    case "$BACKUP_DIR" in
+        data/*)
+            legacy=1
+            warn "Using a recovery point from data/backups (written before recovery/ existed)."
+            warn "Its contents are validated strictly and its .env copy is not restored."
+            ;;
+    esac
+
+    TARGET_COMMIT="$(read_line "$BACKUP_DIR/commit.txt")"
+    [[ "$TARGET_COMMIT" =~ ^[0-9a-f]{40}$ ]] || die "$BACKUP_DIR/commit.txt is not a commit hash"
+    git rev-parse --verify --quiet "${TARGET_COMMIT}^{commit}" >/dev/null \
+        || die "commit $TARGET_COMMIT from $BACKUP_DIR does not exist in this checkout"
     info "Rolling back to $TARGET_COMMIT (backup: $BACKUP_DIR)"
+
+    local image build_status
+    image="$(read_line "$BACKUP_DIR/image.txt")"
+    if [ -z "$image" ] && [ "$legacy" -eq 0 ] && [ -f "$BACKUP_DIR/env" ]; then
+        image="$(grep -m1 '^WCM_IMAGE=' "$BACKUP_DIR/env" 2>/dev/null | cut -d= -f2- || true)"
+    fi
+    build_status="$(read_line "$BACKUP_DIR/build.txt")"
+    [ -z "$image" ] || valid_image "$image" || die "$BACKUP_DIR names an invalid image"
+    [ -z "$build_status" ] || valid_build "$build_status" \
+        || die "$BACKUP_DIR has an invalid build flag"
 
     git checkout --detach "$TARGET_COMMIT"
 
-    local image build_status
-    image="$(cat "$BACKUP_DIR/image.txt" 2>/dev/null || true)"
-    if [ -z "$image" ] && [ -f "$BACKUP_DIR/env" ]; then
-        image="$(grep -m1 '^WCM_IMAGE=' "$BACKUP_DIR/env" 2>/dev/null | cut -d= -f2- || true)"
-    fi
     if [ -z "$image" ]; then
         local version
         version="$(version_from_checkout)"
         [ -n "$version" ] || die "cannot determine the previous image version"
         image="$IMAGE_REPO:$version"
     fi
-    build_status="$(cat "$BACKUP_DIR/build.txt" 2>/dev/null || true)"
     if [ -z "$build_status" ]; then
         if [ "$image" = "$LOCAL_IMAGE" ]; then
             build_status=1
@@ -437,26 +495,35 @@ run_rollback() {
     # missing registry image or failed build leaves the installation untouched.
     fetch_image "$image" "$build_status"
 
+    local restore_dir=""
+    if [ -f "$BACKUP_DIR/data.tar.gz" ]; then
+        # Extract into a fresh directory first: tar must never write through a
+        # symlink that something placed in data/ beforehand.
+        restore_dir="$(mktemp -d .data-restore.XXXXXX)"
+        tar -xzf "$BACKUP_DIR/data.tar.gz" -C "$restore_dir" --no-same-owner \
+            || die "could not extract $BACKUP_DIR/data.tar.gz"
+    fi
+
     stop_service || die "could not stop the container; refusing to replace the database"
     SERVICE_STOPPED=1
 
-    if [ -f "$BACKUP_DIR/data.tar.gz" ]; then
+    if [ -n "$restore_dir" ]; then
         mkdir -p data
-        rm -rf data/snapshots data/fallback
-        rm -f data/webcam-manager.sqlite3 data/webcam-manager.sqlite3-wal data/webcam-manager.sqlite3-shm
-        tar -xzf "$BACKUP_DIR/data.tar.gz" -C data
+        find data -mindepth 1 -maxdepth 1 ! -name backups -exec rm -rf -- {} +
+        cp -a "$restore_dir/." data/
+        rm -rf -- "$restore_dir"
         info "Data directory restored from $BACKUP_DIR/data.tar.gz"
     else
         # Backups created before the full-data archive are still usable.
-        if [ -f "$BACKUP_DIR/pre-update.sqlite3" ]; then
+        if [ -f "$BACKUP_DIR/pre-update.sqlite3" ] && [ ! -L "$BACKUP_DIR/pre-update.sqlite3" ]; then
+            rm -f data/webcam-manager.sqlite3 data/webcam-manager.sqlite3-wal data/webcam-manager.sqlite3-shm
             cp "$BACKUP_DIR/pre-update.sqlite3" data/webcam-manager.sqlite3
-            rm -f data/webcam-manager.sqlite3-wal data/webcam-manager.sqlite3-shm
             info "Database restored from $BACKUP_DIR/pre-update.sqlite3"
         fi
         restore_payloads_compat "$BACKUP_DIR"
     fi
 
-    if [ -f "$BACKUP_DIR/env" ]; then
+    if [ "$legacy" -eq 0 ] && [ -f "$BACKUP_DIR/env" ] && [ ! -L "$BACKUP_DIR/env" ]; then
         cp "$BACKUP_DIR/env" .env
         chmod 600 .env
     fi
@@ -502,7 +569,9 @@ run_update() {
     # Create the recovery point only after the target image is available, so a
     # failed pull/build does not leave a half-written backup for --rollback.
     stamp="$(date +%Y%m%d-%H%M%S)"
-    backup_dir="data/backups/update-${stamp}"
+    mkdir -p "$RECOVERY_DIR"
+    chmod 700 "$RECOVERY_DIR"
+    backup_dir="$RECOVERY_DIR/update-${stamp}"
     mkdir -p "$backup_dir"
     chmod 700 "$backup_dir"
     printf '%s\n' "$prev_commit" > "$backup_dir/commit.txt"

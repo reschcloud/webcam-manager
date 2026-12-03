@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import math
+import re
 import secrets
 from datetime import UTC
 from pathlib import Path
@@ -72,6 +73,31 @@ def destination_state(destination) -> dict[str, str]:
     return {"label": "pending", "tone": "muted", "flash": ""}
 
 
+EVENT_LABELS = {
+    "camera_offline": ("Camera offline", "error"),
+    "camera_recovery": ("Camera recovered", "ok"),
+    "camera_stale": ("Image frozen", "warn"),
+    "destination_offline": ("Destination offline", "error"),
+    "destination_recovery": ("Destination recovered", "ok"),
+    "fallback_failed": ("Fallback upload failed", "error"),
+    "uploads_expired": ("Uploads given up", "error"),
+    "notification_failed": ("Notification failed", "warn"),
+    "disk_low": ("Disk almost full", "error"),
+    "disk_recovery": ("Disk space recovered", "ok"),
+    "error": ("Error", "error"),
+}
+
+
+def event_label(kind: str) -> str:
+    return EVENT_LABELS.get(kind, (kind.replace("_", " ").capitalize(), "muted"))[0]
+
+
+def event_tone(kind: str) -> str:
+    return EVENT_LABELS.get(kind, ("", "muted"))[1]
+
+
+templates.env.filters["event_label"] = event_label
+templates.env.filters["event_tone"] = event_tone
 templates.env.globals["camera_state"] = camera_state
 templates.env.globals["destination_state"] = destination_state
 
@@ -126,6 +152,40 @@ def render(request: Request, name: str, *, status_code: int = 200, **context) ->
     )
 
 
+class FieldError(ValueError):
+    """A validation error tied to one form field (used to highlight it)."""
+
+    def __init__(self, message: str, field: str | None = None) -> None:
+        super().__init__(message)
+        self.field = field
+
+
+FIELD_LABELS = {
+    "interval_minutes": "capture interval (minutes)",
+    "interval_seconds": "capture interval (seconds)",
+    "offset_seconds": "offset (seconds)",
+    "random_offset_seconds": "random spread (seconds)",
+    "timeout_seconds": "request timeout (seconds)",
+    "failure_threshold": "offline threshold",
+    "recovery_threshold": "online threshold",
+    "stale_threshold": "unchanged-image threshold",
+    "port": "port",
+    "max_batch_size": "batch size",
+    "max_attempts": "maximum attempts",
+    "max_age_hours": "maximum age (hours)",
+    "upload_interval_minutes": "upload interval (minutes)",
+}
+
+
+def field_label(key: str) -> str:
+    """Human label for a form key, e.g. 'Parameter set 2: random spread (seconds)'."""
+    match = re.fullmatch(r"variant_(\d+)_(.+)", key)
+    if match:
+        return f"Parameter set {match.group(1)}: {field_label(match.group(2))}"
+    label = FIELD_LABELS.get(key, key.replace("_", " "))
+    return label[:1].upper() + label[1:]
+
+
 def form_text(form, key: str, default: str = "") -> str:
     value = form.get(key)
     if value is None:
@@ -140,7 +200,7 @@ def form_int(form, key: str, default: int) -> int:
     try:
         return int(str(value).strip())
     except ValueError as exc:
-        raise ValueError(f"{key.replace('_', ' ')} must be a number") from exc
+        raise FieldError(f"{field_label(key)} must be a whole number.", key) from exc
 
 
 def form_minutes(form, key: str, default_seconds: int, fallback_key: str | None = None) -> int:
@@ -154,9 +214,9 @@ def form_minutes(form, key: str, default_seconds: int, fallback_key: str | None 
     try:
         minutes = float(raw)
     except ValueError as exc:
-        raise ValueError(f"{key.replace('_', ' ')} must be a number") from exc
+        raise FieldError(f"{field_label(key)} must be a number.", key) from exc
     if not math.isfinite(minutes):
-        raise ValueError(f"{key.replace('_', ' ')} must be a number")
+        raise FieldError(f"{field_label(key)} must be a number.", key)
     return int(round(minutes * 60))
 
 
@@ -178,3 +238,32 @@ def safe_next(value: str | None) -> str:
         return "/"
     query = f"?{parts.query}" if parts.query else ""
     return parts.path + query
+
+
+def confirmation_page(
+    request: Request,
+    form,
+    *,
+    title: str,
+    message: str,
+    button: str,
+    cancel: str,
+    danger: bool = True,
+) -> HTMLResponse | None:
+    """Ask before a destructive action unless the form says it was confirmed.
+
+    The JavaScript confirm dialog sets ``confirmed=1``; without JavaScript the
+    user gets this page instead of an immediate, unconfirmed deletion.
+    """
+    if form_bool(form, "confirmed"):
+        return None
+    return render(
+        request,
+        "confirm.html",
+        title=title,
+        message=message,
+        button=button,
+        action=request_path(request),
+        cancel=cancel,
+        danger=danger,
+    )

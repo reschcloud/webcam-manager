@@ -10,6 +10,7 @@
   <script src="{{ root }}/static/app.js" defer></script>
 </head>
 <body>
+<a class="skip-link" href="#main">Skip to content</a>
 {% if user %}
 <header class="topbar">
   <a class="brand" href="{{ root }}/">Webcam Manager</a>
@@ -35,7 +36,7 @@
 </header>
 {% endif %}
 
-<main class="container">
+<main class="container" id="main" tabindex="-1">
   {% for message in flashes %}
     <div class="flash {{ message.category }}"
          role="{{ 'alert' if message.category in ['error', 'warn'] else 'status' }}"

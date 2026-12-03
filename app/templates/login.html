@@ -4,6 +4,9 @@
 <div class="card login-card">
   <h1>Sign in</h1>
   <p class="muted">Webcam Manager administration</p>
+  {% if expired and not error %}
+  <div class="flash warn" role="status">Your session has expired. Sign in again to continue.</div>
+  {% endif %}
   <form method="post" action="{{ root }}/login">
     <input type="hidden" name="_csrf" value="{{ csrf }}">
     <input type="hidden" name="next" value="{{ next }}">

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 from urllib.parse import urlencode
@@ -11,22 +12,129 @@ from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import text
 from sqlalchemy.orm import Session
+from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.sessions import SessionMiddleware
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from . import __version__, appsettings
 from .config import get_settings
 from .crypto import session_secret
 from .db import SessionLocal, get_db, run_migrations
 from .logging_utils import configure_logging
+from .notify import stop_dispatch
 from .scheduler import scheduler, start_scheduler, stop_scheduler
 from .transfers import worker as transfer_worker
 from .web import auth, cameras, dashboard, destinations, events
 from .web import settings as settings_routes
+from .web.common import flash, redirect_to, render, request_path, safe_next
 
 log = logging.getLogger(__name__)
 
 BASE_DIR = Path(__file__).resolve().parent
 PUBLIC_PATHS = {"/login", "/healthz"}
+
+# Request body limits. Authenticated forms carry at most one fallback image
+# (bounded by max_download_bytes); the public login form is tiny.
+LOGIN_BODY_LIMIT = 16 * 1024
+FORM_BODY_OVERHEAD = 1024 * 1024
+
+
+class BodyLimitMiddleware:
+    """Reject oversized request bodies before anything parses or spools them."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http" or scope["method"] in ("GET", "HEAD", "OPTIONS"):
+            await self.app(scope, receive, send)
+            return
+        settings = get_settings()
+        root = scope.get("root_path", "") or ""
+        path = scope.get("path", "")
+        if root and path.startswith(root):
+            path = path[len(root) :] or "/"
+        limit = (
+            LOGIN_BODY_LIMIT
+            if path == "/login"
+            else settings.max_download_bytes + FORM_BODY_OVERHEAD
+        )
+        headers = {key.lower(): value for key, value in scope.get("headers", [])}
+        declared = headers.get(b"content-length", b"")
+        if declared.isdigit() and int(declared) > limit:
+            await _send_413(send)
+            return
+        if path == "/login" and not headers.get(b"content-type", b"").startswith(
+            b"application/x-www-form-urlencoded"
+        ):
+            response = JSONResponse({"error": "unsupported content type"}, status_code=415)
+            await response(scope, receive, send)
+            return
+
+        received = 0
+        too_large = False
+
+        async def limited_receive() -> Message:
+            nonlocal received, too_large
+            message = await receive()
+            if message["type"] == "http.request":
+                received += len(message.get("body", b""))
+                if received > limit:
+                    too_large = True
+                    raise _BodyTooLarge
+            return message
+
+        started = False
+
+        async def tracking_send(message: Message) -> None:
+            nonlocal started
+            if message["type"] == "http.response.start":
+                started = True
+            await send(message)
+
+        try:
+            await self.app(scope, limited_receive, tracking_send)
+        except _BodyTooLarge:
+            if not started:
+                await _send_413(send)
+        except Exception:
+            if too_large and not started:
+                await _send_413(send)
+                return
+            raise
+
+
+class _BodyTooLarge(Exception):
+    pass
+
+
+async def _send_413(send: Send) -> None:
+    body = b'{"error":"request body too large"}'
+    await send(
+        {
+            "type": "http.response.start",
+            "status": 413,
+            "headers": [
+                (b"content-type", b"application/json"),
+                (b"content-length", str(len(body)).encode()),
+            ],
+        }
+    )
+    await send({"type": "http.response.body", "body": body})
+
+
+def is_fetch(request: Request) -> bool:
+    return request.headers.get("x-requested-with", "").lower() == "fetch"
+
+
+ERROR_TEXT = {
+    400: ("Bad request", "The request could not be processed."),
+    403: ("Not allowed", "This action is not allowed."),
+    404: ("Not found", "The page or item does not exist (any more)."),
+    405: ("Not allowed", "This address does not accept this kind of request."),
+    413: ("Too large", "The uploaded data is too large."),
+    500: ("Something went wrong", "An unexpected error occurred. Details are in the log."),
+}
 
 
 @asynccontextmanager
@@ -52,7 +160,32 @@ async def lifespan(app: FastAPI):
     finally:
         await stop_scheduler()
         await transfer_worker.stop_transfer_workers()
+        await stop_dispatch()
         log.info("webcam-manager stopped")
+
+
+def _session_fresh(issued_at, max_age: int) -> bool:
+    try:
+        issued = int(issued_at)
+    except (TypeError, ValueError):
+        return False
+    return 0 <= time.time() - issued <= max_age
+
+
+def _same_origin_referer(request: Request) -> str | None:
+    from urllib.parse import urlsplit
+
+    referer = request.headers.get("referer")
+    if not referer:
+        return None
+    parts = urlsplit(referer)
+    if parts.netloc and parts.netloc != request.headers.get("host", ""):
+        return None
+    path = parts.path
+    root = request.scope.get("root_path", "") or ""
+    if root and path.startswith(root):
+        path = path[len(root) :] or "/"
+    return safe_next(path + (f"?{parts.query}" if parts.query else ""))
 
 
 def _client_is_trusted(request: Request) -> bool:
@@ -98,14 +231,27 @@ def create_app() -> FastAPI:
         is_public = path in PUBLIC_PATHS or path.startswith("/static/")
         settings = get_settings()
         session_user = request.session.get("user")
-        if session_user and request.session.get("sv") != settings.session_version:
+        had_session = bool(session_user)
+        if session_user and (
+            request.session.get("sv") != settings.session_version
+            or not _session_fresh(request.session.get("iat"), settings.session_max_age)
+        ):
+            # Version bump or absolute lifetime reached; the cookie's own
+            # expiry slides with every response, so it is not enough alone.
             request.session.clear()
             session_user = None
         if not is_public and not session_user:
+            if is_fetch(request):
+                return JSONResponse(
+                    {"error": "Your session has expired. Reload the page and sign in again."},
+                    status_code=401,
+                )
             target = f"{root}/login" if root else "/login"
             query = request.url.query
-            next_value = path + (f"?{query}" if query else "")
-            return RedirectResponse(f"{target}?{urlencode({'next': next_value})}", status_code=303)
+            params = {"next": path + (f"?{query}" if query else "")}
+            if had_session or request.method != "GET":
+                params["expired"] = "1"
+            return RedirectResponse(f"{target}?{urlencode(params)}", status_code=303)
         response = await call_next(request)
         response.headers.setdefault(
             "Content-Security-Policy",
@@ -117,6 +263,10 @@ def create_app() -> FastAPI:
         response.headers.setdefault("Referrer-Policy", "same-origin")
         if _effective_scheme(request) == "https":
             response.headers.setdefault("Strict-Transport-Security", "max-age=31536000")
+        if not path.startswith("/static/"):
+            # Admin pages contain configuration; keep them out of shared caches
+            # and the back/forward cache after sign-out.
+            response.headers.setdefault("Cache-Control", "no-store")
         return response
 
     app.add_middleware(
@@ -127,6 +277,48 @@ def create_app() -> FastAPI:
         https_only=settings.cookie_secure,
         same_site="lax",
     )
+
+    app.add_middleware(BodyLimitMiddleware)
+
+    @app.exception_handler(StarletteHTTPException)
+    async def http_error(request: Request, exc: StarletteHTTPException):
+        detail = str(exc.detail) if exc.detail else None
+        csrf_failed = exc.status_code == 403 and detail == "CSRF validation failed"
+        if csrf_failed:
+            detail = (
+                "The form was out of date (for example after signing in again in "
+                "another tab). Please enter your changes again and save."
+            )
+        if is_fetch(request) or not request.session.get("user"):
+            return JSONResponse(
+                {"error": detail or "HTTP error", "detail": detail},
+                status_code=exc.status_code,
+                headers=getattr(exc, "headers", None),
+            )
+        if csrf_failed and request.method == "POST":
+            back = _same_origin_referer(request)
+            if back:
+                flash(request, detail or "", "error")
+                return redirect_to(request, back)
+        title, message = ERROR_TEXT.get(exc.status_code, ("Error", "The request failed."))
+        return render(
+            request,
+            "error.html",
+            title=title,
+            message=detail or message,
+            back=_same_origin_referer(request),
+            status_code=exc.status_code,
+        )
+
+    @app.exception_handler(Exception)
+    async def unexpected_error(request: Request, exc: Exception):
+        log.exception("unhandled error on %s %s", request.method, request_path(request))
+        if is_fetch(request) or not request.session.get("user"):
+            return JSONResponse({"error": "internal error"}, status_code=500)
+        title, message = ERROR_TEXT[500]
+        return render(
+            request, "error.html", title=title, message=message, back=None, status_code=500
+        )
 
     app.mount("/static", StaticFiles(directory=str(BASE_DIR / "static")), name="static")
     app.include_router(auth.router)
@@ -140,8 +332,11 @@ def create_app() -> FastAPI:
     def healthz(db: Session = Depends(get_db)):
         try:
             db.execute(text("SELECT 1"))
-        except Exception as exc:
-            return JSONResponse({"status": "error", "detail": str(exc)}, status_code=503)
+        except Exception:
+            log.exception("health check: database unavailable")
+            return JSONResponse(
+                {"status": "error", "detail": "database unavailable"}, status_code=503
+            )
         return {
             "status": "ok",
             "version": __version__,

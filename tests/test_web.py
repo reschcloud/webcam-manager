@@ -25,9 +25,10 @@ def client():
 
 @pytest.fixture(autouse=True)
 def clear_rate_limit():
-    from app.web.auth import _attempts
+    from app.web.auth import _attempts, _global_attempts
 
     _attempts.clear()
+    _global_attempts.clear()
 
 
 def token_from(html: str) -> str:
@@ -279,7 +280,7 @@ def test_invalid_numeric_form_returns_400(client):
         follow_redirects=False,
     )
     assert response.status_code == 400
-    assert b"must be a number" in response.content
+    assert b"Request timeout (seconds) must be a whole number." in response.content
 
 
 def test_invalid_settings_preserves_submitted_values(client):

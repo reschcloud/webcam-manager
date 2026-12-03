@@ -119,6 +119,10 @@
 
     function sync() {
       if (ftpsWrap) ftpsWrap.hidden = protocol.value !== "ftps";
+      document.querySelectorAll("[data-only-protocol]").forEach(function (block) {
+        var wanted = block.dataset.onlyProtocol.split(" ");
+        block.hidden = wanted.indexOf(protocol.value) === -1;
+      });
       if (auth) {
         Array.from(auth.options).forEach(function (option) {
           option.disabled = protocol.value === "ftps" && option.value === "key";
@@ -286,9 +290,12 @@
         signal: controller.signal,
       })
         .then(function (response) {
+          if (response.redirected || response.status === 401) {
+            throw new Error("Your session has expired. Reload the page and sign in again.");
+          }
           if (!response.ok) {
             if (response.status === 403) {
-              throw new Error("Session expired — reload the page and sign in again.");
+              throw new Error("The page is out of date. Reload it and try again.");
             }
             return response
               .json()
@@ -298,6 +305,10 @@
               .then(function (payload) {
                 throw new Error(payload.error || "HTTP " + response.status);
               });
+          }
+          var type = response.headers.get("Content-Type") || "";
+          if (type.indexOf("image/") !== 0) {
+            throw new Error("The server did not return an image. Reload the page and try again.");
           }
           return response.blob().then(function (blob) {
             objectUrl = URL.createObjectURL(blob);
@@ -727,6 +738,9 @@
         signal: controller.signal,
       })
         .then(function (response) {
+          if (response.redirected || response.status === 401) {
+            throw new Error("session expired, reload the page and sign in again");
+          }
           return response.json().then(function (payload) {
             if (!response.ok) {
               throw new Error(payload.error || "HTTP " + response.status);
@@ -768,6 +782,11 @@
     if (!form) return;
     var state = document.getElementById("dirty_state");
     var dirty = false;
+    // After a failed save the form holds unsaved input.
+    if (form.dataset.dirty === "1") {
+      dirty = true;
+      if (state) state.textContent = "Unsaved changes";
+    }
 
     function markDirty() {
       if (dirty) return;
@@ -807,9 +826,117 @@
       form.addEventListener("submit", function (event) {
         if (!window.confirm(form.dataset.confirm)) {
           event.preventDefault();
+          event.stopImmediatePropagation();
+          return;
         }
+        // Tell the server the user already confirmed; without JavaScript it
+        // shows its own confirmation page instead.
+        var confirmed = form.querySelector('input[name="confirmed"]');
+        if (confirmed) confirmed.value = "1";
       });
     });
+  }
+
+  function syncUploadMode() {
+    var mode = document.getElementById("dest_upload_mode");
+    var wrap = document.getElementById("dest-interval-wrap");
+    if (!mode || !wrap) return;
+    function sync() {
+      wrap.hidden = mode.value !== "interval";
+    }
+    mode.addEventListener("change", sync);
+    sync();
+  }
+
+  // Disable the pressed button while a slow server action (save, test,
+  // capture) runs, and ignore repeated submits of the same form.
+  function busyButtons() {
+    document.querySelectorAll("form").forEach(function (form) {
+      form.addEventListener("submit", function (event) {
+        if (event.defaultPrevented) return;
+        if (form.dataset.submitting === "1") {
+          event.preventDefault();
+          return;
+        }
+        form.dataset.submitting = "1";
+        var button = event.submitter;
+        if (!button || !button.dataset || !button.dataset.busyLabel) return;
+        window.setTimeout(function () {
+          button.dataset.label = button.textContent;
+          button.textContent = button.dataset.busyLabel;
+          button.disabled = true;
+          button.setAttribute("aria-busy", "true");
+        }, 0);
+      });
+    });
+    // Restore state when the page comes back from the back/forward cache.
+    window.addEventListener("pageshow", function () {
+      document.querySelectorAll("form[data-submitting]").forEach(function (form) {
+        delete form.dataset.submitting;
+      });
+      document.querySelectorAll("button[aria-busy]").forEach(function (button) {
+        button.disabled = false;
+        button.removeAttribute("aria-busy");
+        if (button.dataset.label) button.textContent = button.dataset.label;
+      });
+    });
+  }
+
+  // Highlight the field a server-side validation error refers to.
+  function markErrorField() {
+    var form = document.querySelector("form[data-error-field]");
+    if (!form) return false;
+    var field = form.querySelector('[name="' + form.dataset.errorField + '"]');
+    if (!field) return false;
+    var parent = field.parentElement;
+    while (parent && parent !== form) {
+      if (parent.tagName === "DETAILS") parent.open = true;
+      if (parent.hidden) parent.hidden = false;
+      parent = parent.parentElement;
+    }
+    var alert = document.querySelector(".flash.error");
+    field.setAttribute("aria-invalid", "true");
+    if (alert) {
+      if (!alert.id) alert.id = "form_error";
+      field.setAttribute("aria-describedby", alert.id);
+    }
+    field.focus();
+    field.scrollIntoView({ block: "center" });
+    return true;
+  }
+
+  function liveVariantBadges() {
+    for (var slot = 1; slot <= 3; slot += 1) {
+      (function (slot) {
+        var card = document.getElementById("variant_" + slot + "_card");
+        if (!card) return;
+        var enabled = document.getElementById("variant_" + slot + "_enabled");
+        var name = card.querySelector('[name="variant_' + slot + '_name"]');
+        var interval = document.getElementById("variant_" + slot + "_interval_minutes");
+        var badge = card.querySelector("summary .badge");
+        var title = card.querySelector("summary .variant-title");
+        var every = card.querySelector("summary .muted.small");
+        function sync() {
+          if (badge && enabled) {
+            badge.textContent = enabled.checked ? "enabled" : "disabled";
+            badge.className = "badge " + (enabled.checked ? "ok" : "muted");
+          }
+          if (title && name) {
+            title.textContent = "Set " + slot + " · " + (name.value.trim() || "Unnamed");
+          }
+          if (every && interval) {
+            var minutes = parseFloat(interval.value);
+            every.textContent = isNaN(minutes) ? "" : "every " + minutes + " min";
+          }
+        }
+        [enabled, name, interval].forEach(function (input) {
+          if (input) {
+            input.addEventListener("input", sync);
+            input.addEventListener("change", sync);
+          }
+        });
+      })(slot);
+    }
   }
 
   function focusAlert() {
@@ -836,7 +963,10 @@
     syncDestinationProtocol();
     syncDestinationAuth();
     syncLinkToggles();
+    syncUploadMode();
+    liveVariantBadges();
     confirmForms();
-    focusAlert();
+    busyButtons();
+    if (!markErrorField()) focusAlert();
   });
 })();

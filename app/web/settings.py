@@ -28,6 +28,8 @@ TOGGLES = (
     "notify_destination_offline",
     "notify_destination_recovery",
     "notify_fallback_failed",
+    "notify_uploads_expired",
+    "notify_disk_low",
 )
 TOGGLE_LABELS = {
     "notify_camera_offline": "Camera goes offline",
@@ -36,6 +38,8 @@ TOGGLE_LABELS = {
     "notify_destination_offline": "Destination goes offline",
     "notify_destination_recovery": "Destination comes back online",
     "notify_fallback_failed": "Fallback upload fails",
+    "notify_uploads_expired": "Uploads are given up (too old or too many attempts)",
+    "notify_disk_low": "Data disk is running out of space",
 }
 
 
@@ -117,6 +121,18 @@ async def settings_save(request: Request, db: Session = Depends(get_db)):
             )
         if smtp_enabled and (not smtp_host or not smtp_to or not (smtp_from or smtp_user)):
             raise ValueError("Enabled SMTP requires host, sender and recipients.")
+        stored_host = (appsettings.get_setting(db, "smtp_host") or "").strip().lower()
+        stored_port = appsettings.get_int(db, "smtp_port", 587)
+        if (
+            appsettings.get_setting(db, "smtp_password_enc")
+            and (stored_host, stored_port) != (smtp_host.strip().lower(), smtp_port)
+            and not form.get("smtp_password")
+            and not form_bool(form, "clear_smtp_password")
+        ):
+            # The stored password must not silently follow a new mail server.
+            raise ValueError(
+                "The SMTP server changed: enter the SMTP password again (or remove the stored one)."
+            )
 
         telegram_enabled = form_bool(form, "telegram_enabled")
         telegram_chat_ids = form_text(form, "telegram_chat_ids")

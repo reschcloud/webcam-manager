@@ -4,20 +4,22 @@ import asyncio
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import HTMLResponse
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from ..config import get_settings
 from ..crypto import encrypt
 from ..db import get_db
 from ..imaging import make_placeholder
-from ..models import Camera, Destination, Snapshot, Transfer
+from ..models import Camera, CameraDestination, Destination, Snapshot, Transfer
 from ..timeslots import localize
 from ..transfers import queue
 from ..transfers.protocols import runtime_from_destination, test_remote
 from ..transfers.worker import sync_destination, wake_destinations
 from ..util import utcnow
 from .common import (
+    FieldError,
+    confirmation_page,
     flash,
     form_bool,
     form_int,
@@ -151,7 +153,7 @@ def _form_from_request(form, current: dict) -> dict:
 
 def _validate(db: Session, data: dict, destination_id: int | None) -> None:
     if not data["name"]:
-        raise ValueError("Name is required.")
+        raise FieldError("Name is required.", "name")
     clash = db.scalar(
         select(Destination).where(
             Destination.name == data["name"],
@@ -159,38 +161,81 @@ def _validate(db: Session, data: dict, destination_id: int | None) -> None:
         )
     )
     if clash is not None:
-        raise ValueError("A destination with this name already exists.")
+        raise FieldError("A destination with this name already exists.", "name")
     if data["protocol"] not in PROTOCOLS:
-        raise ValueError("Unknown protocol.")
+        raise FieldError("Unknown protocol.", "protocol")
     if data["protocol"] == "ftps" and data["ftps_mode"] not in {"explicit", "implicit"}:
-        raise ValueError("Unknown FTPS mode.")
+        raise FieldError("Unknown FTPS mode.", "ftps_mode")
     if not data["host"]:
-        raise ValueError("Host is required.")
+        raise FieldError("Host is required.", "host")
     if not 1 <= data["port"] <= 65535:
-        raise ValueError("Port must be between 1 and 65535.")
+        raise FieldError("Port must be between 1 and 65535.", "port")
     if data["auth_type"] not in {"password", "key"}:
-        raise ValueError("Unknown authentication type.")
+        raise FieldError("Unknown authentication type.", "auth_type")
     if data["protocol"] == "ftps" and data["auth_type"] != "password":
-        raise ValueError("FTPS supports password authentication only.")
+        raise FieldError("FTPS supports password authentication only.", "auth_type")
     if data["protocol"] in {"sftp", "scp"} and data["auth_type"] == "key":
         if not data["private_key"] and not data["has_private_key"]:
-            raise ValueError("A private key is required for key authentication.")
+            raise FieldError("A private key is required for key authentication.", "private_key")
     if not data["base_dir"].startswith("/"):
-        raise ValueError("Base directory must be an absolute remote path.")
+        raise FieldError("Base directory must be an absolute remote path.", "base_dir")
     if ".." in data["base_dir"].replace("\\", "/").split("/"):
-        raise ValueError("Base directory must not contain '..'.")
+        raise FieldError("Base directory must not contain '..'.", "base_dir")
     if data["upload_mode"] not in UPLOAD_MODES:
-        raise ValueError("Unknown upload mode.")
+        raise FieldError("Unknown upload mode.", "upload_mode")
     if data["upload_mode"] == "interval" and data["upload_interval_seconds"] < 10:
-        raise ValueError("Upload interval must be at least 0.17 minutes (10 seconds).")
+        raise FieldError(
+            "Upload interval must be at least 0.17 minutes (10 seconds).",
+            "upload_interval_minutes",
+        )
     if not 1 <= data["max_batch_size"] <= 500:
-        raise ValueError("Batch size must be between 1 and 500.")
+        raise FieldError("Batch size must be between 1 and 500.", "max_batch_size")
     if not 1 <= data["max_attempts"] <= 100:
-        raise ValueError("Max attempts must be between 1 and 100.")
+        raise FieldError("Max attempts must be between 1 and 100.", "max_attempts")
     if not 0 <= data["max_age_hours"] <= 8760:
-        raise ValueError("Max age must be between 0 and 8760 hours.")
+        raise FieldError("Max age must be between 0 and 8760 hours.", "max_age_hours")
     if not 1 <= data["failure_threshold"] <= 100:
-        raise ValueError("Failure threshold must be between 1 and 100.")
+        raise FieldError("Failure threshold must be between 1 and 100.", "failure_threshold")
+    _check_secret_target(db, data, destination_id)
+
+
+def _check_secret_target(db: Session, data: dict, destination_id: int | None) -> None:
+    """Stored credentials must not silently follow a changed server.
+
+    Otherwise a (stolen) session could point the destination at another host
+    and receive the stored password or key with the next upload or test.
+    """
+    if destination_id is None:
+        return
+    destination = db.get(Destination, destination_id)
+    if destination is None:
+        return
+    before = (destination.protocol, destination.host.strip().lower(), int(destination.port))
+    after = (data["protocol"], data["host"].strip().lower(), int(data["port"]))
+    if before == after:
+        return
+    if (
+        data["auth_type"] == "password"
+        and destination.password_enc
+        and not data["password"]
+        and not data["clear_password"]
+    ):
+        raise FieldError(
+            "The server, port or protocol changed: enter the password again "
+            "(or remove the stored one).",
+            "password",
+        )
+    if (
+        data["auth_type"] == "key"
+        and destination.private_key_enc
+        and not data["private_key"]
+        and not data["clear_key"]
+    ):
+        raise FieldError(
+            "The server, port or protocol changed: paste the private key again "
+            "(or remove the stored one).",
+            "private_key",
+        )
 
 
 def _apply(destination: Destination, data: dict) -> None:
@@ -246,10 +291,20 @@ async def _run_destination_test(destination: Destination, db: Session) -> str:
     settings = get_settings()
     runtime = runtime_from_destination(destination, settings)
     payload = make_placeholder("connection test", localize(utcnow(), settings.zone))
+    destination_id = destination.id
+    # No transaction is open while the network test runs.
+    db.commit()
     fingerprint = await asyncio.to_thread(test_remote, runtime, payload)
     if fingerprint and fingerprint != destination.host_key_fingerprint:
-        destination.host_key_fingerprint = fingerprint
+        # Only pin when nothing is pinned yet; never overwrite a key that an
+        # upload worker pinned concurrently.
+        db.execute(
+            update(Destination)
+            .where(Destination.id == destination_id, Destination.host_key_fingerprint.is_(None))
+            .values(host_key_fingerprint=fingerprint)
+        )
         db.commit()
+        db.refresh(destination)
     extra = f" Pinned host key: {fingerprint}." if fingerprint else ""
     return f"Connection to '{destination.name}' succeeded.{extra}"
 
@@ -257,7 +312,21 @@ async def _run_destination_test(destination: Destination, db: Session) -> str:
 @router.get("/destinations", response_class=HTMLResponse, name="destinations")
 async def destinations_view(request: Request, db: Session = Depends(get_db)):
     destinations = db.scalars(select(Destination).order_by(Destination.name)).all()
-    return render(request, "destinations.html", destinations=destinations)
+    return render(request, "destinations.html", destinations=destinations, usage=_camera_usage(db))
+
+
+def _camera_usage(db: Session) -> dict[int, list[str]]:
+    """Camera names per destination (enabled links only)."""
+    usage: dict[int, list[str]] = {}
+    rows = db.execute(
+        select(CameraDestination.destination_id, Camera.name)
+        .join(Camera, CameraDestination.camera_id == Camera.id)
+        .where(CameraDestination.enabled.is_(True))
+        .order_by(Camera.name)
+    ).all()
+    for destination_id, name in rows:
+        usage.setdefault(destination_id, []).append(name)
+    return usage
 
 
 @router.get("/destinations/new", response_class=HTMLResponse, name="destination_new")
@@ -278,7 +347,11 @@ async def destination_create(request: Request, db: Session = Depends(get_db)):
         _apply(destination, data)
         db.commit()
         sync_destination(destination.id, destination.enabled)
-        flash(request, f"Destination '{destination.name}' created.")
+        flash(
+            request,
+            f"Destination '{destination.name}' created. To upload images, open a camera and "
+            "tick this destination under “Where images are uploaded”.",
+        )
         if form.get("save_and_test") is not None:
             try:
                 flash(request, await _run_destination_test(destination, db))
@@ -287,12 +360,14 @@ async def destination_create(request: Request, db: Session = Depends(get_db)):
             return redirect_to(request, f"/destinations/{destination.id}/edit")
         return redirect_to(request, "/destinations")
     except ValueError as exc:
+        db.rollback()
         return render(
             request,
             "destination_form.html",
             form=data,
             destination=None,
-            error=str(exc),
+            error=_error_text(exc, data),
+            error_field=getattr(exc, "field", None),
             status_code=400,
         )
 
@@ -310,6 +385,7 @@ async def destination_edit(destination_id: int, request: Request, db: Session = 
         form=_form_from_destination(destination),
         destination=destination,
         transfers=_recent_transfers(db, destination.id),
+        usage=_camera_usage(db).get(destination.id, []),
     )
 
 
@@ -339,15 +415,26 @@ async def destination_update(destination_id: int, request: Request, db: Session 
             return redirect_to(request, f"/destinations/{destination.id}/edit")
         return redirect_to(request, "/destinations")
     except ValueError as exc:
+        db.rollback()
+        destination = db.get(Destination, destination_id)
         return render(
             request,
             "destination_form.html",
             form=data,
             destination=destination,
-            transfers=_recent_transfers(db, destination.id),
-            error=str(exc),
+            transfers=_recent_transfers(db, destination_id),
+            usage=_camera_usage(db).get(destination_id, []),
+            error=_error_text(exc, data),
+            error_field=getattr(exc, "field", None),
             status_code=400,
         )
+
+
+def _error_text(exc: ValueError, data: dict) -> str:
+    message = str(exc)
+    if data.get("password") or data.get("private_key") or data.get("key_passphrase"):
+        message += " Passwords and keys are not kept: enter them again."
+    return message
 
 
 @router.post("/destinations/{destination_id}/delete", name="destination_delete")
@@ -357,6 +444,20 @@ async def destination_delete(destination_id: int, request: Request, db: Session 
     destination = db.get(Destination, destination_id)
     if destination is None:
         raise HTTPException(404, "Destination not found")
+    used_by = _camera_usage(db).get(destination.id, [])
+    confirm = confirmation_page(
+        request,
+        form,
+        title=f"Delete destination '{destination.name}'?",
+        message=(
+            (f"Cameras using it: {', '.join(used_by)}. " if used_by else "")
+            + "Queued uploads to this destination are removed."
+        ),
+        button="Delete destination",
+        cancel="/destinations",
+    )
+    if confirm is not None:
+        return confirm
     name = destination.name
     sync_destination(destination.id, False)
     db.delete(destination)
@@ -388,6 +489,18 @@ async def destination_reset_host_key(
     destination = db.get(Destination, destination_id)
     if destination is None:
         raise HTTPException(404, "Destination not found")
+    confirm = confirmation_page(
+        request,
+        form,
+        title="Reset the pinned SSH host key?",
+        message="Only do this if the server's key legitimately changed. "
+        "The next connection pins whatever key the server presents.",
+        button="Reset host key",
+        cancel=f"/destinations/{destination.id}/edit",
+        danger=False,
+    )
+    if confirm is not None:
+        return confirm
     destination.host_key_fingerprint = None
     db.commit()
     flash(request, "Pinned SSH host key cleared. The next connection will pin a new key.", "warn")

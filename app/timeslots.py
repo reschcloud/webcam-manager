@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import posixpath
-from datetime import UTC, date, datetime, time
+from datetime import UTC, date, datetime, time, timedelta
 from pathlib import PurePosixPath
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -30,13 +30,48 @@ def is_active(camera: Any, now_utc: datetime, zone: ZoneInfo) -> bool:
     return local >= start or local < end
 
 
-def slot_for(now_utc: datetime, interval_seconds: int, offset_seconds: int = 0) -> datetime:
+DAY_SECONDS = 86400
+
+
+def aligned_to_local_day(interval_seconds: int) -> bool:
+    """Hourly-or-longer intervals that divide a day follow the local wall clock.
+
+    "Every 24 h at 12:00" must stay at 12:00 local time across DST changes;
+    shorter intervals keep a fixed UTC rhythm.
+    """
+    interval = int(interval_seconds)
+    return interval >= 3600 and DAY_SECONDS % interval == 0
+
+
+def slot_for(
+    now_utc: datetime,
+    interval_seconds: int,
+    offset_seconds: int = 0,
+    zone: ZoneInfo | None = None,
+) -> datetime:
     """Wall-clock aligned slot in naive UTC."""
     interval = max(10, int(interval_seconds))
     offset = int(offset_seconds) % interval
+    if zone is not None and aligned_to_local_day(interval):
+        return _local_day_slot(now_utc, interval, offset, zone)
     epoch = int(now_utc.replace(tzinfo=UTC).timestamp())
     slot = ((epoch - offset) // interval) * interval + offset
     return datetime.fromtimestamp(slot, tz=UTC).replace(tzinfo=None)
+
+
+def _local_day_slot(now_utc: datetime, interval: int, offset: int, zone: ZoneInfo) -> datetime:
+    local = now_utc.replace(tzinfo=UTC).astimezone(zone)
+    wall = local.replace(tzinfo=None)
+    midnight = wall.replace(hour=0, minute=0, second=0, microsecond=0)
+    elapsed = int((wall - midnight).total_seconds())
+    index = (elapsed - offset) // interval
+    slot_wall = midnight + timedelta(seconds=index * interval + offset)
+    slot_utc = slot_wall.replace(tzinfo=zone).astimezone(UTC).replace(tzinfo=None)
+    if slot_utc > now_utc:
+        # Wall-clock time inside a DST gap/overlap mapped past "now": step back.
+        slot_wall -= timedelta(seconds=interval)
+        slot_utc = slot_wall.replace(tzinfo=zone).astimezone(UTC).replace(tzinfo=None)
+    return slot_utc
 
 
 def localize(slot_utc: datetime, zone: ZoneInfo) -> datetime:

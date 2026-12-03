@@ -7,9 +7,11 @@ import smtplib
 import ssl
 import time
 from dataclasses import dataclass
+from datetime import timedelta
 from email.message import EmailMessage
 
 import httpx
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from . import appsettings
@@ -28,6 +30,9 @@ TOGGLES = {
     "destination_offline": "notify_destination_offline",
     "destination_recovery": "notify_destination_recovery",
     "fallback_failed": "notify_fallback_failed",
+    "uploads_expired": "notify_uploads_expired",
+    "disk_low": "notify_disk_low",
+    "disk_recovery": "notify_disk_low",
 }
 
 
@@ -149,6 +154,9 @@ def _subject(event: Event) -> str:
         "destination_offline": "Upload destination offline",
         "destination_recovery": "Upload destination recovered",
         "fallback_failed": "Fallback upload failed",
+        "uploads_expired": "Uploads given up",
+        "disk_low": "Data disk almost full",
+        "disk_recovery": "Data disk has free space again",
         "notification_failed": "Notification delivery failed",
         "error": "Webcam Manager error",
     }
@@ -186,11 +194,28 @@ def deliver(config: NotificationConfig, subject: str, body: str) -> list[str]:
     return errors
 
 
-async def notify_event(event_id: int) -> bool:
+MAX_NOTIFY_ATTEMPTS = 5
+RETRY_MIN_AGE = timedelta(minutes=2)
+RETRY_MAX_AGE = timedelta(hours=24)
+
+_in_flight: set[int] = set()
+_dispatch_tasks: set[asyncio.Task] = set()
+
+
+def _mark_notified(event_id: int) -> None:
+    with SessionLocal() as db:
+        event = db.get(Event, event_id)
+        if event is not None and not event.notified:
+            event.notified = True
+            db.commit()
+
+
+def _prepare(event_id: int) -> tuple[NotificationConfig, str, str] | None:
+    """Load what a delivery needs; return None when nothing has to be sent."""
     with SessionLocal() as db:
         event = db.get(Event, event_id)
         if event is None or event.notified:
-            return True
+            return None
         toggle = TOGGLES.get(event.kind)
         muted = False
         if event.camera_id:
@@ -199,36 +224,117 @@ async def notify_event(event_id: int) -> bool:
         if toggle is None or not appsettings.get_bool(db, toggle, True) or muted:
             event.notified = True
             db.commit()
-            return True
+            return None
         config = load_config(db, _settings())
+        if not config.smtp_enabled and not config.telegram_enabled:
+            event.notified = True
+            db.commit()
+            return None
+        event.notify_attempts = (event.notify_attempts or 0) + 1
         subject = _subject(event)
         body = _body(event)
+        db.commit()
+    return config, subject, body
 
-    if not config.smtp_enabled and not config.telegram_enabled:
-        with SessionLocal() as db:
-            event = db.get(Event, event_id)
-            if event is not None:
-                event.notified = True
-                db.commit()
-        return True
 
-    errors = await asyncio.to_thread(deliver, config, subject, body)
+def _record_delivery(event_id: int, errors: list[str]) -> None:
     with SessionLocal() as db:
         event = db.get(Event, event_id)
-        if event is not None:
-            event.notified = not errors
-            if errors:
-                db.add(
-                    Event(
-                        kind="notification_failed",
-                        camera_id=event.camera_id,
-                        destination_id=event.destination_id,
-                        message="; ".join(errors),
-                        notified=True,
-                    )
+        if event is None:
+            return
+        event.notified = not errors
+        # Report a delivery problem once per event; later retries stay quiet.
+        if errors and (event.notify_attempts or 0) <= 1:
+            db.add(
+                Event(
+                    kind="notification_failed",
+                    camera_id=event.camera_id,
+                    destination_id=event.destination_id,
+                    message="; ".join(errors),
+                    notified=True,
                 )
-            db.commit()
-    return not errors
+            )
+        db.commit()
+
+
+async def notify_event(event_id: int) -> bool:
+    if event_id in _in_flight:
+        return True
+    _in_flight.add(event_id)
+    try:
+        prepared = await asyncio.to_thread(_prepare, event_id)
+        if prepared is None:
+            return True
+        config, subject, body = prepared
+        errors = await asyncio.to_thread(deliver, config, subject, body)
+        await asyncio.to_thread(_record_delivery, event_id, errors)
+        return not errors
+    finally:
+        _in_flight.discard(event_id)
+
+
+async def _notify_many(event_ids: list[int]) -> None:
+    for event_id in event_ids:
+        try:
+            await notify_event(event_id)
+        except Exception:
+            log.exception("notification for event %s failed", event_id)
+
+
+def dispatch(event_ids: list[int], *, muted: bool = False) -> None:
+    """Send notifications in the background so captures and uploads never wait.
+
+    Without a running event loop (sync callers, tests) this is a no-op; the
+    periodic retry job picks the events up later.
+    """
+    if not event_ids:
+        return
+    if muted:
+        for event_id in event_ids:
+            _mark_notified(event_id)
+        return
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        return
+    task = loop.create_task(_notify_many(list(event_ids)))
+    _dispatch_tasks.add(task)
+    task.add_done_callback(_dispatch_tasks.discard)
+
+
+def _pending_event_ids() -> list[int]:
+    now = utcnow()
+    with SessionLocal() as db:
+        return list(
+            db.scalars(
+                select(Event.id)
+                .where(
+                    Event.notified.is_(False),
+                    Event.notify_attempts < MAX_NOTIFY_ATTEMPTS,
+                    Event.created_at < now - RETRY_MIN_AGE,
+                    Event.created_at > now - RETRY_MAX_AGE,
+                )
+                .order_by(Event.created_at)
+                .limit(50)
+            ).all()
+        )
+
+
+async def retry_pending_notifications() -> None:
+    """Re-send events whose earlier delivery failed (e.g. mail server down)."""
+    event_ids = await asyncio.to_thread(_pending_event_ids)
+    await _notify_many(event_ids)
+
+
+async def stop_dispatch(timeout: float = 5.0) -> None:
+    tasks = list(_dispatch_tasks)
+    if not tasks:
+        return
+    _done, pending = await asyncio.wait(tasks, timeout=timeout)
+    for task in pending:
+        task.cancel()
+    if pending:
+        await asyncio.gather(*pending, return_exceptions=True)
 
 
 def _settings() -> Settings:

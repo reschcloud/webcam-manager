@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import getpass
+import os
 import sys
 
 from .config import get_settings
@@ -18,14 +19,39 @@ def _hash_password() -> None:
     print(hash_password(password))
 
 
+MIN_KEY_LENGTH = 32
+
+
+def _read_new_key(args) -> str:
+    """Prefer stdin/env/prompt: a command-line key leaks into ps and shell history."""
+    if args.new_key:
+        print(
+            "warning: --new-key is visible in the process list and shell history; "
+            "prefer WCM_NEW_SECRET_KEY, --stdin or the prompt.",
+            file=sys.stderr,
+        )
+        return args.new_key
+    if args.stdin:
+        return sys.stdin.readline().strip()
+    from_env = os.environ.get("WCM_NEW_SECRET_KEY", "")
+    if from_env:
+        return from_env
+    first = getpass.getpass("New secret key: ")
+    if getpass.getpass("Repeat the new secret key: ") != first:
+        raise SystemExit("The keys do not match.")
+    return first
+
+
 def _rotate_key() -> None:
     parser = argparse.ArgumentParser(prog="rotate-key")
-    parser.add_argument("--new-key", required=True)
+    parser.add_argument("--new-key", help="discouraged: visible in the process list")
+    parser.add_argument("--stdin", action="store_true", help="read the new key from stdin")
     args = parser.parse_args()
     settings = get_settings()
-    new_key = args.new_key
-    if len(new_key) < 16:
-        raise SystemExit("The new key must be at least 16 characters.")
+    new_key = _read_new_key(args)
+    # Same rule as startup: a shorter key would make the app refuse to start.
+    if len(new_key) < MIN_KEY_LENGTH:
+        raise SystemExit(f"The new key must be at least {MIN_KEY_LENGTH} characters.")
     with SessionLocal() as db:
         for camera in db.query(Camera).all():
             for field in ("password_enc", "token_enc"):

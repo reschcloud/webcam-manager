@@ -10,6 +10,18 @@ services:
       - ./data:/data
       - ./certs:/certs
     stop_grace_period: 30s
+    # The entrypoint needs root only to fix ownership and create the
+    # self-signed certificate, then drops to WCM_PUID via setpriv.
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
+      - SETUID
+      - SETGID
     logging:
       driver: json-file
       options:

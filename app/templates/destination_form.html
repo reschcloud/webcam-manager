@@ -8,24 +8,27 @@
 
 {% if destination %}
 {% set state = destination_state(destination) %}
-<div class="flash {{ state.flash }}">
+<div class="flash {{ state.flash or ('warn' if destination.last_error else '') }}">
   State: {{ state.label }}
   · failures: {{ destination.consecutive_failures }}
+  · used by: {% if usage %}{{ usage|join(', ') }}{% else %}no camera yet (enable it in a camera's “Where images are uploaded” section){% endif %}
   {% if destination.last_error %}<br>Last error: {{ destination.last_error }}{% endif %}
 </div>
 {% endif %}
 
-<form method="post" action="{{ root }}/destinations/{% if form.id %}{{ form.id }}/edit{% else %}new{% endif %}">
+<form method="post" id="destination_form"
+      {% if error_field %}data-error-field="{{ error_field }}"{% endif %}
+      action="{{ root }}/destinations/{% if form.id %}{{ form.id }}/edit{% else %}new{% endif %}">
   <input type="hidden" name="_csrf" value="{{ csrf }}">
 
   <section class="card">
     <h2>Server</h2>
     <div class="grid two">
       <label>Name
-        <input name="name" value="{{ form.name }}" required maxlength="120">
+        <input name="name" value="{{ form.name }}" required maxlength="120" {% if not destination and not error %}autofocus{% endif %}>
       </label>
       <label>Enabled
-        <span class="check"><input type="checkbox" name="enabled" {% if form.enabled %}checked{% endif %}> upload to this destination</span>
+        <span class="check"><input type="checkbox" name="enabled" {% if form.enabled %}checked{% endif %}> Upload to this destination</span>
       </label>
     </div>
     <div class="grid three">
@@ -72,7 +75,7 @@
                placeholder="{{ 'leave blank to keep current' if form.has_password else '' }}">
       </label>
       {% if form.has_password %}
-        <label class="check"><input type="checkbox" name="clear_password"> clear stored password</label>
+        <label class="check"><input type="checkbox" name="clear_password"> Remove stored password</label>
       {% endif %}
     </div>
 
@@ -85,47 +88,47 @@
         <input type="password" name="key_passphrase" autocomplete="new-password">
       </label>
       {% if form.has_private_key %}
-        <label class="check"><input type="checkbox" name="clear_key"> clear stored private key and passphrase</label>
+        <label class="check"><input type="checkbox" name="clear_key"> Remove stored private key and passphrase</label>
       {% endif %}
     </div>
   </section>
 
   <section class="card">
     <h2>Security and transfer</h2>
-    <div class="grid two">
+    <div class="grid two" data-only-protocol="ftps">
       <label class="check"><input type="checkbox" name="verify_tls" {% if form.verify_tls %}checked{% endif %}>
-        verify FTPS TLS certificate</label>
-      <label class="check"><input type="checkbox" name="strict_host_key" {% if form.strict_host_key %}checked{% endif %}>
-        strict SSH host key check (pin on first use; honor known_hosts)</label>
-    </div>
-    <p class="field-help">
-      New SSH hosts are pinned on first use. If the host already exists in
-      <code>WCM_KNOWN_HOSTS</code>, that key is enforced. Later key changes are rejected
-      until you reset the pinned host key.
-    </p>
-    <div class="grid two">
+        Verify the FTPS TLS certificate</label>
       <label class="check"><input type="checkbox" name="passive" {% if form.passive %}checked{% endif %}>
         FTPS passive mode</label>
-      <label class="check"><input type="checkbox" name="atomic_upload" {% if form.atomic_upload %}checked{% endif %}>
-        atomic upload (temp file + rename)</label>
     </div>
-    {% if form.host_key_fingerprint %}
-      <p class="hint">Pinned SSH host key: <code>{{ form.host_key_fingerprint }}</code></p>
-    {% else %}
-      <p class="hint">No SSH host key pinned yet. The first successful connection pins the server key (TOFU).</p>
-    {% endif %}
+    <div data-only-protocol="sftp scp">
+      <label class="check"><input type="checkbox" name="strict_host_key" {% if form.strict_host_key %}checked{% endif %}>
+        Strict SSH host key check (pin on first use; honor known_hosts)</label>
+      <p class="field-help">
+        New SSH hosts are pinned on first use. If the host already exists in
+        <code>WCM_KNOWN_HOSTS</code>, that key is enforced. Later key changes are rejected
+        until you reset the pinned host key.
+      </p>
+      {% if form.host_key_fingerprint %}
+        <p class="hint">Pinned SSH host key: <code>{{ form.host_key_fingerprint }}</code></p>
+      {% else %}
+        <p class="hint">No SSH host key pinned yet. The first successful connection pins the server key (TOFU).</p>
+      {% endif %}
+    </div>
+    <label class="check"><input type="checkbox" name="atomic_upload" {% if form.atomic_upload %}checked{% endif %}>
+      Atomic upload (temporary file, then rename)</label>
   </section>
 
   <section class="card">
     <h2>Uploads and retries</h2>
     <div class="grid three">
       <label>Upload mode
-        <select name="upload_mode">
+        <select name="upload_mode" id="dest_upload_mode">
           <option value="immediate" {% if form.upload_mode == 'immediate' %}selected{% endif %}>Immediate (debounced)</option>
           <option value="interval" {% if form.upload_mode == 'interval' %}selected{% endif %}>Fixed interval</option>
         </select>
       </label>
-      <label>Upload interval (minutes)
+      <label id="dest-interval-wrap">Upload interval (minutes)
         <input type="number" name="upload_interval_minutes" min="0.17" step="any" value="{{ form.upload_interval_seconds|minutes }}">
       </label>
       <label>Batch size
@@ -145,11 +148,16 @@
     </div>
     <p class="field-help">Minimum upload interval is 10 seconds. Immediate batches images from the same capture slot over one connection; fixed interval only uploads on a timer.</p>
     <p class="field-help">Backoff: 30 s, 2 min, 10 min, 30 min, then hourly. For a fixed "latest" filename only the newest queued version is uploaded.</p>
+    <p class="field-help">
+      Max attempts counts failed uploads of a file after the connection was made. While the
+      server cannot be reached at all, queued uploads wait until they are older than the
+      "keep pending uploads" age.
+    </p>
   </section>
 
   <div class="form-actions">
-    <button class="btn primary" type="submit">Save destination</button>
-    <button class="btn" type="submit" name="save_and_test" value="1">Save and test</button>
+    <button class="btn primary" type="submit" data-busy-label="Saving…">Save destination</button>
+    <button class="btn" type="submit" name="save_and_test" value="1" data-busy-label="Testing…">Save and test</button>
     <a class="btn" href="{{ root }}/destinations">Cancel</a>
   </div>
 </form>
@@ -167,6 +175,7 @@
       <form method="post" action="{{ root }}/destinations/{{ destination.id }}/reset-host-key"
             data-confirm="Clear the pinned SSH host key? Only do this if the server key legitimately changed.">
         <input type="hidden" name="_csrf" value="{{ csrf }}">
+        <input type="hidden" name="confirmed" value="">
         <button class="btn warn" type="submit">Reset pinned host key</button>
       </form>
     {% endif %}
@@ -177,7 +186,8 @@
   <h2>Recent transfers</h2>
   <div class="table-wrap">
     <table>
-      <thead><tr><th>Time</th><th>Camera</th><th>Kind</th><th>Status</th><th>Path</th><th>Duration</th><th>Error</th></tr></thead>
+      <caption class="sr-only">The 20 most recent transfers to this destination</caption>
+      <thead><tr><th scope="col">Time</th><th scope="col">Camera</th><th scope="col">Kind</th><th scope="col">Status</th><th scope="col">Path</th><th scope="col">Duration</th><th scope="col">Error</th></tr></thead>
       <tbody>
       {% for transfer, snapshot, camera in transfers %}
         <tr>

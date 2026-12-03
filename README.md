@@ -221,7 +221,9 @@ can retry it; retention eventually removes them.
 
 Configure SMTP (STARTTLS, SSL/TLS or plain) and/or Telegram in **Settings**. Each
 trigger can be toggled: camera offline/recovery/stale, destination
-offline/recovery, and permanently failed fallback uploads. Notifications are sent only
+offline/recovery, permanently failed fallback uploads, uploads that are given up,
+and a nearly full data disk. Failed deliveries are retried every 5 minutes for up to
+24 hours. Notifications are sent only
 on state transitions. Muted cameras still detect outages but do not notify. Use the
 test buttons to verify delivery.
 
@@ -317,6 +319,13 @@ is healthy. Rollback fetches the previous image first, then restores the databas
 payloads and `.env`. Expect update downtime proportional to the size of `data/`; for
 very large caches, clean old snapshots first.
 
+Recovery points are written to `recovery/update-<timestamp>/` next to `.env` (mode
+`0700`), outside the container-writable `data/` volume, so a compromised container
+cannot plant a "backup" that a later rollback would execute on the host. Older
+recovery points under `data/backups/` are still accepted, but strictly validated and
+without restoring their `.env` copy. Remove old `recovery/` entries when they are no
+longer needed.
+
 ### Container images and local builds
 
 The default `docker-compose.yml` pulls `ghcr.io/reschcloud/webcam-manager:<version>`.
@@ -400,8 +409,10 @@ docker compose -f docker-compose.test.yml down
 Key rotation:
 
 ```bash
-# run inside the container or with the same WCM_* environment
-python -m app.cli rotate-key --new-key '<new random key>'
+# run inside the container or with the same WCM_* environment; the new key
+# (at least 32 characters) is read from a prompt, or from stdin with --stdin
+python -m app.cli rotate-key
+# non-interactive: printf '%s\n' "$NEW_KEY" | python -m app.cli rotate-key --stdin
 # then set WCM_SECRET_KEY to the new value and remove WCM_SECRET_KEY_PREVIOUS
 ```
 

@@ -14,7 +14,8 @@
         <th scope="col">Destination</th>
         <th scope="col" class="col-optional">Protocol</th>
         <th scope="col">Status</th>
-        <th scope="col" class="col-optional">Uploads</th>
+        <th scope="col" class="col-optional">Used by</th>
+        <th scope="col" class="col-optional">Upload mode</th>
         <th scope="col" class="col-optional">Last success</th>
         <th scope="col">Actions</th>
       </tr>
@@ -33,6 +34,10 @@
         {% set state = destination_state(destination) %}
         <td><span class="badge {{ state.tone }}">{{ state.label }}</span></td>
         <td class="col-optional">
+          {% set used = usage.get(destination.id, []) %}
+          {% if used %}{{ used|join(', ') }}{% else %}<span class="muted">no camera</span>{% endif %}
+        </td>
+        <td class="col-optional">
           {% if destination.upload_mode == 'interval' %}every {{ destination.upload_interval_seconds|minutes }} min{% else %}immediate{% endif %}
         </td>
         <td class="col-optional">{{ destination.last_success_at|dt }}</td>
@@ -43,14 +48,16 @@
             <form method="post" action="{{ root }}/destinations/{{ destination.id }}/test">
               <input type="hidden" name="_csrf" value="{{ csrf }}">
               <button class="btn small" type="submit"
+                      data-busy-label="Testing…"
                       aria-label="Test connection to {{ destination.name }}">Test connection</button>
             </form>
             <details class="row-menu">
               <summary class="btn small ghost" aria-label="More actions for {{ destination.name }}">More</summary>
               <div class="row-menu-panel">
                 <form method="post" action="{{ root }}/destinations/{{ destination.id }}/delete"
-                      data-confirm="Delete destination '{{ destination.name }}'? Queued transfers are removed.">
+                      data-confirm="Delete destination '{{ destination.name }}'?{% if usage.get(destination.id) %} Used by: {{ usage[destination.id]|join(', ') }}.{% endif %} Queued transfers are removed.">
                   <input type="hidden" name="_csrf" value="{{ csrf }}">
+                  <input type="hidden" name="confirmed" value="">
                   <button class="btn small danger" type="submit">Delete</button>
                 </form>
               </div>
@@ -59,7 +66,11 @@
         </td>
       </tr>
     {% else %}
-      <tr><td colspan="6" class="muted">No destinations configured yet.</td></tr>
+      <tr><td colspan="7" class="muted">
+        No destinations yet. A destination is an FTPS, SFTP or SCP server that receives
+        the images. <a href="{{ root }}/destinations/new">Add one</a> when you want uploads;
+        cameras also work without.
+      </td></tr>
     {% endfor %}
     </tbody>
   </table>

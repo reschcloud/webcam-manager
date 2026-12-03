@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import time
 from dataclasses import dataclass
 from typing import Any
@@ -97,7 +98,26 @@ async def fetch_snapshot(
     settings: Settings,
     transport: httpx.AsyncBaseTransport | None = None,
 ) -> FetchResult:
+    """Fetch one image; the timeout bounds the whole request, not each read."""
     started = time.perf_counter()
+    limit = max(1, runtime.timeout_seconds)
+    try:
+        async with asyncio.timeout(limit):
+            return await _fetch(runtime, settings, transport, started)
+    except TimeoutError:
+        return FetchResult(
+            False,
+            error=f"camera did not deliver an image within {limit}s",
+            duration_ms=_elapsed(started),
+        )
+
+
+async def _fetch(
+    runtime: CameraRuntime,
+    settings: Settings,
+    transport: httpx.AsyncBaseTransport | None,
+    started: float,
+) -> FetchResult:
     try:
         kwargs = auth_kwargs(runtime, settings)
         timeout = httpx.Timeout(max(1, runtime.timeout_seconds))
@@ -201,9 +221,29 @@ async def fetch_snapshot(
     except (httpx.HTTPError, httpx.InvalidURL, ValueError) as exc:
         return FetchResult(
             False,
-            error=redact_text(f"{type(exc).__name__}: {exc}"),
+            error=redact_text(describe_fetch_error(exc)),
             duration_ms=_elapsed(started),
         )
+
+
+def describe_fetch_error(exc: Exception) -> str:
+    """Readable error text for the UI and notifications."""
+    detail = str(exc).strip()
+    if isinstance(exc, httpx.ConnectTimeout):
+        message = "connection timed out (camera unreachable?)"
+    elif isinstance(exc, httpx.TimeoutException):
+        message = "camera stopped responding before the image was complete"
+    elif isinstance(exc, httpx.ConnectError):
+        message = "could not connect to the camera"
+    elif isinstance(exc, httpx.RemoteProtocolError):
+        message = "camera sent an invalid HTTP response"
+    elif isinstance(exc, (httpx.InvalidURL, httpx.UnsupportedProtocol)):
+        message = "invalid camera URL"
+    elif isinstance(exc, ValueError):
+        return detail or "invalid camera settings"
+    else:
+        message = "request failed"
+    return f"{message}: {detail}" if detail else message
 
 
 def _elapsed(started: float) -> int:

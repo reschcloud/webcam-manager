@@ -209,6 +209,24 @@ def reschedule_transfer(db: Session, transfer: Transfer, destination: Destinatio
     transfer.next_attempt_at = now + timedelta(seconds=backoff_seconds(transfer.attempts))
 
 
+def defer_transfer(transfer: Transfer, destination: Destination, now, failures: int) -> None:
+    """Return a claimed transfer that could not be attempted (connection failed).
+
+    The claim's attempt is refunded, so an outage only gives up on uploads via
+    ``max_age_hours``; the delay follows the destination's failure streak.
+    """
+    transfer.claimed_at = None
+    transfer.attempts = max(0, transfer.attempts - 1)
+    if destination.max_age_hours > 0:
+        anchor = transfer.age_anchor or transfer.created_at
+        if now - anchor > timedelta(hours=destination.max_age_hours):
+            transfer.status = "expired"
+            transfer.finished_at = now
+            return
+    transfer.status = "pending"
+    transfer.next_attempt_at = now + timedelta(seconds=backoff_seconds(max(1, failures)))
+
+
 def reset_in_progress(db: Session) -> None:
     now = utcnow()
     db.query(Transfer).filter(Transfer.status == "in_progress").update(

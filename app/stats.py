@@ -170,6 +170,7 @@ def dashboard(db: Session, settings: Settings) -> dict:
     transfer_failed = sum(row["failed"] for row in destination_rows)
     transfer_attempts = transfer_ok + transfer_failed
     queue = _queue_state(db)
+    disk = storage.disk_usage(settings)
 
     return {
         "cameras": camera_rows,
@@ -187,7 +188,8 @@ def dashboard(db: Session, settings: Settings) -> dict:
         "uploaded_bytes": sum(row["bytes"] for row in destination_rows),
         "events": db.scalars(select(Event).order_by(Event.created_at.desc()).limit(8)).all(),
         "queue": queue,
-        "disk": storage.disk_usage(settings),
+        "disk": disk,
+        "disk_low": disk["free"] < storage.disk_low_threshold(disk["total"]),
     }
 
 
@@ -200,4 +202,9 @@ def _queue_state(db: Session) -> dict:
         .order_by(Transfer.created_at)
         .limit(1)
     ).first()
-    return {"counts": counts, "backlog": pending, "oldest": oldest}
+    return {
+        "counts": counts,
+        "backlog": pending,
+        "failed": counts.get("failed", 0) + counts.get("expired", 0),
+        "oldest": oldest,
+    }

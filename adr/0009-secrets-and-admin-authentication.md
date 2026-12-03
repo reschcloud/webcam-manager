@@ -14,7 +14,8 @@ stored in SQLite. The GUI needs authentication without introducing a user databa
   one for session signing, one for secret encryption.
 - Encrypt secrets with Fernet. Decrypt during rotation with `MultiFernet`, using
   `WCM_SECRET_KEY_PREVIOUS` as an optional old key.
-- Provide `python -m app.cli rotate-key --new-key ...` to re-encrypt all stored secrets.
+- Provide `python -m app.cli rotate-key` (key from a prompt or `--stdin`, at least 32
+  characters) to re-encrypt all stored secrets.
 - Single admin account from `WCM_ADMIN_USER` plus `WCM_ADMIN_PASSWORD` or a preferred
   scrypt hash (`python -m app.cli hash-password`).
 - Session cookie signed with the derived session key, `HttpOnly`, `SameSite=Lax`,

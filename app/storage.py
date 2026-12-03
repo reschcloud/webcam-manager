@@ -8,7 +8,7 @@ import uuid
 from datetime import UTC, timedelta
 from pathlib import Path
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session
 
 from . import appsettings
@@ -55,10 +55,17 @@ def write_local_snapshot(
         _ACTIVE_PATHS.add(relative)
     try:
         path = safe_join(settings.snapshot_dir, relative)
-        path.parent.mkdir(parents=True, exist_ok=True)
         tmp = path.with_name(f".{path.name}.{uuid.uuid4().hex}.part")
-        tmp.write_bytes(data)
-        os.replace(tmp, path)
+        for attempt in range(3):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            try:
+                tmp.write_bytes(data)
+                os.replace(tmp, path)
+                break
+            except FileNotFoundError:
+                # Retention may remove an empty directory concurrently.
+                if attempt == 2:
+                    raise
     finally:
         with _PATH_LOCK:
             _ACTIVE_PATHS.discard(relative)
@@ -101,44 +108,45 @@ def delete_local_file(settings: Settings, path_str: str | None) -> None:
         log.warning("could not delete local snapshot %s", path)
 
 
+def disk_low_threshold(total: int) -> int:
+    """Free space below which the data disk counts as almost full."""
+    return max(500 * 1024 * 1024, total // 20)
+
+
 def disk_usage(settings: Settings) -> dict[str, int]:
     usage = shutil.disk_usage(settings.data_dir)
     return {"total": usage.total, "used": usage.used, "free": usage.free}
 
 
-def _has_pending_transfer(db: Session, snapshot_id: int) -> bool:
-    count = db.scalar(
-        select(func.count())
-        .select_from(Transfer)
-        .where(Transfer.snapshot_id == snapshot_id, Transfer.status.in_(PENDING_STATES))
+CLEANUP_CHUNK = 500
+
+
+def _transfer_exists(states: tuple[str, ...]):
+    return (
+        select(Transfer.id)
+        .where(Transfer.snapshot_id == Snapshot.id, Transfer.status.in_(states))
+        .exists()
     )
-    return bool(count)
 
 
-def _has_retryable_transfer(db: Session, snapshot_id: int) -> bool:
-    count = db.scalar(
-        select(func.count())
-        .select_from(Transfer)
-        .where(
-            Transfer.snapshot_id == snapshot_id,
-            Transfer.status.in_(RETRYABLE_STATES),
-        )
-    )
-    return bool(count)
+def cleanup(settings: Settings, db: Session, chunk_size: int = CLEANUP_CHUNK) -> dict[str, int]:
+    """Prune database rows in short transactions, then touch the filesystem.
 
-
-def cleanup(settings: Settings, db: Session) -> dict[str, int]:
-    """Prune database rows first, then touch the filesystem outside the lock."""
+    Every chunk is committed on its own so the SQLite writer lock is only held
+    for a fraction of a second; captures and upload workers can interleave.
+    """
     now = utcnow()
     removed_files = 0
     removed_rows = 0
     removed_events = 0
     files_to_delete: list[str] = []
+    chunk_size = max(1, chunk_size)
 
     snapshot_days = appsettings.get_int(db, "snapshot_retention_days", 30)
     event_days = appsettings.get_int(db, "event_retention_days", 90)
     stats_days = appsettings.get_int(db, "stats_retention_days", 400)
     quota_mb = appsettings.get_int(db, "cache_quota_mb", 0)
+    db.commit()
 
     if snapshot_days > 0:
         cutoff = now - timedelta(days=snapshot_days)
@@ -151,59 +159,73 @@ def cleanup(settings: Settings, db: Session) -> dict[str, int]:
                 Transfer.status.in_(("ok", "failed", "expired", "superseded")),
             )
         )
+        db.commit()
 
-        old_snapshots = db.scalars(
-            select(Snapshot).where(Snapshot.captured_at < cutoff).order_by(Snapshot.captured_at)
-        ).all()
-        for snapshot in old_snapshots:
-            if _has_pending_transfer(db, snapshot.id):
-                continue
-            if snapshot.local_path:
-                files_to_delete.append(snapshot.local_path)
-            db.delete(snapshot)
-            removed_rows += 1
+        while True:
+            rows = db.execute(
+                select(Snapshot.id, Snapshot.local_path)
+                .where(Snapshot.captured_at < cutoff, ~_transfer_exists(PENDING_STATES))
+                .order_by(Snapshot.captured_at, Snapshot.id)
+                .limit(chunk_size)
+            ).all()
+            if not rows:
+                break
+            ids = [row.id for row in rows]
+            files_to_delete.extend(row.local_path for row in rows if row.local_path)
+            db.execute(delete(Snapshot).where(Snapshot.id.in_(ids)))
+            db.commit()
+            removed_rows += len(ids)
+            if len(rows) < chunk_size:
+                break
 
     if event_days > 0:
         result = db.execute(
             delete(Event).where(Event.created_at < now - timedelta(days=event_days))
         )
         removed_events = int(getattr(result, "rowcount", 0) or 0)
+        db.commit()
 
     if stats_days > 0:
         cutoff = now - timedelta(days=stats_days)
         db.execute(delete(CameraStatHourly).where(CameraStatHourly.hour < cutoff))
         db.execute(delete(DestinationStatHourly).where(DestinationStatHourly.hour < cutoff))
+        db.commit()
 
     if quota_mb > 0:
         quota_bytes = quota_mb * 1024 * 1024
-        total = db.scalar(
-            select(func.coalesce(func.sum(Snapshot.size_bytes), 0)).where(
-                Snapshot.local_path.is_not(None)
+        total = float(
+            db.scalar(
+                select(func.coalesce(func.sum(Snapshot.size_bytes), 0)).where(
+                    Snapshot.local_path.is_not(None)
+                )
             )
+            or 0
         )
-        if float(total or 0) > quota_bytes:
-            candidates = db.scalars(
-                select(Snapshot)
-                .where(Snapshot.local_path.is_not(None))
-                .order_by(Snapshot.captured_at)
+        while total > quota_bytes:
+            # Pending, in-progress, failed and expired payloads are kept so
+            # uploads and manual retries still have their source file.
+            rows = db.execute(
+                select(Snapshot.id, Snapshot.local_path, Snapshot.size_bytes)
+                .where(Snapshot.local_path.is_not(None), ~_transfer_exists(RETRYABLE_STATES))
+                .order_by(Snapshot.captured_at, Snapshot.id)
+                .limit(chunk_size)
             ).all()
-            for snapshot in candidates:
-                if float(total or 0) <= quota_bytes:
+            chosen: list[int] = []
+            for row in rows:
+                if total <= quota_bytes:
                     break
-                # Pending, in-progress, failed and expired payloads are kept so
-                # uploads and manual retries still have their source file.
-                if _has_retryable_transfer(db, snapshot.id):
-                    continue
-                if snapshot.local_path:
-                    files_to_delete.append(snapshot.local_path)
-                    snapshot.local_path = None
-                    total = float(total or 0) - float(snapshot.size_bytes or 0)
+                chosen.append(row.id)
+                if row.local_path:
+                    files_to_delete.append(row.local_path)
+                total -= float(row.size_bytes or 0)
+            if not chosen:
+                break
+            db.execute(update(Snapshot).where(Snapshot.id.in_(chosen)).values(local_path=None))
+            db.commit()
 
-    # Commit before unlinking/scans so no SQLite writer lock is held during
-    # filesystem work. A crash leaves an orphan file, which the scan below
-    # removes later; it can never leave a pending row without its payload.
-    db.commit()
-
+    # Rows are committed before unlinking so no SQLite writer lock is held
+    # during filesystem work. A crash leaves an orphan file, which the scan
+    # below removes later; it can never leave a pending row without its payload.
     for relative in set(files_to_delete):
         path = local_file_path(settings, relative)
         if path is None:
@@ -221,12 +243,16 @@ def cleanup(settings: Settings, db: Session) -> dict[str, int]:
         referenced = set(
             db.scalars(select(Snapshot.local_path).where(Snapshot.local_path.is_not(None))).all()
         )
+        db.commit()
         for path in settings.snapshot_dir.rglob("*"):
             if not path.is_file():
                 continue
             relative = path.relative_to(settings.snapshot_dir).as_posix()
-            age = now - _naive_mtime(path)
             if relative in referenced:
+                continue
+            try:
+                age = now - _naive_mtime(path)
+            except OSError:
                 continue
             if path.name.endswith(".part") and age > timedelta(hours=1):
                 path.unlink(missing_ok=True)
@@ -234,11 +260,28 @@ def cleanup(settings: Settings, db: Session) -> dict[str, int]:
                 path.unlink(missing_ok=True)
                 removed_files += 1
 
+    _remove_empty_dirs(settings.snapshot_dir)
+
     return {
         "files": removed_files,
         "snapshots": removed_rows,
         "events": removed_events,
     }
+
+
+def _remove_empty_dirs(root: Path) -> None:
+    """Drop empty day/month directories left behind by retention."""
+    if not root.is_dir():
+        return
+    for directory in sorted(
+        (path for path in root.rglob("*") if path.is_dir()),
+        key=lambda path: len(path.parts),
+        reverse=True,
+    ):
+        try:
+            directory.rmdir()
+        except OSError:
+            continue
 
 
 def _naive_mtime(path: Path):

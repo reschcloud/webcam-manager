@@ -13,8 +13,37 @@
       </p>
     {% endif %}
   </div>
-  {% if camera %}<a class="btn ghost small" href="{{ root }}/cameras">Back</a>{% endif %}
+  {% if camera %}
+  <div class="actions">
+    <form method="post" action="{{ root }}/cameras/{{ camera.id }}/test" class="inline">
+      <input type="hidden" name="_csrf" value="{{ csrf }}">
+      <input type="hidden" name="next" value="/cameras/{{ camera.id }}/edit">
+      <button class="btn secondary small" type="submit" data-busy-label="Capturing…">Capture now</button>
+    </form>
+    <a class="btn ghost small" href="{{ root }}/cameras">Back</a>
+  </div>
+  {% endif %}
 </div>
+
+{% if camera %}
+<section class="card preview-card" aria-labelledby="latest_heading">
+  <div class="section-head">
+    <h2 id="latest_heading">Latest image</h2>
+    {% if latest %}<span class="muted">captured {{ latest.captured_at|dt }}</span>{% endif %}
+  </div>
+  {% if latest %}
+    <div class="preview">
+      <img src="{{ root }}/cameras/{{ camera.id }}/latest.jpg?v={{ latest.id }}"
+           alt="Latest image from {{ camera.name }}, captured {{ latest.captured_at|dt }}">
+    </div>
+  {% else %}
+    <p class="field-help">No image yet. Use <strong>Capture now</strong> and reload the page after a few seconds.</p>
+  {% endif %}
+  {% if camera.last_error %}
+    <p class="error-text">Last error: {{ camera.last_error }}</p>
+  {% endif %}
+</section>
+{% endif %}
 
 {% if camera and not camera.enabled_links %}
 <div class="flash warn">
@@ -25,6 +54,8 @@
 
 <form method="post" enctype="multipart/form-data" id="camera_form"
       data-link-preview-url="{{ root }}/cameras/link-preview"
+      {% if error_field %}data-error-field="{{ error_field }}"{% endif %}
+      {% if error %}data-dirty="1"{% endif %}
       action="{{ root }}/cameras/{% if form.id %}{{ form.id }}/edit{% else %}new{% endif %}">
   <input type="hidden" name="_csrf" value="{{ csrf }}">
   <input type="hidden" name="camera_id" value="{{ form.id or '' }}">
@@ -37,7 +68,7 @@
 
     <div class="grid two">
       <label>Name
-        <input name="name" value="{{ form.name }}" required maxlength="120" autofocus>
+        <input name="name" value="{{ form.name }}" required maxlength="120" {% if not camera and not error %}autofocus{% endif %}>
       </label>
       <label class="check field-check">
         <input type="checkbox" name="enabled" {% if form.enabled %}checked{% endif %}>
@@ -134,7 +165,9 @@
     </p>
 
     {% for variant in form.variants %}
-    <details class="card variant-card" {% if variant.slot == 1 %}open{% endif %}>
+    {% set slot_prefix = 'variant_' ~ variant.slot ~ '_' %}
+    <details class="card variant-card" id="variant_{{ variant.slot }}_card"
+             {% if variant.slot == 1 or variant.enabled or (error_field and error_field.startswith(slot_prefix)) %}open{% endif %}>
       <summary>
         <span class="variant-title">Set {{ variant.slot }} · {{ variant.name or 'Unnamed' }}</span>
         <span class="badge {{ 'ok' if variant.enabled else 'muted' }}">{{ 'enabled' if variant.enabled else 'disabled' }}</span>
@@ -191,7 +224,7 @@
           <input type="number" name="variant_{{ variant.slot }}_random_offset_seconds" min="0"
                  value="{{ variant.random_offset_seconds }}">
         </label>
-        <div class="quick-picks" aria-label="Common intervals for set {{ variant.slot }}">
+        <div class="quick-picks" role="group" aria-label="Common intervals for set {{ variant.slot }}">
           {% for value, label in [('0.17','10 s'), ('0.5','30 s'), ('1','1 min'), ('5','5 min'), ('15','15 min')] %}
             <button type="button" class="chip" data-variant-interval="{{ variant.slot }}"
                     data-interval-minutes="{{ value }}">{{ label }}</button>
@@ -202,8 +235,10 @@
         Captures every {{ variant.interval_seconds|minutes }} min.
       </p>
 
+      <input type="hidden" name="variant_{{ variant.slot }}_active_window_shown" value="1">
       <label class="check field-check">
         <input type="checkbox" id="variant_{{ variant.slot }}_active_window"
+               name="variant_{{ variant.slot }}_active_window"
                {% if variant.active_from %}checked{% endif %}>
         Only capture this set during a time window
       </label>
@@ -222,10 +257,35 @@
                {% if variant.enabled %}required{% endif %}>
       </label>
       <p class="field-help">
-        Supports <code>{camera_slug}</code>, <code>{variant_slug}</code>,
-        <code>{timestamp}</code>, <code>{date}</code>, <code>{time}</code>,
+        Supports <code>{camera_slug}</code>, <code>{variant_slug}</code> (this parameter
+        set's name), <code>{timestamp}</code>, <code>{date}</code>, <code>{time}</code>,
         <code>{ext}</code>.
       </p>
+
+      <details class="advanced" id="variant_{{ variant.slot }}_advanced"
+               {% if variant.offset_seconds or variant.archive_filename_template or variant.latest_filename or (error_field and error_field in [slot_prefix ~ 'offset_seconds', slot_prefix ~ 'archive', slot_prefix ~ 'latest']) %}open{% endif %}>
+        <summary>Advanced: fixed offset and per-set upload filenames</summary>
+        <div class="grid three">
+          <label>Fixed offset (seconds after the slot)
+            <input type="number" name="variant_{{ variant.slot }}_offset_seconds" min="0"
+                   value="{{ variant.offset_seconds }}">
+          </label>
+          <label>Archive filename for this set
+            <input name="variant_{{ variant.slot }}_archive"
+                   value="{{ variant.archive_filename_template }}"
+                   placeholder="use the destination's pattern">
+          </label>
+          <label>Current-image filename for this set
+            <input name="variant_{{ variant.slot }}_latest"
+                   value="{{ variant.latest_filename }}"
+                   placeholder="use the destination's filename">
+          </label>
+        </div>
+        <p class="field-help">
+          Leave the filenames empty to use each destination's settings. A per-set filename
+          replaces the destination's filename for this set only (the folder stays the same).
+        </p>
+      </details>
 
       <details class="advanced preset-card">
         <summary>Start this set from a camera brand (optional)</summary>
@@ -302,8 +362,8 @@
             </label>
           </div>
           <p class="field-help">
-            Use <code>{variant_slug}</code> or a per-set override so each parameter set
-            gets its own file.
+            With several parameter sets, use <code>{variant_slug}</code> in the filenames
+            or a per-set filename (parameter set → Advanced) so each set gets its own file.
           </p>
           <strong>Resolved filenames</strong>
           <div class="remote-preview" id="remote_preview_{{ destination.id }}" aria-live="polite">
@@ -373,7 +433,7 @@
   </section>
 
   <div class="form-actions sticky-actions">
-    <button class="btn primary" type="submit">Save camera</button>
+    <button class="btn primary" type="submit" data-busy-label="Saving…">Save camera</button>
     <a class="btn ghost" href="{{ root }}/cameras">Cancel</a>
     <span class="field-help" id="dirty_state" role="status"></span>
   </div>

@@ -23,6 +23,8 @@ DEFAULTS: dict[str, str] = {
     "notify_destination_offline": "true",
     "notify_destination_recovery": "true",
     "notify_fallback_failed": "true",
+    "notify_uploads_expired": "true",
+    "notify_disk_low": "true",
     "snapshot_retention_days": "30",
     "event_retention_days": "90",
     "stats_retention_days": "400",
