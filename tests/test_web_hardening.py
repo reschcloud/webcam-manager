@@ -392,3 +392,37 @@ def test_set_test_uses_the_sets_full_url(client, monkeypatch):
     )
     assert response.status_code == 200
     assert seen["url"].endswith("/axis-cgi/jpg/image.cgi?resolution=640x480")
+
+
+def test_upload_choices_control_which_files_are_uploaded(client):
+    destination_id = make_destination("choice-dest")
+    token = login(client)
+    base = camera_form(
+        token,
+        "choice-cam",
+        **{
+            f"link_{destination_id}_enabled": "on",
+            f"link_{destination_id}_modes": "1",
+            f"link_{destination_id}_remote": "{camera_slug}",
+            # Names are filled in, but only "Latest image" is ticked.
+            f"link_{destination_id}_archive": "{variant_slug}_{timestamp:%H%M%S}.jpg",
+            f"link_{destination_id}_latest": "",
+            f"link_{destination_id}_latest_on": "on",
+        },
+    )
+    response = client.post("/cameras/new", data=base, follow_redirects=False)
+    assert response.status_code == 303
+    with SessionLocal() as db:
+        camera = db.query(Camera).filter_by(name="choice-cam").one()
+        link = camera.destination_links[0]
+        assert link.archive_filename_template is None
+        assert link.latest_filename == "{variant_slug}.jpg"
+
+    page = client.get(response.headers["location"])
+    assert "Latest image" in page.text and "All images" in page.text
+
+    data = dict(base, name="choice-cam-2")
+    data.pop(f"link_{destination_id}_latest_on")
+    response = client.post("/cameras/new", data=data)
+    assert response.status_code == 400
+    assert "choose what to upload" in response.text

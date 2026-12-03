@@ -48,6 +48,7 @@ FALLBACK_MODES = {"off", "once", "every_slot"}
 LOCAL_DEFAULT = "{camera_slug}/{timestamp:%Y/%m/%d}/{timestamp:%H%M%S}.jpg"
 # %z keeps names unique in the repeated hour when DST ends.
 ARCHIVE_DEFAULT = "{variant_slug}_{timestamp:%Y%m%d-%H%M%S%z}.jpg"
+LATEST_DEFAULT = "{variant_slug}.jpg"
 MAX_VARIANTS = 3
 VARIANT_NAMES = ("Default", "", "")
 MAX_FALLBACK_BYTES = 10 * 1024 * 1024
@@ -363,13 +364,19 @@ def _form_from_camera(camera: Camera, destinations: list[Destination]) -> dict:
 def _form_from_request(form, destinations: list[Destination], current: dict) -> dict:
     links = {}
     for destination in destinations:
+        prefix = f"link_{destination.id}_"
+        archive = form_text(form, prefix + "archive", "")
+        latest = form_text(form, prefix + "latest", "")
+        if prefix + "modes" in form:
+            # The form shows two choices ("Latest image", "All images"); an
+            # unticked choice means "do not upload this", whatever the name field holds.
+            archive = (archive or ARCHIVE_DEFAULT) if form_bool(form, prefix + "archive_on") else ""
+            latest = (latest or LATEST_DEFAULT) if form_bool(form, prefix + "latest_on") else ""
         links[destination.id] = {
-            "enabled": form_bool(form, f"link_{destination.id}_enabled"),
-            "remote_dir_template": form_text(
-                form, f"link_{destination.id}_remote", "{camera_slug}"
-            ),
-            "archive_filename_template": form_text(form, f"link_{destination.id}_archive", ""),
-            "latest_filename": form_text(form, f"link_{destination.id}_latest", ""),
+            "enabled": form_bool(form, prefix + "enabled"),
+            "remote_dir_template": form_text(form, prefix + "remote", "{camera_slug}"),
+            "archive_filename_template": archive,
+            "latest_filename": latest,
         }
     if any(key in form for key in ("url_scheme", "url_host", "url_path")):
         url_scheme = form_text(form, "url_scheme", "http")
@@ -642,9 +649,9 @@ def _validate(
                 raise ValueError("Unknown destination in link list.")
             if not item["archive_filename_template"] and not item["latest_filename"]:
                 raise FieldError(
-                    f"Destination '{destination.name}' needs an archive filename, "
-                    "a latest filename, or both.",
-                    f"link_{destination_id}_archive",
+                    f"'{destination.name}': choose what to upload – the latest image, "
+                    "all images, or both.",
+                    f"link_{destination_id}_latest_on",
                 )
             link_stub = SimpleNamespace(
                 remote_dir_template=item["remote_dir_template"],
