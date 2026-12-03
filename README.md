@@ -319,6 +319,12 @@ is healthy. Rollback fetches the previous image first, then restores the databas
 payloads and `.env`. Expect update downtime proportional to the size of `data/`; for
 very large caches, clean old snapshots first.
 
+The update prints `Installed: <version> -> target: <version>`. It stops with an error
+when the release tags cannot be fetched (instead of silently reinstalling the current
+version); fix the repository access or pass `--offline` to use the tags already in the
+checkout. When the target is already installed it does nothing (`--force` reinstalls),
+and it refuses to downgrade unless a version is chosen with `--ref`.
+
 Recovery points are written to `recovery/update-<timestamp>/` next to `.env` (mode
 `0700`), outside the container-writable `data/` volume, so a compromised container
 cannot plant a "backup" that a later rollback would execute on the host. Older

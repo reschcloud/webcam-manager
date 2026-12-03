@@ -32,6 +32,8 @@ REPO_URL="${WCM_REPO_URL:-}"
 DEFAULT_INSTALL_DIR="${WCM_INSTALL_DIR:-$HOME/webcam-manager}"
 ALLOW_DIRTY=0
 BUILD=0
+OFFLINE=0
+FORCE=0
 SERVICE_STOPPED=0
 IMAGE_REPO="${WCM_IMAGE_REPO:-ghcr.io/reschcloud/webcam-manager}"
 LOCAL_IMAGE="webcam-manager:local"
@@ -58,6 +60,8 @@ Options:
   --repo-url URL       Clone URL when the target does not exist
   --build              Build the image locally instead of pulling from GHCR
   --allow-dirty        Allow --update with local changes in the worktree
+  --offline            Do not fetch tags; use the release tags already in the checkout
+  --force              Reinstall even if the target version is already installed
   --                   End of options
 
 Environment:
@@ -106,6 +110,8 @@ while [ $# -gt 0 ]; do
             REPO_URL="${1#*=}"; [ -n "$REPO_URL" ] || die "--repo-url requires a value (try --help)"; shift ;;
         --build) BUILD=1; shift ;;
         --allow-dirty) ALLOW_DIRTY=1; shift ;;
+        --offline) OFFLINE=1; shift ;;
+        --force) FORCE=1; shift ;;
         --) shift; break ;;
         -*)
             die "unknown option: $1 (try --help)" ;;
@@ -312,9 +318,19 @@ detect_timezone() {
 checkout_target() {
     local ref="$REF"
     require_git
-    info "Fetching release tags..."
-    if ! git fetch --tags --force >/dev/null 2>&1; then
-        info "Could not fetch tags; using the local checkout."
+    if [ "$OFFLINE" -eq 1 ]; then
+        info "Offline: using the release tags already in this checkout."
+    else
+        info "Fetching release tags..."
+        local fetch_log
+        # Never continue silently with stale tags: that reinstalls the current
+        # version and looks like a successful update.
+        if ! fetch_log="$(git fetch --tags --force 2>&1)"; then
+            printf '%s\n' "$fetch_log" | sed 's/^/  git: /' >&2
+            die "could not fetch release tags from $(git remote get-url origin 2>/dev/null || echo origin).
+Check network access and repository credentials (for SSH remotes: key and ssh-agent of
+the user running this script), or rerun with --offline to use the local tags."
+        fi
     fi
 
     if [ -z "$ref" ]; then
@@ -549,8 +565,9 @@ run_update() {
     fi
     [ -d data ] || die "data/ directory is missing; refusing to update without a recovery point"
 
-    local stamp backup_dir prev_commit current_image current_build image version
+    local stamp backup_dir prev_commit prev_version current_image current_build image version
     prev_commit="$(git rev-parse HEAD)"
+    prev_version="$(version_from_checkout)"
     current_image="$(env_value WCM_IMAGE)"
     current_build="$(env_value WCM_BUILD)"
     [ -n "$current_build" ] || current_build=0
@@ -563,7 +580,22 @@ run_update() {
     info "Previous image: $current_image"
 
     checkout_target
+    version="$(version_from_checkout)"
     image="$(target_image)"
+    info "Installed: ${prev_version:-unknown} -> target: ${version:-unknown}"
+
+    if [ "$FORCE" -eq 0 ] && [ "$(git rev-parse HEAD)" = "$prev_commit" ] \
+        && [ "$image" = "$current_image" ] && [ "$BUILD" = "$current_build" ]; then
+        info "Already up to date (${version}). Nothing to do; use --force to reinstall."
+        exit 0
+    fi
+    if [ -z "$REF" ] && [ "$FORCE" -eq 0 ] && [ -n "$prev_version" ] && [ -n "$version" ] \
+        && [ "$prev_version" != "$version" ] \
+        && [ "$(printf '%s\n%s\n' "$prev_version" "$version" | sort -V | tail -n 1)" = "$prev_version" ]; then
+        git checkout --quiet --detach "$prev_commit"
+        die "the newest release tag ($version) is older than the installed version ($prev_version).
+Refusing to downgrade; pass --ref to choose a version explicitly."
+    fi
     fetch_image "$image" "$BUILD"
 
     # Create the recovery point only after the target image is available, so a
