@@ -204,15 +204,27 @@ def _variant_from_request(form, index: int, existing, base_scheme: str, base_hos
         "interval_seconds": form_minutes(
             form, prefix + "interval_minutes", 300, prefix + "interval_seconds"
         ),
-        "offset_seconds": form_int(form, prefix + "offset_seconds", 0),
+        "offset_seconds": form_int(
+            form,
+            prefix + "offset_seconds",
+            existing.offset_seconds if existing is not None else 0,
+        ),
         "random_offset_seconds": form_int(form, prefix + "random_offset_seconds", 0),
         "active_from": form_text(form, prefix + "active_from"),
         "active_until": form_text(form, prefix + "active_until"),
         "local_filename_template": form_text(
             form, prefix + "local_filename_template", LOCAL_DEFAULT
         ),
-        "archive_filename_template": form_text(form, prefix + "archive", ""),
-        "latest_filename": form_text(form, prefix + "latest", ""),
+        "archive_filename_template": form_text(
+            form,
+            prefix + "archive",
+            existing.archive_filename_template if existing is not None else "",
+        ),
+        "latest_filename": form_text(
+            form,
+            prefix + "latest",
+            existing.latest_filename if existing is not None else "",
+        ),
         "enabled": form_bool(form, prefix + "enabled"),
     }
 

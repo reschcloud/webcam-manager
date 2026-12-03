@@ -143,14 +143,15 @@
 
       <input type="hidden" name="variant_{{ variant.slot }}_id" value="{{ variant.id or '' }}">
       <label class="check field-check">
-        <input type="checkbox" name="variant_{{ variant.slot }}_enabled" {% if variant.enabled %}checked{% endif %}>
+        <input type="checkbox" name="variant_{{ variant.slot }}_enabled"
+               id="variant_{{ variant.slot }}_enabled" {% if variant.enabled %}checked{% endif %}>
         Enable this parameter set
       </label>
 
       <div class="grid two">
         <label>Name
           <input name="variant_{{ variant.slot }}_name" value="{{ variant.name }}"
-                 placeholder="Small or Large" required>
+                 placeholder="Small or Large" {% if variant.enabled %}required{% endif %}>
         </label>
         <label>Path and parameters
           <input name="variant_{{ variant.slot }}_path" id="variant_{{ variant.slot }}_path"
@@ -179,11 +180,16 @@
         <p class="field-help" id="variant_{{ variant.slot }}_test_meta"></p>
       </div>
 
-      <div class="grid two">
+      <div class="grid three">
         <label>Capture every (minutes)
           <input type="number" name="variant_{{ variant.slot }}_interval_minutes"
                  id="variant_{{ variant.slot }}_interval_minutes"
-                 min="0.17" step="any" value="{{ variant.interval_seconds|minutes }}" required>
+                 min="0.17" step="any" value="{{ variant.interval_seconds|minutes }}"
+                 {% if variant.enabled %}required{% endif %}>
+        </label>
+        <label>Random spread (seconds, 0 = off)
+          <input type="number" name="variant_{{ variant.slot }}_random_offset_seconds" min="0"
+                 value="{{ variant.random_offset_seconds }}">
         </label>
         <div class="quick-picks" aria-label="Common intervals for set {{ variant.slot }}">
           {% for value, label in [('0.17','10 s'), ('0.5','30 s'), ('1','1 min'), ('5','5 min'), ('15','15 min')] %}
@@ -212,40 +218,14 @@
 
       <label>Local filename template
         <input name="variant_{{ variant.slot }}_local_filename_template"
-               value="{{ variant.local_filename_template }}" required>
+               value="{{ variant.local_filename_template }}"
+               {% if variant.enabled %}required{% endif %}>
       </label>
       <p class="field-help">
         Supports <code>{camera_slug}</code>, <code>{variant_slug}</code>,
         <code>{timestamp}</code>, <code>{date}</code>, <code>{time}</code>,
         <code>{ext}</code>.
       </p>
-
-      <details class="advanced">
-        <summary>Schedule spread and filename overrides</summary>
-        <div class="grid two">
-          <label>Offset within interval (seconds)
-            <input type="number" name="variant_{{ variant.slot }}_offset_seconds" min="0"
-                   value="{{ variant.offset_seconds }}">
-          </label>
-          <label>Random spread (seconds, 0 = off)
-            <input type="number" name="variant_{{ variant.slot }}_random_offset_seconds" min="0"
-                   value="{{ variant.random_offset_seconds }}">
-          </label>
-        </div>
-        <div class="grid two">
-          <label>Archive filename override (optional)
-            <input name="variant_{{ variant.slot }}_archive"
-                   value="{{ variant.archive_filename_template }}"
-                   placeholder="falls back to the destination pattern">
-          </label>
-          <label>Current-image filename override (optional)
-            <input name="variant_{{ variant.slot }}_latest"
-                   value="{{ variant.latest_filename }}"
-                   placeholder="falls back to the destination pattern">
-          </label>
-        </div>
-        <p class="field-help">Overrides apply only to this parameter set. Leave blank to use the destination pattern.</p>
-      </details>
 
       <details class="advanced preset-card">
         <summary>Start this set from a camera brand (optional)</summary>

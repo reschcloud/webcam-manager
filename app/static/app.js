@@ -336,6 +336,22 @@
     window.addEventListener("pagehide", clearResult);
   }
 
+  function initVariantEnabled(slot) {
+    var checkbox = document.getElementById("variant_" + slot + "_enabled");
+    if (!checkbox) return;
+    var fields = ["name", "interval_minutes", "local_filename_template"];
+    function sync() {
+      fields.forEach(function (field) {
+        var input = document.querySelector(
+          '[name="variant_' + slot + "_" + field + '"]'
+        );
+        if (input) input.required = checkbox.checked;
+      });
+    }
+    checkbox.addEventListener("change", sync);
+    sync();
+  }
+
   function initVariantSchedule(slot) {
     var interval = document.getElementById("variant_" + slot + "_interval_minutes");
     if (!interval) return;
@@ -809,6 +825,7 @@
     syncAuthFields();
     initCameraAddress();
     for (var slot = 1; slot <= 3; slot += 1) {
+      initVariantEnabled(slot);
       initVariantSchedule(slot);
       initVariantPresets(slot);
       var button = document.getElementById("variant_" + slot + "_test");

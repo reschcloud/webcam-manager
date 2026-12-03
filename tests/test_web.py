@@ -382,6 +382,11 @@ def test_camera_form_supports_three_parameter_sets(client):
         assert f'name="variant_{slot}_interval_minutes"' in page.text
         assert f'name="variant_{slot}_local_filename_template"' in page.text
 
+    for slot in (2, 3):
+        marker = f'name="variant_{slot}_name"'
+        snippet = page.text[page.text.index(marker) - 120 : page.text.index(marker) + 120]
+        assert "required" not in snippet
+
 
 def test_camera_url_parts_are_composed_and_saved(client):
     login(client)
