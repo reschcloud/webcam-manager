@@ -200,7 +200,8 @@ Deletes cascade for snapshots/transfers/links; event references are set to NULL.
 6. Write atomically to the local cache (`.part` + `os.replace`).
 7. Short transaction: snapshot row, camera state, rollup, `pending` transfers for each
    enabled link (archive and/or latest), recovery event after `recovery_threshold`
-   successes. Commit.
+   successes. A camera without destinations still captures and caches locally; no
+   transfers are queued. Commit.
 8. Wake the affected destination workers; send notifications after commit.
 
 ### Failure path
@@ -269,9 +270,10 @@ Deletes cascade for snapshots/transfers/links; event references are set to NULL.
   upload success rate and volume per destination, queue length, oldest pending item,
   free disk space with warning < 1 GB, recent events, next runs, latest thumbnail
   per camera (served from an authenticated route).
-- Cameras: list, create, edit, duplicate, delete, enable/disable, mute, "test now"
-  (manual trigger, shows image + timing, excluded from stats), link editor for
-  destinations with live template preview.
+- Cameras: list with latest-snapshot thumbnails, create, edit with preview, duplicate,
+  delete, enable/disable, mute, "test now" / "capture now" (manual trigger, shows image
+  + timing, excluded from stats), link editor for destinations with live template
+  preview. Cameras can be created and previewed without any destination.
 - Destinations: CRUD, "test connection" (connect, mkdir, write + rename + delete
   a test file), fingerprint display/reset, queue view, "retry failed".
 - Events: list with filters, clear.
@@ -463,8 +465,7 @@ ACME certificates (use the proxy), archive bundles (zip/tar).
 Later candidates: MJPEG first-frame extraction, cookie/form-login cameras, camera
 client certificates (mTLS), WebDAV/HTTP PUT and S3 destinations, config
 export/import, Prometheus `/metrics`, daily digest notifications, image overlays
-(timestamp/watermark), resize per destination, cameras without destinations
-(see `docs/backlog.md`).
+(timestamp/watermark), resize per destination.
 
 ## 21. Review changelog (revision 2)
 
@@ -476,6 +477,8 @@ export/import, Prometheus `/metrics`, daily digest notifications, image overlays
 - Destination health monitoring and notifications (were missing).
 - Active hours, mute, recovery threshold, stale detection.
 - JPEG passthrough instead of always re-encoding.
+- Cameras without destinations: local-only capture and preview, warning badges, and
+  no automatic backfill when a destination is linked later (ADR 0021).
 - TOFU host-key pinning as default instead of plain accept-new.
 - SCP without SFTP dependency; FTPS TLS session reuse; delete-then-rename fallback.
 - Alembic from day one; online SQLite backup; release tags; rollback.

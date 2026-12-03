@@ -25,6 +25,7 @@ from .common import (
     form_text,
     redirect_to,
     render,
+    safe_next,
     verify_csrf,
 )
 
@@ -245,7 +246,6 @@ def _validate(
         raise ValueError(f"Local filename template: {exc}") from exc
 
     destinations = {destination.id: destination for destination in _all_destinations(db)}
-    enabled_links = 0
     for destination_id, item in data["links"].items():
         if not item["enabled"]:
             continue
@@ -267,9 +267,6 @@ def _validate(
             timeslots.latest_path_for(destination, link_stub, camera_stub, utcnow(), settings.zone)
         except ValueError as exc:
             raise ValueError(f"Destination '{destination.name}': {exc}") from exc
-        enabled_links += 1
-    if not enabled_links:
-        raise ValueError("Select at least one destination and configure its paths.")
     return data, destinations
 
 
@@ -343,6 +340,7 @@ async def cameras_view(request: Request, db: Session = Depends(get_db)):
         request,
         "cameras.html",
         cameras=cameras,
+        latest={camera.id: latest_snapshot(db, camera.id) for camera in cameras},
         next_runs={camera.id: next_run_for(camera.id) for camera in cameras},
     )
 
@@ -400,6 +398,7 @@ async def camera_edit(camera_id: int, request: Request, db: Session = Depends(ge
         form=_form_from_camera(camera, _all_destinations(db)),
         destinations=_all_destinations(db),
         camera=camera,
+        latest=latest_snapshot(db, camera.id),
     )
 
 
@@ -462,8 +461,8 @@ async def camera_test(camera_id: int, request: Request, db: Session = Depends(ge
     if camera is None:
         raise HTTPException(404, "Camera not found")
     spawn_capture(camera.id, trigger="manual")
-    flash(request, f"Capture for '{camera.name}' started. Check events/dashboard for the result.")
-    return redirect_to(request, "/cameras")
+    flash(request, f"Capture for '{camera.name}' started. Reload in a moment to see the preview.")
+    return redirect_to(request, safe_next(str(form.get("next", "")) or None))
 
 
 @router.post("/cameras/{camera_id}/duplicate", name="camera_duplicate")

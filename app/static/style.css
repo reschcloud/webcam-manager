@@ -480,6 +480,14 @@ tbody tr:hover { background: var(--surface-2); }
 }
 .thumb-empty { color: var(--muted); }
 
+.preview { margin-bottom: 12px; }
+.preview img {
+  display: block;
+  max-width: min(100%, 640px);
+  height: auto;
+  border-radius: 10px;
+}
+
 .availability { min-width: 190px; }
 .avail-row {
   display: flex;

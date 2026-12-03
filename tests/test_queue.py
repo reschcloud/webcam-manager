@@ -95,6 +95,14 @@ def test_enqueue_archive_and_latest(db):
     assert transfers[1].remote_path == "/srv/cams/cam/current.jpg"
 
 
+def test_enqueue_without_destination_queues_nothing(db):
+    camera = make_camera(db)
+    snapshot = make_snapshot(db, camera)
+
+    assert queue.enqueue_transfers(db, camera, snapshot, settings()) == set()
+    assert db.query(Transfer).count() == 0
+
+
 def test_enqueue_fallback_once_and_every_slot(db):
     camera = make_camera(db)
     dest = make_destination(db)

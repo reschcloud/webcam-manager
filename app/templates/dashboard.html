@@ -66,7 +66,10 @@
             <div class="muted small">{{ camera.interval_seconds }}s interval</div>
           </td>
           {% set state = camera_state(camera) %}
-          <td><span class="badge {{ state.tone }}">{{ state.label }}</span></td>
+          <td>
+            <span class="badge {{ state.tone }}">{{ state.label }}</span>
+            {% if not camera.enabled_links %}<span class="badge warn">no destination</span>{% endif %}
+          </td>
           <td class="availability">
             {% for label in ['24h', '7d', '30d'] %}
               {% set value = row.availability[label] %}

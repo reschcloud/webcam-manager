@@ -1,14 +1,16 @@
 from __future__ import annotations
 
 import re
+from datetime import datetime
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 
 from app.config import get_settings
 from app.crypto import decrypt
 from app.db import SessionLocal
-from app.models import Camera, Destination
+from app.models import Camera, Destination, Snapshot
 
 
 @pytest.fixture(scope="module")
@@ -49,6 +51,28 @@ def login(client: TestClient) -> str:
     )
     assert response.status_code == 303
     return token
+
+
+def create_camera(client: TestClient, token: str, name: str, **extra) -> httpx.Response:
+    data = {
+        "name": name,
+        "url": "http://127.0.0.1:9/snap.jpg",
+        "auth_type": "none",
+        "extra_headers": "{}",
+        "verify_tls": "on",
+        "timeout_seconds": "5",
+        "interval_seconds": "10",
+        "offset_seconds": "0",
+        "enabled": "on",
+        "failure_threshold": "1",
+        "recovery_threshold": "2",
+        "stale_threshold": "0",
+        "local_filename_template": "{camera_slug}/{timestamp:%Y%m%d-%H%M%S}.jpg",
+        "fallback_mode": "every_slot",
+        "_csrf": token,
+    }
+    data.update(extra)
+    return client.post("/cameras/new", data=data, follow_redirects=False)
 
 
 def test_unauthenticated_redirect_and_csrf(client):
@@ -147,6 +171,91 @@ def test_login_and_crud_flow(client):
 
     camera_edit = client.get(f"/cameras/{camera.id}/edit")
     assert camera_edit.status_code == 200
+
+
+def test_camera_without_destination_can_be_created_and_previewed(client):
+    login(client)
+    page = client.get("/cameras")
+    token = token_from(page.text)
+    response = create_camera(client, token, "solo-cam")
+    assert response.status_code == 303
+
+    with SessionLocal() as db:
+        camera = db.query(Camera).filter_by(name="solo-cam").one()
+        camera_id = camera.id
+        assert camera.destination_links == []
+
+    assert client.get(f"/cameras/{camera_id}/latest.jpg").status_code == 404
+
+    edit = client.get(f"/cameras/{camera_id}/edit")
+    assert edit.status_code == 200
+    assert "No destination is assigned" in edit.text
+    assert "Capture now" in edit.text
+    assert "without a destination" in edit.text
+
+    with SessionLocal() as db:
+        relative = f"solo-cam/manual-{camera_id}.jpg"
+        path = get_settings().snapshot_dir / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"fake-jpeg")
+        db.add(
+            Snapshot(
+                camera_id=camera_id,
+                slot_at=datetime(2026, 1, 1, 12, 0),
+                status="ok",
+                local_path=relative,
+            )
+        )
+        db.commit()
+
+    preview = client.get(f"/cameras/{camera_id}/latest.jpg")
+    assert preview.status_code == 200
+    assert preview.content == b"fake-jpeg"
+
+    listing = client.get("/cameras")
+    assert "solo-cam" in listing.text
+    assert f"/cameras/{camera_id}/latest.jpg" in listing.text
+
+
+def test_camera_edit_can_clear_all_destinations(client):
+    login(client)
+    page = client.get("/cameras")
+    token = token_from(page.text)
+    response = create_camera(client, token, "clear-dest-cam")
+    assert response.status_code == 303
+    with SessionLocal() as db:
+        camera = db.query(Camera).filter_by(name="clear-dest-cam").one()
+        camera_id = camera.id
+
+    edit = client.get(f"/cameras/{camera_id}/edit")
+    token = token_from(edit.text)
+    response = client.post(
+        f"/cameras/{camera_id}/edit",
+        data={
+            "name": "clear-dest-cam",
+            "url": "http://127.0.0.1:9/snap.jpg",
+            "auth_type": "none",
+            "extra_headers": "{}",
+            "verify_tls": "on",
+            "timeout_seconds": "5",
+            "interval_seconds": "10",
+            "offset_seconds": "0",
+            "enabled": "on",
+            "failure_threshold": "1",
+            "recovery_threshold": "2",
+            "stale_threshold": "0",
+            "local_filename_template": "{camera_slug}/{timestamp:%Y%m%d-%H%M%S}.jpg",
+            "fallback_mode": "every_slot",
+            "_csrf": token,
+        },
+        follow_redirects=False,
+    )
+    assert response.status_code == 303
+
+    with SessionLocal() as db:
+        camera = db.get(Camera, camera_id)
+        assert camera is not None
+        assert camera.destination_links == []
 
 
 def test_invalid_numeric_form_returns_400(client):

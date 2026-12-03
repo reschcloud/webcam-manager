@@ -13,6 +13,34 @@
   · failures: {{ camera.consecutive_failures }} · last attempt: {{ camera.last_attempt_at|dt }}
   {% if camera.last_error %}<br>Last error: {{ camera.last_error }}{% endif %}
 </div>
+{% if not camera.enabled_links %}
+<div class="flash warn">
+  No destination is assigned. The camera still captures on schedule and keeps images
+  in the local cache; nothing is uploaded until you enable a destination below.
+</div>
+{% endif %}
+
+<section class="card">
+  <h2>Preview</h2>
+  {% if latest %}
+    <div class="preview">
+      <img src="{{ root }}/cameras/{{ camera.id }}/latest.jpg?v={{ latest.id }}"
+           alt="Latest snapshot of {{ camera.name }}">
+      <p class="muted small">
+        Last capture: {{ latest.captured_at|dt }} · {{ latest.status }}
+        {% if latest.duration_ms is not none %}· {{ latest.duration_ms|duration }}{% endif %}
+      </p>
+    </div>
+  {% else %}
+    <p class="muted">No snapshot yet. Run a test capture to see a preview.</p>
+  {% endif %}
+  <form method="post" action="{{ root }}/cameras/{{ camera.id }}/test" class="inline">
+    <input type="hidden" name="_csrf" value="{{ csrf }}">
+    <input type="hidden" name="next" value="/cameras/{{ camera.id }}/edit">
+    <button class="btn small" type="submit">Capture now</button>
+  </form>
+  <p class="hint">Capture now works without a destination and always stores the image locally.</p>
+</section>
 {% endif %}
 
 <form method="post" enctype="multipart/form-data"
@@ -193,8 +221,13 @@
   </section>
 
   <section class="card">
-    <h2>Destinations</h2>
-    <p class="hint">Each camera gets its own path on each destination. Archive files get timestamped names; the latest file is overwritten atomically (e.g. <code>current.jpg</code>).</p>
+    <h2>Destinations <span class="muted small">(optional)</span></h2>
+    <p class="hint">
+      Each camera gets its own path on each destination. Archive files get timestamped
+      names; the latest file is overwritten atomically (e.g. <code>current.jpg</code>).
+      You can save the camera without a destination and assign one later; snapshots
+      are still captured and kept locally in the meantime.
+    </p>
     {% for destination in destinations %}
       {% set link = form.links[destination.id] %}
       <div class="link-card">
@@ -223,7 +256,11 @@
         </div>
       </div>
     {% else %}
-      <p class="muted">No destinations exist yet. <a href="{{ root }}/destinations/new">Create one first</a>.</p>
+      <p class="muted">
+        No destinations exist yet. The camera will still capture and cache images
+        locally; <a href="{{ root }}/destinations/new">create a destination</a> whenever
+        you want to start uploading.
+      </p>
     {% endfor %}
   </section>
 
