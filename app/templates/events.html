@@ -31,7 +31,15 @@
 
 <div class="table-wrap">
   <table>
-    <thead><tr><th>Time</th><th>Kind</th><th>Camera</th><th>Message</th><th>Notified</th></tr></thead>
+    <caption class="sr-only">Event history</caption>
+    <thead>
+      <tr>
+        <th scope="col">Time</th><th scope="col">Kind</th>
+        <th scope="col" class="col-optional">Camera</th>
+        <th scope="col">Message</th>
+        <th scope="col" class="col-optional">Notified</th>
+      </tr>
+    </thead>
     <tbody>
     {% for event in events %}
       <tr>
@@ -39,9 +47,9 @@
         <td>
           <span class="badge {{ 'error' if 'offline' in event.kind or event.kind == 'fallback_failed' else ('ok' if 'recovery' in event.kind else 'warn') }}">{{ event.kind }}</span>
         </td>
-        <td>{{ camera_names.get(event.camera_id, '—') }}</td>
+        <td class="col-optional">{{ camera_names.get(event.camera_id, '—') }}</td>
         <td>{{ event.message }}</td>
-        <td>{{ 'yes' if event.notified else 'no' }}</td>
+        <td class="col-optional">{{ 'yes' if event.notified else 'no' }}</td>
       </tr>
     {% else %}
       <tr><td colspan="5" class="muted">No events found.</td></tr>

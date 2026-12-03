@@ -1,261 +1,263 @@
 {% extends "base.html" %}
-{% from "_macros.html" import tip %}
 {% block title %}{{ 'Edit' if camera else 'New' }} camera · Webcam Manager{% endblock %}
 {% block content %}
 <div class="page-head">
-  <h1>{{ 'Edit camera' if camera else 'New camera' }}</h1>
-  {% if camera %}<a class="btn small" href="{{ root }}/cameras">Back</a>{% endif %}
-</div>
-
-{% if camera %}
-{% set state = camera_state(camera) %}
-<div class="flash {{ state.flash }}">
-  State: {{ state.label }}
-  · failures: {{ camera.consecutive_failures }} · last attempt: {{ camera.last_attempt_at|dt }}
-  {% if camera.last_error %}<br>Last error: {{ camera.last_error }}{% endif %}
-</div>
-{% if not camera.enabled_links %}
-<div class="flash warn">
-  No destination is assigned. The camera still captures on schedule and keeps images
-  in the local cache; nothing is uploaded until you enable a destination below.
-</div>
-{% endif %}
-
-<section class="card">
-  <h2>Latest snapshot</h2>
-  {% if latest %}
-    <div class="preview">
-      <img src="{{ root }}/cameras/{{ camera.id }}/latest.jpg?v={{ latest.id }}"
-           alt="Latest snapshot of {{ camera.name }}">
-      <p class="muted small">
-        Last capture: {{ latest.captured_at|dt }} · {{ latest.status }}
-        {% if latest.duration_ms is not none %}· {{ latest.duration_ms|duration }}{% endif %}
+  <div>
+    <h1>{{ 'Edit camera' if camera else 'New camera' }}</h1>
+    {% if camera %}
+      {% set state = camera_state(camera) %}
+      <p class="muted">
+        <span class="badge {{ state.tone }}">{{ state.label }}</span>
+        · {{ camera.consecutive_failures }} failure(s)
+        · last attempt {{ camera.last_attempt_at|dt }}
       </p>
-    </div>
-  {% else %}
-    <p class="muted">No snapshot yet. Run a test capture to see a preview.</p>
-  {% endif %}
-  <form method="post" action="{{ root }}/cameras/{{ camera.id }}/test" class="inline">
-    <input type="hidden" name="_csrf" value="{{ csrf }}">
-    <input type="hidden" name="next" value="/cameras/{{ camera.id }}/edit">
-    <button class="btn small" type="submit">Capture now</button>
-  </form>
-  <p class="hint">Capture now works without a destination and always stores the image locally.</p>
-</section>
+    {% endif %}
+  </div>
+  {% if camera %}<a class="btn ghost small" href="{{ root }}/cameras">Back</a>{% endif %}
+</div>
+
+{% if camera and not camera.enabled_links %}
+<div class="flash warn">
+  No upload destination is assigned. Images are still captured and kept locally.
+  <a href="#destinations">Choose a destination</a> when you want uploads.
+</div>
 {% endif %}
 
-<form method="post" enctype="multipart/form-data"
+<form method="post" enctype="multipart/form-data" id="camera_form"
       action="{{ root }}/cameras/{% if form.id %}{{ form.id }}/edit{% else %}new{% endif %}">
   <input type="hidden" name="_csrf" value="{{ csrf }}">
   <input type="hidden" name="camera_id" value="{{ form.id or '' }}">
 
-  <section class="card">
-    <h2>Basics</h2>
-    <div class="grid two">
-      <label><span class="label-title">Name{{ tip("Unique display name. Templates can use it as {camera} or {camera_slug}.") }}</span>
-        <input name="name" value="{{ form.name }}" required maxlength="120">
-      </label>
-      <label><span class="label-title">Enabled{{ tip("When disabled, scheduled captures stop. Manual test captures still work.") }}</span>
-        <span class="check"><input type="checkbox" name="enabled" {% if form.enabled %}checked{% endif %}> capture on schedule</span>
-      </label>
-    </div>
-    <div class="grid three">
-      <label><span class="label-title">Protocol{{ tip("HTTP or HTTPS. Prefer HTTPS when the camera supports it.") }}</span>
-        <select name="url_scheme" id="camera_url_scheme">
-          <option value="http" {% if form.url_scheme != 'https' %}selected{% endif %}>http</option>
-          <option value="https" {% if form.url_scheme == 'https' %}selected{% endif %}>https</option>
-        </select>
-      </label>
-      <label><span class="label-title">IP / domain{{ tip("Camera hostname or IP address, optionally with a port, e.g. 192.168.1.10 or camera.local:8080.") }}</span>
-        <input name="url_host" id="camera_url_host" value="{{ form.url_host }}" required
-               placeholder="192.168.1.10" autocomplete="off">
-      </label>
-      <label><span class="label-title">Path and parameters{{ tip("Path and optional query string that returns one still image, e.g. /snapshot.jpg?channel=1. A leading slash is added automatically.") }}</span>
-        <input name="url_path" id="camera_url_path" value="{{ form.url_path }}"
-               placeholder="/snapshot.jpg?channel=1" autocomplete="off">
-      </label>
-    </div>
-    <label><span class="label-title">Composed URL (read-only){{ tip("This is the URL the camera will request. Presets and parameter changes update it automatically.") }}</span>
-      <input id="camera_url_preview" value="{{ form.url }}" readonly tabindex="-1">
-    </label>
-    <div class="preview-test">
-      <button type="button" class="btn small" id="camera_test_preview"
-              data-preview-url="{{ root }}/cameras/preview">Test snapshot</button>
-      <span id="camera_test_status" class="muted small" role="status"></span>
-    </div>
-    <div id="camera_test_result" class="preview" hidden>
-      <img id="camera_test_image" alt="Test snapshot from the current form values">
+  <section class="card" id="source">
+    <div class="section-head">
+      <h2>Image source</h2>
+      <span class="muted">What the camera should fetch</span>
     </div>
 
-    <div class="subcard preset-card">
-      <div>
-        <strong>Example URLs{{ tip("Vendor presets fill a known still-image URL. They are starting points, not a model database.") }}</strong>
-        <span class="muted">Click a vendor to fill the path and parameters. Replace <code>CAMERA-IP</code> and set credentials under Authentication.</span>
+    <div class="grid two">
+      <label>Name
+        <input name="name" value="{{ form.name }}" required maxlength="120" autofocus>
+      </label>
+      <label class="check field-check">
+        <input type="checkbox" name="enabled" {% if form.enabled %}checked{% endif %}>
+        Enabled — capture on schedule
+      </label>
+    </div>
+
+    <label>Snapshot URL
+      <input name="url" id="camera_url" value="{{ form.get('url_display') or form.url }}" required
+             inputmode="url" placeholder="http://192.168.1.10/snapshot.jpg" autocomplete="off">
+    </label>
+    <p class="field-help" id="camera_url_summary">
+      {% if form.url %}Requests: <code>{{ form.get('url_display') or form.url }}</code>{% else %}Enter the full still-image URL from the camera documentation.{% endif %}
+    </p>
+
+    <details class="advanced" id="url_parts">
+      <summary>URL details (protocol, host, path/parameters)</summary>
+      <div class="grid three">
+        <label>Protocol
+          <select id="camera_url_scheme">
+            <option value="http" {% if form.url_scheme != 'https' %}selected{% endif %}>http</option>
+            <option value="https" {% if form.url_scheme == 'https' %}selected{% endif %}>https</option>
+          </select>
+        </label>
+        <label>Host / IP
+          <input id="camera_url_host" value="{{ form.url_host }}" autocomplete="off" placeholder="192.168.1.10:8080">
+        </label>
+        <label>Path and parameters
+          <input id="camera_url_path" value="{{ form.url_path }}" autocomplete="off" placeholder="/snapshot.jpg?channel=1">
+        </label>
       </div>
-      <div class="preset-controls">
-        <label><span class="label-title">Resolution{{ tip("Used only by presets that document it, currently Axis. Other devices use their own stream settings.") }}</span>
+      <p class="field-help">These fields edit the URL above. They are optional; the URL is the source of truth.</p>
+    </details>
+
+    <div class="test-row">
+      <button type="button" class="btn secondary" id="camera_test_preview"
+              data-preview-url="{{ root }}/cameras/preview">Test with these settings</button>
+      <span class="field-help">Uses the values above and does not save.</span>
+      <span id="camera_test_status" class="test-status" role="status" aria-live="polite"></span>
+    </div>
+    <div id="camera_test_result" class="test-result" hidden>
+      <img id="camera_test_image" alt="Test snapshot from the current form values">
+      <p class="field-help" id="camera_test_meta"></p>
+    </div>
+
+    <details class="advanced preset-card" id="preset_details">
+      <summary>Start from a camera brand (optional)</summary>
+      <div class="grid two">
+        <label>Camera brand
+          <select id="camera_vendor">
+            <option value="">Custom URL</option>
+            <option value="axis">Axis</option>
+            <option value="hikvision">Hikvision</option>
+            <option value="reolink">Reolink</option>
+            <option value="dahua">Dahua</option>
+            <option value="amcrest">Amcrest</option>
+            <option value="uniview">Uniview</option>
+          </select>
+        </label>
+        <label id="preset_resolution_wrap">Resolution
           <select id="preset_resolution">
             <option value="1920x1080">1920×1080</option>
             <option value="1280x720" selected>1280×720</option>
             <option value="640x480">640×480</option>
-            <option value="default">Camera default (omit)</option>
+            <option value="default">Camera default</option>
           </select>
         </label>
-        <label><span class="label-title">Axis compression (0 = best, 100 = smallest){{ tip("Axis only. Higher values produce smaller files with lower image quality.") }}</span>
+        <label id="preset_compression_wrap">Compression (0 = best, 100 = smallest)
           <input type="number" id="preset_compression" min="0" max="100" value="25">
         </label>
       </div>
-      <div class="preset-buttons">
-        <button type="button" class="btn small" data-camera-preset="axis" data-auth="digest">Axis</button>
-        <button type="button" class="btn small" data-camera-preset="hikvision" data-auth="digest">Hikvision</button>
-        <button type="button" class="btn small" data-camera-preset="reolink" data-auth="basic">Reolink</button>
-        <button type="button" class="btn small" data-camera-preset="dahua" data-auth="digest">Dahua</button>
-        <button type="button" class="btn small" data-camera-preset="amcrest" data-auth="digest">Amcrest</button>
-        <button type="button" class="btn small" data-camera-preset="uniview" data-auth="digest">Uniview</button>
+      <p class="field-help" id="preset_note">Choose a brand after entering a camera address.</p>
+      <div class="preset-auth-hint" id="preset_auth_hint" hidden>
+        <span id="preset_auth_text"></span>
+        <button type="button" class="btn small ghost" id="preset_auth_apply">Use this authentication</button>
       </div>
-      <p class="hint" id="preset_note">
-        Only Axis supports resolution and compression per snapshot. Hikvision may accept
-        an optional resolution; other vendors use their configured stream/snapshot quality.
-      </p>
-    </div>
-    <div class="grid three">
-      <label><span class="label-title">Interval (minutes, min 0.17 = 10 s){{ tip("Time between scheduled captures. Captures align to wall-clock slots, e.g. every 5 minutes at :00, :05, :10.") }}</span>
-        <input type="number" name="interval_minutes" min="0.17" step="any" value="{{ form.interval_seconds|minutes }}" required>
-      </label>
-      <label><span class="label-title">Offset (seconds){{ tip("Shifts the wall-clock grid by this many seconds. Example: interval 5 min, offset 30 = captures at :00:30, :05:30, ...") }}</span>
-        <input type="number" name="offset_seconds" min="0" value="{{ form.offset_seconds }}">
-      </label>
-      <label><span class="label-title">Random offset (seconds, 0 = off){{ tip("Adds a random delay of up to this many seconds after each slot. This spreads requests when many cameras share a server. 0 disables it.") }}</span>
-        <input type="number" name="random_offset_seconds" min="0" value="{{ form.random_offset_seconds }}">
-      </label>
-    </div>
-    <div class="grid two">
-      <label><span class="label-title">Timeout (seconds){{ tip("Maximum time to wait for the camera response. Must be shorter than the capture interval.") }}</span>
-        <input type="number" name="timeout_seconds" min="1" value="{{ form.timeout_seconds }}" required>
-      </label>
-      <label><span class="label-title">Muted (no notifications){{ tip("Suppresses email and Telegram alerts for this camera. Status, events and statistics are still recorded.") }}</span>
-        <span class="check"><input type="checkbox" name="muted" {% if form.muted %}checked{% endif %}> suppress alerts</span>
-      </label>
-    </div>
-    <div class="grid two">
-      <label><span class="label-title">Active from (local time, optional){{ tip("Start of the local-time capture window. Outside the window no scheduled captures or alarms run.") }}</span>
-        <input type="time" name="active_from" value="{{ form.active_from }}">
-      </label>
-      <label><span class="label-title">Active until (local time, optional){{ tip("End of the local-time capture window. A range across midnight is allowed.") }}</span>
-        <input type="time" name="active_until" value="{{ form.active_until }}">
-      </label>
-    </div>
-    <p class="hint">Outside active hours no captures run and no alarms are raised. A range across midnight is allowed.</p>
-  </section>
+      <div id="preset_conflict" class="preset-conflict" hidden>
+        <span>This replaces the current path and parameters.</span>
+        <button type="button" class="btn small secondary" id="preset_keep">Keep current</button>
+        <button type="button" class="btn small" id="preset_replace">Use example</button>
+      </div>
+    </details>
 
-  <section class="card">
-    <h2>Authentication</h2>
-    <div class="grid two">
-      <label><span class="label-title">Type{{ tip("How credentials are sent to the camera. Most devices use Digest or Basic authentication.") }}</span>
-        <select name="auth_type" id="auth_type">
-          {% for value, label in [('none','None'), ('basic','Basic'), ('digest','Digest'), ('bearer','Bearer token'), ('query','Token in query parameter'), ('header','Token in custom header')] %}
-            <option value="{{ value }}" {% if form.auth_type == value %}selected{% endif %}>{{ label }}</option>
-          {% endfor %}
-        </select>
-      </label>
-      <label><span class="label-title">Verify camera TLS certificate{{ tip("Validate the camera's HTTPS certificate. Disable only for self-signed camera certificates.") }}</span>
-        <span class="check"><input type="checkbox" name="verify_tls" {% if form.verify_tls %}checked{% endif %}> verify</span>
-      </label>
-    </div>
-
-    <div id="auth-basic" class="subcard">
+    <div class="form-group">
+      <h3>Authentication</h3>
       <div class="grid two">
-        <label><span class="label-title">Username{{ tip("Username for Basic or Digest authentication.") }}</span>
-          <input name="username" value="{{ form.username }}" autocomplete="off">
+        <label>Type
+          <select name="auth_type" id="auth_type">
+            {% for value, label in [('none','None'), ('basic','Basic'), ('digest','Digest'), ('bearer','Bearer token'), ('query','Token in query parameter'), ('header','Token in custom header')] %}
+              <option value="{{ value }}" {% if form.auth_type == value %}selected{% endif %}>{{ label }}</option>
+            {% endfor %}
+          </select>
         </label>
-        <label><span class="label-title">Password{{ tip("Password for Basic or Digest authentication. Leave blank to keep the stored password.") }}</span>
-          <input type="password" name="password" autocomplete="new-password"
-                 placeholder="{{ 'leave blank to keep current' if form.has_password else '' }}">
+        <label class="check field-check">
+          <input type="checkbox" name="verify_tls" {% if form.verify_tls %}checked{% endif %}>
+          Verify the camera's HTTPS certificate
         </label>
       </div>
-      {% if form.has_password %}
-        <label class="check"><input type="checkbox" name="clear_password"> clear stored password</label>
-      {% endif %}
-    </div>
 
-    <div id="auth-token" class="subcard">
-      <div class="grid two">
-        <label><span class="label-title">Token{{ tip("Bearer token, query value or custom-header value, depending on the selected authentication type.") }}</span>
-          <input type="password" name="token" autocomplete="off"
-                 placeholder="{{ 'leave blank to keep current' if form.has_token else '' }}">
-        </label>
-        <div id="auth-param-wrap">
-          <label><span class="label-title"><span id="auth-param-label">Header / query parameter</span>{{ tip("Name of the query parameter or HTTP header that carries the token, e.g. X-Api-Key.") }}</span>
-            <input name="auth_param_name" id="auth_param_name" value="{{ form.auth_param_name }}"
-                   placeholder="X-Api-Key">
+      <div id="auth-basic" class="subcard">
+        <div class="grid two">
+          <label>Username
+            <input name="username" value="{{ form.username }}" autocomplete="off">
+          </label>
+          <label>Password
+            <input type="password" name="password" autocomplete="new-password"
+                   placeholder="{{ 'leave blank to keep current' if form.has_password else '' }}">
           </label>
         </div>
+        {% if form.has_password %}
+          <label class="check"><input type="checkbox" name="clear_password"> Remove stored password</label>
+        {% endif %}
       </div>
-      {% if form.has_token %}
-        <label class="check"><input type="checkbox" name="clear_token"> clear stored token</label>
+
+      <div id="auth-token" class="subcard">
+        <div class="grid two">
+          <label>Token
+            <input type="password" name="token" autocomplete="off"
+                   placeholder="{{ 'leave blank to keep current' if form.has_token else '' }}">
+          </label>
+          <div id="auth-param-wrap">
+            <label><span id="auth-param-label">Header / query parameter</span>
+              <input name="auth_param_name" id="auth_param_name" value="{{ form.auth_param_name }}"
+                     placeholder="X-Api-Key">
+            </label>
+          </div>
+        </div>
+        {% if form.has_token %}
+          <label class="check"><input type="checkbox" name="clear_token"> Remove stored token</label>
+        {% endif %}
+      </div>
+    </div>
+
+    <details class="advanced" id="request_options">
+      <summary>Request options (timeout, extra headers)</summary>
+      <div class="grid two">
+        <label>Request timeout (seconds)
+          <input type="number" name="timeout_seconds" min="1" max="30" value="{{ form.timeout_seconds }}" required>
+        </label>
+      </div>
+      <label>Extra HTTP headers (JSON object, non-secret values)
+        <textarea name="extra_headers" rows="3" spellcheck="false">{{ form.extra_headers }}</textarea>
+      </label>
+      <p class="field-help">Only needed for unusual cameras. Use the token fields for secrets.</p>
+    </details>
+
+    {% if camera %}
+    <details class="advanced" id="latest_snapshot">
+      <summary>Latest stored snapshot</summary>
+      {% if latest %}
+        <div class="preview">
+          <img src="{{ root }}/cameras/{{ camera.id }}/latest.jpg?v={{ latest.id }}"
+               alt="Latest snapshot of {{ camera.name }}">
+          <p class="field-help">Last capture: {{ latest.captured_at|dt }} · {{ latest.status }}</p>
+        </div>
+      {% else %}
+        <p class="field-help">No snapshot yet. Use "Capture now" to store one.</p>
       {% endif %}
-    </div>
-  </section>
-
-  <section class="card">
-    <h2>Request headers</h2>
-    <label><span class="label-title">Additional headers (JSON object, non-secret values){{ tip('Extra HTTP headers as a JSON object, for example {"X-Custom": "value"}. Do not put secrets here; use the token fields.') }}</span>
-      <textarea name="extra_headers" rows="3" spellcheck="false">{{ form.extra_headers }}</textarea>
-    </label>
-  </section>
-
-  <section class="card">
-    <h2>Failure handling</h2>
-    <div class="grid three">
-      <label><span class="label-title">Offline after N failures{{ tip("Consecutive failed captures before the camera is marked offline. From then on fallback images may be uploaded.") }}</span>
-        <input type="number" name="failure_threshold" min="1" max="100" value="{{ form.failure_threshold }}">
-      </label>
-      <label><span class="label-title">Recovery after N successes{{ tip("Consecutive successful captures needed before an offline camera is marked online again.") }}</span>
-        <input type="number" name="recovery_threshold" min="1" max="100" value="{{ form.recovery_threshold }}">
-      </label>
-      <label><span class="label-title">Frozen-image threshold (0 = off){{ tip("Marks the camera stale after this many identical images. Useful for detecting frozen streams; 0 disables the check.") }}</span>
-        <input type="number" name="stale_threshold" min="0" max="10000" value="{{ form.stale_threshold }}">
-      </label>
-    </div>
-    <div class="grid two">
-      <label><span class="label-title">Fallback image mode{{ tip("Off: no fallback. Once per outage: only the latest file at the offline transition. Every missed slot: a fallback for every skipped capture.") }}</span>
-        <select name="fallback_mode">
-          <option value="off" {% if form.fallback_mode == 'off' %}selected{% endif %}>Off</option>
-          <option value="once" {% if form.fallback_mode == 'once' %}selected{% endif %}>Once per outage (latest file only)</option>
-          <option value="every_slot" {% if form.fallback_mode == 'every_slot' %}selected{% endif %}>Every missed slot</option>
-        </select>
-      </label>
-      <label><span class="label-title">Custom fallback image (JPEG/PNG, max 10 MB){{ tip("Optional image used instead of the generated placeholder. Leave empty to keep the current stored image.") }}</span>
-        <input type="file" name="fallback_image" accept="image/*">
-      </label>
-    </div>
-    {% if form.fallback_exists %}
-      <label class="check"><input type="checkbox" name="clear_fallback"> remove stored fallback image (use generated placeholder)</label>
+      <button class="btn small secondary" type="submit"
+              formaction="{{ root }}/cameras/{{ camera.id }}/test"
+              formmethod="post" formnovalidate
+              name="next" value="/cameras/{{ camera.id }}/edit">Capture now</button>
+      <p class="field-help">Uses the saved configuration and stores one image locally.</p>
+    </details>
     {% endif %}
   </section>
 
-  <section class="card">
-    <h2>Local cache</h2>
-    <label><span class="label-title">Local filename template{{ tip("Path below the snapshot cache. Supports {camera_slug}, {timestamp}, {date}, {time} and {ext}. A suffix is added automatically if a file would be overwritten.") }}</span>
-      <input name="local_filename_template" value="{{ form.local_filename_template }}" required>
+  <section class="card" id="schedule">
+    <div class="section-head">
+      <h2>Schedule</h2>
+      <span class="muted">When images are captured</span>
+    </div>
+    <div class="grid two">
+      <label>Capture every (minutes)
+        <input type="number" name="interval_minutes" id="interval_minutes" min="0.17" step="any"
+               value="{{ form.interval_seconds|minutes }}" required>
+      </label>
+      <div class="quick-picks" aria-label="Common intervals">
+        <button type="button" class="chip" data-interval-minutes="0.17">10 s</button>
+        <button type="button" class="chip" data-interval-minutes="0.5">30 s</button>
+        <button type="button" class="chip" data-interval-minutes="1">1 min</button>
+        <button type="button" class="chip" data-interval-minutes="5">5 min</button>
+        <button type="button" class="chip" data-interval-minutes="15">15 min</button>
+      </div>
+    </div>
+    <p class="field-help" id="schedule_summary">Captures every {{ form.interval_seconds|minutes }} min.</p>
+    <label class="check field-check">
+      <input type="checkbox" id="active_window" {% if form.active_from %}checked{% endif %}>
+      Only capture during a time window
     </label>
-    <p class="hint">
-      Placeholders: <code>{camera}</code>, <code>{camera_slug}</code>,
-      <code>{timestamp}</code> (local, e.g. <code>{timestamp:%Y%m%d-%H%M%S}</code>),
-      <code>{utc}</code>, <code>{date}</code>, <code>{time}</code>, <code>{ext}</code>.
-    </p>
-    <label class="check"><input type="checkbox" name="keep_local_after_upload" {% if form.keep_local_after_upload %}checked{% endif %}>
-      keep local files after all uploads completed{{ tip("Pending, failed and expired transfers keep their local file regardless. This option also keeps files after every upload succeeded.") }}
-    </label>
+    <div class="grid two" id="active_window_fields">
+      <label>From (local time)
+        <input type="time" name="active_from" value="{{ form.active_from }}">
+      </label>
+      <label>Until (local time)
+        <input type="time" name="active_until" value="{{ form.active_until }}">
+      </label>
+    </div>
+    <p class="field-help">Outside this window no scheduled captures or alarms run. Cross-midnight ranges are allowed.</p>
+
+    <details class="advanced">
+      <summary>Advanced schedule (offset, random spread)</summary>
+      <div class="grid two">
+        <label>Offset within interval (seconds)
+          <input type="number" name="offset_seconds" min="0" value="{{ form.offset_seconds }}">
+        </label>
+        <label>Random spread (seconds, 0 = off)
+          <input type="number" name="random_offset_seconds" min="0" value="{{ form.random_offset_seconds }}">
+        </label>
+      </div>
+      <p class="field-help">Offset shifts the wall-clock grid. Random spread adds 0…N seconds after each slot so several cameras do not fetch at the same moment.</p>
+    </details>
   </section>
 
-  <section class="card">
-    <h2>Destinations <span class="muted small">(optional)</span></h2>
-    <p class="hint">
-      Each camera gets its own path on each destination. Archive files get timestamped
-      names; the latest file is overwritten atomically (e.g. <code>current.jpg</code>).
-      You can save the camera without a destination and assign one later; snapshots
-      are still captured and kept locally in the meantime.
+  <section class="card" id="destinations">
+    <div class="section-head">
+      <h2>Where images are uploaded <span class="muted">(optional)</span></h2>
+    </div>
+    <p class="field-help">
+      Images are captured and kept locally even without a destination. Each destination
+      gets its own folder and file names.
     </p>
     {% for destination in destinations %}
       {% set link = form.links[destination.id] %}
@@ -270,14 +272,14 @@
           </span>
         </label>
         <div id="link-fields-{{ destination.id }}" class="link-fields">
-          <label><span class="label-title">Remote directory (relative to base <code>{{ destination.base_dir }}</code>){{ tip("Directory below the destination base directory. Supports {camera_slug}, {destination_slug}, {timestamp} and other template values.") }}</span>
+          <label>Folder on server (under <code>{{ destination.base_dir }}</code>)
             <input name="link_{{ destination.id }}_remote" value="{{ link.remote_dir_template }}">
           </label>
           <div class="grid two">
-            <label><span class="label-title">Archive filename template (optional){{ tip("Timestamped filename for each capture. Leave empty to skip archive uploads. Supports the same placeholders as the local template.") }}</span>
+            <label>Archive filename pattern (optional)
               <input name="link_{{ destination.id }}_archive" value="{{ link.archive_filename_template }}">
             </label>
-            <label><span class="label-title">Latest filename (optional, fixed){{ tip("Fixed filename overwritten atomically after each capture, e.g. current.jpg. Leave empty to skip latest uploads.") }}</span>
+            <label>Current-image filename (optional)
               <input name="link_{{ destination.id }}_latest" value="{{ link.latest_filename }}"
                      placeholder="current.jpg">
             </label>
@@ -285,17 +287,70 @@
         </div>
       </div>
     {% else %}
-      <p class="muted">
-        No destinations exist yet. The camera will still capture and cache images
-        locally; <a href="{{ root }}/destinations/new">create a destination</a> whenever
-        you want to start uploading.
+      <p class="field-help">
+        No destinations exist yet. <a href="{{ root }}/destinations/new">Create one</a>
+        whenever you want to start uploading.
       </p>
     {% endfor %}
   </section>
 
-  <div class="form-actions">
+  <section class="card" id="monitoring">
+    <div class="section-head">
+      <h2>Monitoring & alerts</h2>
+      <span class="muted">When to warn or use a fallback image</span>
+    </div>
+    <label class="check field-check">
+      <input type="checkbox" name="muted" {% if form.muted %}checked{% endif %}>
+      Mute alerts for this camera
+    </label>
+    <div class="grid three">
+      <label>Mark offline after N failed captures
+        <input type="number" name="failure_threshold" min="1" max="100" value="{{ form.failure_threshold }}">
+      </label>
+      <label>Mark online after N successes
+        <input type="number" name="recovery_threshold" min="1" max="100" value="{{ form.recovery_threshold }}">
+      </label>
+      <label>Warn if image is unchanged for N captures (0 = off)
+        <input type="number" name="stale_threshold" min="0" max="10000" value="{{ form.stale_threshold }}">
+      </label>
+    </div>
+    <div class="grid two">
+      <label>When the camera is offline
+        <select name="fallback_mode">
+          <option value="off" {% if form.fallback_mode == 'off' %}selected{% endif %}>Upload nothing</option>
+          <option value="once" {% if form.fallback_mode == 'once' %}selected{% endif %}>Upload the last good image once</option>
+          <option value="every_slot" {% if form.fallback_mode == 'every_slot' %}selected{% endif %}>Upload a placeholder for every missed capture</option>
+        </select>
+      </label>
+      <label>Custom fallback image (JPEG/PNG, max 10 MB)
+        <input type="file" name="fallback_image" accept="image/*">
+      </label>
+    </div>
+    {% if form.fallback_exists %}
+      <label class="check"><input type="checkbox" name="clear_fallback"> Remove stored fallback image</label>
+    {% endif %}
+  </section>
+
+  <details class="advanced-card" id="storage">
+    <summary>Storage and file naming</summary>
+    <label>File naming pattern
+      <input name="local_filename_template" value="{{ form.local_filename_template }}" required>
+    </label>
+    <p class="field-help">
+      Placeholders: <code>{camera}</code>, <code>{camera_slug}</code>,
+      <code>{timestamp}</code>, <code>{utc}</code>, <code>{date}</code>,
+      <code>{time}</code>, <code>{ext}</code>. A suffix is added if a file would be overwritten.
+    </p>
+    <label class="check field-check">
+      <input type="checkbox" name="keep_local_after_upload" {% if form.keep_local_after_upload %}checked{% endif %}>
+      Keep originals on this server after upload
+    </label>
+  </details>
+
+  <div class="form-actions sticky-actions">
     <button class="btn primary" type="submit">Save camera</button>
-    <a class="btn" href="{{ root }}/cameras">Cancel</a>
+    <a class="btn ghost" href="{{ root }}/cameras">Cancel</a>
+    <span class="field-help" id="dirty_state" role="status"></span>
   </div>
 </form>
 {% endblock %}

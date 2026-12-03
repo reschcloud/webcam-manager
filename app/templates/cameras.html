@@ -8,8 +8,18 @@
 
 <div class="table-wrap">
   <table>
+    <caption class="sr-only">Configured cameras and their current state</caption>
     <thead>
-      <tr><th></th><th>Camera</th><th>Status</th><th>Interval</th><th>Destinations</th><th>Last success</th><th>Next run</th><th>Actions</th></tr>
+      <tr>
+        <th scope="col"></th>
+        <th scope="col">Camera</th>
+        <th scope="col">Status</th>
+        <th scope="col" class="col-optional">Interval</th>
+        <th scope="col" class="col-optional">Destinations</th>
+        <th scope="col" class="col-optional">Last success</th>
+        <th scope="col" class="col-optional">Next run</th>
+        <th scope="col">Actions</th>
+      </tr>
     </thead>
     <tbody>
     {% for camera in cameras %}
@@ -17,7 +27,7 @@
         <td class="thumb">
           {% set snapshot = latest.get(camera.id) %}
           {% if snapshot %}
-            <a href="{{ root }}/cameras/{{ camera.id }}/edit">
+            <a href="{{ root }}/cameras/{{ camera.id }}/edit" aria-label="Edit {{ camera.name }}">
               <img src="{{ root }}/cameras/{{ camera.id }}/latest.jpg?v={{ snapshot.id }}"
                    alt="Latest snapshot of {{ camera.name }}" loading="lazy">
             </a>
@@ -34,31 +44,40 @@
           <span class="badge {{ state.tone }}">{{ state.label }}</span>
           {% if camera.muted %}<span class="badge muted">muted</span>{% endif %}
         </td>
-        <td>{{ camera.interval_seconds|minutes }} min</td>
-        <td>
+        <td class="col-optional">{{ camera.interval_seconds|minutes }} min</td>
+        <td class="col-optional">
           {% if camera.enabled_links %}
             {{ camera.enabled_links|length }}
           {% else %}
             <span class="badge warn">none</span>
           {% endif %}
         </td>
-        <td>{{ camera.last_success_at|dt }}</td>
-        <td>{{ next_runs[camera.id]|dt }}</td>
-        <td class="actions">
-          <a class="btn small" href="{{ root }}/cameras/{{ camera.id }}/edit">Edit</a>
-          <form method="post" action="{{ root }}/cameras/{{ camera.id }}/test">
-            <input type="hidden" name="_csrf" value="{{ csrf }}">
-            <button class="btn small" type="submit">Test</button>
-          </form>
-          <form method="post" action="{{ root }}/cameras/{{ camera.id }}/duplicate">
-            <input type="hidden" name="_csrf" value="{{ csrf }}">
-            <button class="btn small" type="submit">Duplicate</button>
-          </form>
-          <form method="post" action="{{ root }}/cameras/{{ camera.id }}/delete"
-                data-confirm="Delete camera '{{ camera.name }}' and its cached snapshots?">
-            <input type="hidden" name="_csrf" value="{{ csrf }}">
-            <button class="btn small danger" type="submit">Delete</button>
-          </form>
+        <td class="col-optional">{{ camera.last_success_at|dt }}</td>
+        <td class="col-optional">{{ next_runs[camera.id]|dt }}</td>
+        <td>
+          <div class="actions" role="group" aria-label="Actions for {{ camera.name }}">
+            <a class="btn small" href="{{ root }}/cameras/{{ camera.id }}/edit"
+               aria-label="Edit {{ camera.name }}">Edit</a>
+            <form method="post" action="{{ root }}/cameras/{{ camera.id }}/test">
+              <input type="hidden" name="_csrf" value="{{ csrf }}">
+              <button class="btn small" type="submit"
+                      aria-label="Capture now for {{ camera.name }}">Capture now</button>
+            </form>
+            <details class="row-menu">
+              <summary class="btn small ghost" aria-label="More actions for {{ camera.name }}">More</summary>
+              <div class="row-menu-panel">
+                <form method="post" action="{{ root }}/cameras/{{ camera.id }}/duplicate">
+                  <input type="hidden" name="_csrf" value="{{ csrf }}">
+                  <button class="btn small" type="submit">Duplicate</button>
+                </form>
+                <form method="post" action="{{ root }}/cameras/{{ camera.id }}/delete"
+                      data-confirm="Delete camera '{{ camera.name }}' and its cached snapshots?">
+                  <input type="hidden" name="_csrf" value="{{ csrf }}">
+                  <button class="btn small danger" type="submit">Delete</button>
+                </form>
+              </div>
+            </details>
+          </div>
         </td>
       </tr>
     {% else %}

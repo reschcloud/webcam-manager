@@ -29,6 +29,14 @@ TOGGLES = (
     "notify_destination_recovery",
     "notify_fallback_failed",
 )
+TOGGLE_LABELS = {
+    "notify_camera_offline": "Camera goes offline",
+    "notify_camera_recovery": "Camera comes back online",
+    "notify_camera_stale": "Camera image is frozen",
+    "notify_destination_offline": "Destination goes offline",
+    "notify_destination_recovery": "Destination comes back online",
+    "notify_fallback_failed": "Fallback upload fails",
+}
 
 
 def _values(db: Session) -> dict[str, object]:
@@ -79,7 +87,7 @@ async def settings_view(request: Request, db: Session = Depends(get_db)):
         request,
         "settings.html",
         values=_values(db),
-        toggles=TOGGLES,
+        toggles=[(toggle, TOGGLE_LABELS[toggle]) for toggle in TOGGLES],
         tz=get_settings().tz,
     )
 
@@ -182,7 +190,7 @@ async def settings_save(request: Request, db: Session = Depends(get_db)):
             request,
             "settings.html",
             values=submitted,
-            toggles=TOGGLES,
+            toggles=[(toggle, TOGGLE_LABELS[toggle]) for toggle in TOGGLES],
             tz=settings.tz,
             error=str(exc),
             status_code=400,

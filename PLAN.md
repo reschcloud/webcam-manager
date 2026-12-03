@@ -276,8 +276,9 @@ Deletes cascade for snapshots/transfers/links; event references are set to NULL.
 - Cameras: list with latest-snapshot thumbnails, create, edit with preview, duplicate,
   delete, enable/disable, mute, "test now" / "capture now" (manual trigger, shows image
   + timing, excluded from stats), link editor for destinations with live template
-  preview. The URL editor separates protocol, host and path/parameters and keeps a
-  composed URL in sync; an unsaved camera can be tested from the form. Cameras can be
+  preview. The camera form uses four sections (image source, schedule, destinations,
+  monitoring) with advanced options collapsed. The primary URL field has an optional
+  URL-parts editor; an unsaved camera can be tested from the form. Cameras can be
   created and previewed without any destination.
 - Destinations: CRUD, "test connection" (connect, mkdir, write + rename + delete
   a test file), fingerprint display/reset, queue view, "retry failed".
@@ -285,8 +286,11 @@ Deletes cascade for snapshots/transfers/links; event references are set to NULL.
 - Settings: notifications, retention, quota, fallback image upload.
 - Secret fields are write-only ("leave blank to keep"); stored state is shown only as
   "set/not set".
-- Non-obvious form fields carry accessible tooltips. Light mode uses raised, clearly
-  separated tiles; tooltips use the popover token in both themes.
+- Non-obvious settings use concise inline help. Light mode uses raised, clearly
+  separated tiles; hover-only tooltips are avoided.
+- On small screens tables hide secondary columns and keep primary state plus grouped
+  actions visible. Repeated actions carry accessible names; navigation marks the
+  current page with `aria-current`.
 - All URLs built with `url_for` so `WCM_ROOT_PATH` (sub-path behind proxy) works.
 
 ## 11. Security
@@ -381,6 +385,9 @@ Written in phase 0 from this plan; updated whenever a decision changes.
 18. `0018-security-and-recovery-hardening.md`
 19. `0019-vendor-snapshot-url-presets.md`
 20. `0020-eupl-1-2-license.md`
+21. `0021-cameras-without-destinations.md`
+22. `0022-pull-prebuilt-images-from-ghcr.md`
+23. `0023-simplified-camera-form.md`
 
 Format: status, context, decision, consequences, alternatives considered.
 

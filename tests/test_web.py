@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 
 from app.camera import FetchResult
 from app.config import get_settings
-from app.crypto import decrypt
+from app.crypto import decrypt, encrypt
 from app.db import SessionLocal
 from app.imaging import make_placeholder
 from app.models import Camera, Destination, Snapshot
@@ -191,7 +191,7 @@ def test_camera_without_destination_can_be_created_and_previewed(client):
 
     edit = client.get(f"/cameras/{camera_id}/edit")
     assert edit.status_code == 200
-    assert "No destination is assigned" in edit.text
+    assert "No upload destination is assigned" in edit.text
     assert "Capture now" in edit.text
     assert "without a destination" in edit.text
 
@@ -346,20 +346,27 @@ def test_root_path_rendering(client):
         assert 'action="/webcams/login"' in page.text
 
 
-def test_camera_form_has_interval_minutes_and_tooltips(client):
+def test_camera_form_has_simplified_sections_and_live_controls(client):
     login(client)
     page = client.get("/cameras/new")
     assert page.status_code == 200
     assert 'name="interval_minutes"' in page.text
     assert 'name="random_offset_seconds"' in page.text
-    assert 'class="tip"' in page.text
-    assert "random delay" in page.text
+    assert 'id="camera_url"' in page.text
     assert 'id="camera_url_scheme"' in page.text
     assert 'id="camera_url_host"' in page.text
     assert 'id="camera_url_path"' in page.text
-    assert 'id="camera_url_preview"' in page.text
+    assert 'id="camera_url_summary"' in page.text
     assert 'id="camera_test_preview"' in page.text
     assert 'data-preview-url="/cameras/preview"' in page.text
+    assert 'id="camera_vendor"' in page.text
+    assert 'data-interval-minutes="5"' in page.text
+    assert 'class="field-help"' in page.text
+    assert 'class="tip"' not in page.text
+    assert 'id="source"' in page.text
+    assert 'id="schedule"' in page.text
+    assert 'id="destinations"' in page.text
+    assert 'id="monitoring"' in page.text
 
 
 def test_camera_url_parts_are_composed_and_saved(client):
@@ -432,6 +439,105 @@ def test_camera_preview_uses_unsaved_form_values(client, monkeypatch):
     }
 
 
+def test_camera_preview_clamps_timeout_and_rejects_userinfo(client, monkeypatch):
+    login(client)
+    page = client.get("/cameras/new")
+    token = token_from(page.text)
+    seen = {}
+
+    async def fake_fetch(runtime, settings):
+        seen["timeout"] = runtime.timeout_seconds
+        return FetchResult(
+            ok=True,
+            data=make_placeholder("preview", datetime(2026, 1, 1, 12, 0)),
+            status_code=200,
+            duration_ms=1,
+        )
+
+    monkeypatch.setattr("app.web.cameras.fetch_snapshot", fake_fetch)
+    response = client.post(
+        "/cameras/preview",
+        data={
+            "_csrf": token,
+            "name": "preview-cam",
+            "url": "http://camera.local/snap.jpg",
+            "auth_type": "none",
+            "extra_headers": "{}",
+            "timeout_seconds": "3600",
+        },
+        follow_redirects=False,
+    )
+    assert response.status_code == 200
+    assert seen["timeout"] == 30
+
+    response = client.post(
+        "/cameras/preview",
+        data={
+            "_csrf": token,
+            "name": "preview-cam",
+            "url": "http://user:secret@camera.local/snap.jpg",
+            "auth_type": "none",
+            "extra_headers": "{}",
+            "timeout_seconds": "5",
+        },
+        follow_redirects=False,
+    )
+    assert response.status_code == 400
+    assert "credentials" in response.json()["error"]
+    assert "secret" not in response.text
+
+
+def test_camera_preview_does_not_reuse_secret_for_changed_host(client, monkeypatch):
+    login(client)
+    with SessionLocal() as db:
+        camera = Camera(
+            name="secret-cam",
+            url="http://camera.local/snap.jpg",
+            auth_type="digest",
+            username="user",
+            password_enc=encrypt(get_settings(), "stored-secret"),
+        )
+        db.add(camera)
+        db.commit()
+        camera_id = camera.id
+
+    page = client.get(f"/cameras/{camera_id}/edit")
+    token = token_from(page.text)
+    response = client.post(
+        "/cameras/preview",
+        data={
+            "_csrf": token,
+            "camera_id": str(camera_id),
+            "name": "secret-cam",
+            "url": "http://other.local/snap.jpg",
+            "auth_type": "digest",
+            "username": "user",
+            "password": "",
+            "extra_headers": "{}",
+            "timeout_seconds": "5",
+        },
+        follow_redirects=False,
+    )
+    assert response.status_code == 400
+    assert "re-enter" in response.json()["error"]
+    assert "stored-secret" not in response.text
+
+
+def test_camera_url_with_userinfo_is_rejected(client):
+    login(client)
+    page = client.get("/cameras")
+    token = token_from(page.text)
+    response = create_camera(
+        client,
+        token,
+        "userinfo-cam",
+        url="http://user:secret@camera.local/snap.jpg",
+    )
+    assert response.status_code == 400
+    assert "credentials" in response.text
+    assert "user:secret@" not in response.text
+
+
 def test_camera_interval_minutes_and_random_offset_are_saved(client):
     login(client)
     page = client.get("/cameras")
@@ -466,14 +572,15 @@ def test_form_minutes_converts_decimal_and_falls_back():
     )
 
 
-def test_camera_form_has_vendor_url_presets(client):
+def test_camera_form_has_vendor_select(client):
     login(client)
     page = client.get("/cameras/new")
     assert page.status_code == 200
     for vendor in ("axis", "hikvision", "reolink", "dahua", "amcrest", "uniview"):
-        assert f'data-camera-preset="{vendor}"' in page.text
+        assert f'<option value="{vendor}">{vendor.title()}</option>' in page.text
     assert 'id="preset_resolution"' in page.text
     assert 'id="preset_compression"' in page.text
+    assert "data-camera-preset" not in page.text
 
 
 def test_new_destination_defaults_to_strict_host_keys(client):
@@ -481,6 +588,11 @@ def test_new_destination_defaults_to_strict_host_keys(client):
     page = client.get("/destinations/new")
     assert page.status_code == 200
     assert 'name="strict_host_key" checked' in page.text
+
+
+def test_csp_allows_blob_preview_images(client):
+    response = client.get("/login")
+    assert "img-src 'self' data: blob:" in response.headers["content-security-policy"]
 
 
 def test_theme_asset_is_served(client):

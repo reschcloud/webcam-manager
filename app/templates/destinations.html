@@ -8,8 +8,16 @@
 
 <div class="table-wrap">
   <table>
+    <caption class="sr-only">Upload destinations and their current state</caption>
     <thead>
-      <tr><th>Destination</th><th>Protocol</th><th>Status</th><th>Uploads</th><th>Last success</th><th>Actions</th></tr>
+      <tr>
+        <th scope="col">Destination</th>
+        <th scope="col" class="col-optional">Protocol</th>
+        <th scope="col">Status</th>
+        <th scope="col" class="col-optional">Uploads</th>
+        <th scope="col" class="col-optional">Last success</th>
+        <th scope="col">Actions</th>
+      </tr>
     </thead>
     <tbody>
     {% for destination in destinations %}
@@ -18,27 +26,36 @@
           <a href="{{ root }}/destinations/{{ destination.id }}/edit">{{ destination.name }}</a>
           <div class="muted small">{{ destination.username }}@{{ destination.host }}:{{ destination.port }}{{ destination.base_dir }}</div>
         </td>
-        <td>
+        <td class="col-optional">
           {{ destination.protocol|upper }}
           {% if destination.protocol == 'ftps' %}<span class="muted small">({{ destination.ftps_mode }})</span>{% endif %}
         </td>
         {% set state = destination_state(destination) %}
         <td><span class="badge {{ state.tone }}">{{ state.label }}</span></td>
-        <td>
+        <td class="col-optional">
           {% if destination.upload_mode == 'interval' %}every {{ destination.upload_interval_seconds|minutes }} min{% else %}immediate{% endif %}
         </td>
-        <td>{{ destination.last_success_at|dt }}</td>
-        <td class="actions">
-          <a class="btn small" href="{{ root }}/destinations/{{ destination.id }}/edit">Edit</a>
-          <form method="post" action="{{ root }}/destinations/{{ destination.id }}/test">
-            <input type="hidden" name="_csrf" value="{{ csrf }}">
-            <button class="btn small" type="submit">Test</button>
-          </form>
-          <form method="post" action="{{ root }}/destinations/{{ destination.id }}/delete"
-                data-confirm="Delete destination '{{ destination.name }}'? Queued transfers are removed.">
-            <input type="hidden" name="_csrf" value="{{ csrf }}">
-            <button class="btn small danger" type="submit">Delete</button>
-          </form>
+        <td class="col-optional">{{ destination.last_success_at|dt }}</td>
+        <td>
+          <div class="actions" role="group" aria-label="Actions for {{ destination.name }}">
+            <a class="btn small" href="{{ root }}/destinations/{{ destination.id }}/edit"
+               aria-label="Edit {{ destination.name }}">Edit</a>
+            <form method="post" action="{{ root }}/destinations/{{ destination.id }}/test">
+              <input type="hidden" name="_csrf" value="{{ csrf }}">
+              <button class="btn small" type="submit"
+                      aria-label="Test connection to {{ destination.name }}">Test connection</button>
+            </form>
+            <details class="row-menu">
+              <summary class="btn small ghost" aria-label="More actions for {{ destination.name }}">More</summary>
+              <div class="row-menu-panel">
+                <form method="post" action="{{ root }}/destinations/{{ destination.id }}/delete"
+                      data-confirm="Delete destination '{{ destination.name }}'? Queued transfers are removed.">
+                  <input type="hidden" name="_csrf" value="{{ csrf }}">
+                  <button class="btn small danger" type="submit">Delete</button>
+                </form>
+              </div>
+            </details>
+          </div>
         </td>
       </tr>
     {% else %}

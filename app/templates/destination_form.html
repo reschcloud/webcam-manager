@@ -1,5 +1,4 @@
 {% extends "base.html" %}
-{% from "_macros.html" import tip %}
 {% block title %}{{ 'Edit' if destination else 'New' }} destination · Webcam Manager{% endblock %}
 {% block content %}
 <div class="page-head">
@@ -22,53 +21,53 @@
   <section class="card">
     <h2>Server</h2>
     <div class="grid two">
-      <label><span class="label-title">Name{{ tip("Unique name for this destination. Camera links and notifications use this name.") }}</span>
+      <label>Name
         <input name="name" value="{{ form.name }}" required maxlength="120">
       </label>
-      <label><span class="label-title">Enabled{{ tip("When disabled, no new transfers are queued or uploaded to this destination. Existing camera links remain configured.") }}</span>
+      <label>Enabled
         <span class="check"><input type="checkbox" name="enabled" {% if form.enabled %}checked{% endif %}> upload to this destination</span>
       </label>
     </div>
     <div class="grid three">
-      <label><span class="label-title">Protocol{{ tip("FTPS uses FTP over TLS, SFTP uses SSH, SCP uses the SSH exec channel. Match the protocol offered by the server.") }}</span>
+      <label>Protocol
         <select name="protocol" id="dest_protocol">
           {% for value in ['ftps','sftp','scp'] %}
             <option value="{{ value }}" {% if form.protocol == value %}selected{% endif %}>{{ value|upper }}</option>
           {% endfor %}
         </select>
       </label>
-      <label id="dest-ftps-mode-wrap"><span class="label-title">FTPS mode{{ tip("Explicit starts plain FTP and upgrades with AUTH TLS (usually port 21). Implicit uses TLS from the first byte (usually port 990).") }}</span>
+      <label id="dest-ftps-mode-wrap">FTPS mode
         <select name="ftps_mode" id="dest_ftps_mode">
           <option value="explicit" {% if form.ftps_mode == 'explicit' %}selected{% endif %}>Explicit (AUTH TLS)</option>
           <option value="implicit" {% if form.ftps_mode == 'implicit' %}selected{% endif %}>Implicit (port 990)</option>
         </select>
       </label>
-      <label><span class="label-title">Port{{ tip("TCP port on the server. FTPS explicit is usually 21, implicit 990, SFTP/SCP 22.") }}</span>
+      <label>Port
         <input type="number" name="port" id="dest_port" min="1" max="65535" value="{{ form.port }}" required>
       </label>
     </div>
     <div class="grid two">
-      <label><span class="label-title">Host{{ tip("Hostname or IP address of the FTP/SSH server.") }}</span>
+      <label>Host
         <input name="host" value="{{ form.host }}" required>
       </label>
-      <label><span class="label-title">Username{{ tip("Login name on the destination server.") }}</span>
+      <label>Username
         <input name="username" value="{{ form.username }}" autocomplete="off">
       </label>
     </div>
     <div class="grid two">
-      <label><span class="label-title">Authentication{{ tip("Password authentication works for all protocols. SSH private keys are supported for SFTP and SCP.") }}</span>
+      <label>Authentication
         <select name="auth_type" id="dest_auth_type">
           <option value="password" {% if form.auth_type == 'password' %}selected{% endif %}>Password</option>
           <option value="key" {% if form.auth_type == 'key' %}selected{% endif %}>SSH private key (SFTP/SCP)</option>
         </select>
       </label>
-      <label><span class="label-title">Base directory (absolute){{ tip("Absolute remote directory. Camera links render their relative directories below this path and can never escape it.") }}</span>
+      <label>Base directory (absolute)
         <input name="base_dir" value="{{ form.base_dir }}" required>
       </label>
     </div>
 
     <div id="dest-password" class="subcard">
-      <label><span class="label-title">Password{{ tip("Server password. It is encrypted with WCM_SECRET_KEY; leave blank to keep the stored value.") }}</span>
+      <label>Password
         <input type="password" name="password" autocomplete="new-password"
                placeholder="{{ 'leave blank to keep current' if form.has_password else '' }}">
       </label>
@@ -78,11 +77,11 @@
     </div>
 
     <div id="dest-key" class="subcard">
-      <label><span class="label-title">Private key (OpenSSH PEM, unencrypted or with passphrase){{ tip("SSH private key for SFTP/SCP. It is stored encrypted; leave blank to keep the stored key.") }}</span>
+      <label>Private key (OpenSSH PEM, unencrypted or with passphrase)
         <textarea name="private_key" rows="6" spellcheck="false"
                   placeholder="{{ 'leave blank to keep current' if form.has_private_key else '-----BEGIN OPENSSH PRIVATE KEY-----' }}"></textarea>
       </label>
-      <label><span class="label-title">Key passphrase (optional){{ tip("Passphrase for an encrypted private key. It is stored encrypted together with the key.") }}</span>
+      <label>Key passphrase (optional)
         <input type="password" name="key_passphrase" autocomplete="new-password">
       </label>
       {% if form.has_private_key %}
@@ -95,15 +94,15 @@
     <h2>Security and transfer</h2>
     <div class="grid two">
       <label class="check"><input type="checkbox" name="verify_tls" {% if form.verify_tls %}checked{% endif %}>
-        verify FTPS TLS certificate{{ tip("Validates the server certificate for FTPS. Disable only for self-signed certificates you trust.") }}</label>
+        verify FTPS TLS certificate</label>
       <label class="check"><input type="checkbox" name="strict_host_key" {% if form.strict_host_key %}checked{% endif %}>
-        strict SSH host key check (required by default; uncheck explicitly for TOFU){{ tip("Strict mode only connects if the server key matches the pinned fingerprint. Unchecking enables trust-on-first-use.") }}</label>
+        strict SSH host key check (required by default; uncheck explicitly for TOFU)</label>
     </div>
     <div class="grid two">
       <label class="check"><input type="checkbox" name="passive" {% if form.passive %}checked{% endif %}>
-        FTPS passive mode{{ tip("Passive mode is required by most firewalls and NAT setups. Use active only if the server supports it.") }}</label>
+        FTPS passive mode</label>
       <label class="check"><input type="checkbox" name="atomic_upload" {% if form.atomic_upload %}checked{% endif %}>
-        atomic upload (temp file + rename){{ tip("Uploads to a temporary name and renames it into place. Disable only if the server cannot rename or delete files.") }}</label>
+        atomic upload (temp file + rename)</label>
     </div>
     {% if form.host_key_fingerprint %}
       <p class="hint">Pinned SSH host key: <code>{{ form.host_key_fingerprint }}</code></p>
@@ -113,33 +112,34 @@
   </section>
 
   <section class="card">
-    <h2>Batching and retries</h2>
+    <h2>Uploads and retries</h2>
     <div class="grid three">
-      <label><span class="label-title">Upload mode{{ tip("Immediate uploads shortly after new images arrive, debounced to batch cameras in the same slot. Fixed interval only uploads on a timer.") }}</span>
+      <label>Upload mode
         <select name="upload_mode">
           <option value="immediate" {% if form.upload_mode == 'immediate' %}selected{% endif %}>Immediate (debounced)</option>
           <option value="interval" {% if form.upload_mode == 'interval' %}selected{% endif %}>Fixed interval</option>
         </select>
       </label>
-      <label><span class="label-title">Interval (minutes, min 0.17 = 10 s){{ tip("How often a fixed-interval destination checks for pending uploads. Immediate mode ignores this value.") }}</span>
+      <label>Upload interval (minutes)
         <input type="number" name="upload_interval_minutes" min="0.17" step="any" value="{{ form.upload_interval_seconds|minutes }}">
       </label>
-      <label><span class="label-title">Batch size{{ tip("Maximum number of queued files sent over one connection per run. Larger batches mean fewer connections but longer individual runs.") }}</span>
+      <label>Batch size
         <input type="number" name="max_batch_size" min="1" max="500" value="{{ form.max_batch_size }}">
       </label>
     </div>
     <div class="grid three">
-      <label><span class="label-title">Max attempts{{ tip("Failed transfers are retried with backoff. After this many attempts they become failed and can be retried manually.") }}</span>
+      <label>Max attempts
         <input type="number" name="max_attempts" min="1" max="100" value="{{ form.max_attempts }}">
       </label>
-      <label><span class="label-title">Max age (hours, 0 = unlimited){{ tip("Pending transfers older than this expire instead of being uploaded. 0 disables expiry.") }}</span>
+      <label>Keep pending uploads for (hours, 0 = forever)
         <input type="number" name="max_age_hours" min="0" max="8760" value="{{ form.max_age_hours }}">
       </label>
-      <label><span class="label-title">Offline after N failed batches{{ tip("Consecutive failed upload batches before the destination is marked offline and notifications are sent.") }}</span>
+      <label>Mark offline after N failed batches
         <input type="number" name="failure_threshold" min="1" max="100" value="{{ form.failure_threshold }}">
       </label>
     </div>
-    <p class="hint">Backoff: 30 s, 2 min, 10 min, 30 min, then hourly. For a fixed "latest" filename only the newest queued version is uploaded.</p>
+    <p class="field-help">Minimum upload interval is 10 seconds. Immediate batches images from the same capture slot over one connection; fixed interval only uploads on a timer.</p>
+    <p class="field-help">Backoff: 30 s, 2 min, 10 min, 30 min, then hourly. For a fixed "latest" filename only the newest queued version is uploaded.</p>
   </section>
 
   <div class="form-actions">

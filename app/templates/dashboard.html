@@ -22,12 +22,12 @@
     <div class="stat-value">
       {% if stats.transfer_success is not none %}{{ stats.transfer_success }}%{% else %}—{% endif %}
     </div>
-    <div class="stat-label">uploads succeeded</div>
-    <div class="stat-sub">{{ stats.uploaded_bytes|bytes }}</div>
+    <div class="stat-label">upload success (24 h)</div>
+    <div class="stat-sub">{{ stats.uploaded_bytes|bytes }} uploaded</div>
   </div>
   <div class="stat">
     <div class="stat-value">{{ stats.queue.backlog }}</div>
-    <div class="stat-label">queued transfers</div>
+    <div class="stat-label">pending uploads</div>
     <div class="stat-sub">{{ stats.disk.free|bytes }} free disk</div>
   </div>
 </div>
@@ -43,10 +43,14 @@
   </div>
   <div class="table-wrap">
     <table>
+      <caption class="sr-only">Cameras, status and availability</caption>
       <thead>
         <tr>
-          <th></th><th>Camera</th><th>Status</th><th>Availability</th>
-          <th>Last success</th><th>Next run</th><th>Last error</th>
+          <th scope="col"></th><th scope="col">Camera</th><th scope="col">Status</th>
+          <th scope="col" class="col-optional">Availability</th>
+          <th scope="col" class="col-optional">Last success</th>
+          <th scope="col" class="col-optional">Next run</th>
+          <th scope="col" class="col-optional">Last error</th>
         </tr>
       </thead>
       <tbody>
@@ -70,7 +74,7 @@
             <span class="badge {{ state.tone }}">{{ state.label }}</span>
             {% if not camera.enabled_links %}<span class="badge warn">no destination</span>{% endif %}
           </td>
-          <td class="availability">
+          <td class="availability col-optional">
             {% for label in ['24h', '7d', '30d'] %}
               {% set value = row.availability[label] %}
               <div class="avail-row">
@@ -85,9 +89,9 @@
             {% endfor %}
             {% if row.stale_24h %}<div class="muted small">{{ row.stale_24h }} stale capture(s)</div>{% endif %}
           </td>
-          <td>{{ camera.last_success_at|dt }}</td>
-          <td>{{ row.next_run|dt }}</td>
-          <td class="error-text">{{ camera.last_error or '' }}</td>
+          <td class="col-optional">{{ camera.last_success_at|dt }}</td>
+          <td class="col-optional">{{ row.next_run|dt }}</td>
+          <td class="error-text col-optional">{{ camera.last_error or '' }}</td>
         </tr>
       {% else %}
         <tr><td colspan="7" class="muted">No cameras configured yet.</td></tr>
@@ -101,8 +105,15 @@
   <h2>Destinations</h2>
   <div class="table-wrap">
     <table>
+      <caption class="sr-only">Upload destinations and their status</caption>
       <thead>
-        <tr><th>Destination</th><th>Status</th><th>Uploads (24 h)</th><th>Success</th><th>Volume</th><th>Last error</th></tr>
+        <tr>
+          <th scope="col">Destination</th><th scope="col">Status</th>
+          <th scope="col" class="col-optional">Uploads (24 h)</th>
+          <th scope="col" class="col-optional">Success</th>
+          <th scope="col" class="col-optional">Volume</th>
+          <th scope="col" class="col-optional">Last error</th>
+        </tr>
       </thead>
       <tbody>
       {% for row in stats.destinations %}
@@ -114,10 +125,10 @@
           </td>
           {% set state = destination_state(destination) %}
           <td><span class="badge {{ state.tone }}">{{ state.label }}</span></td>
-          <td>{{ row.ok }} ok / {{ row.failed }} failed</td>
-          <td>{% if row.success_rate is not none %}{{ row.success_rate }}%{% else %}<span class="muted">—</span>{% endif %}</td>
-          <td>{{ row.bytes|bytes }}</td>
-          <td class="error-text">{{ destination.last_error or '' }}</td>
+          <td class="col-optional">{{ row.ok }} ok / {{ row.failed }} failed</td>
+          <td class="col-optional">{% if row.success_rate is not none %}{{ row.success_rate }}%{% else %}<span class="muted">—</span>{% endif %}</td>
+          <td class="col-optional">{{ row.bytes|bytes }}</td>
+          <td class="error-text col-optional">{{ destination.last_error or '' }}</td>
         </tr>
       {% else %}
         <tr><td colspan="6" class="muted">No destinations configured yet.</td></tr>
@@ -131,7 +142,8 @@
   <h2>Recent events</h2>
   <div class="table-wrap">
     <table>
-      <thead><tr><th>Time</th><th>Kind</th><th>Message</th></tr></thead>
+      <caption class="sr-only">Recent events</caption>
+      <thead><tr><th scope="col">Time</th><th scope="col">Kind</th><th scope="col">Message</th></tr></thead>
       <tbody>
       {% for event in stats.events %}
         <tr>

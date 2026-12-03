@@ -14,11 +14,11 @@
 <header class="topbar">
   <a class="brand" href="{{ root }}/">Webcam Manager</a>
   <nav>
-    <a href="{{ root }}/" class="{{ 'active' if path == '/' else '' }}">Dashboard</a>
-    <a href="{{ root }}/cameras" class="{{ 'active' if path.startswith('/cameras') else '' }}">Cameras</a>
-    <a href="{{ root }}/destinations" class="{{ 'active' if path.startswith('/destinations') else '' }}">Destinations</a>
-    <a href="{{ root }}/events" class="{{ 'active' if path.startswith('/events') else '' }}">Events</a>
-    <a href="{{ root }}/settings" class="{{ 'active' if path.startswith('/settings') else '' }}">Settings</a>
+    <a href="{{ root }}/" class="{{ 'active' if path == '/' else '' }}" {% if path == '/' %}aria-current="page"{% endif %}>Dashboard</a>
+    <a href="{{ root }}/cameras" class="{{ 'active' if path.startswith('/cameras') else '' }}" {% if path.startswith('/cameras') %}aria-current="page"{% endif %}>Cameras</a>
+    <a href="{{ root }}/destinations" class="{{ 'active' if path.startswith('/destinations') else '' }}" {% if path.startswith('/destinations') %}aria-current="page"{% endif %}>Destinations</a>
+    <a href="{{ root }}/events" class="{{ 'active' if path.startswith('/events') else '' }}" {% if path.startswith('/events') %}aria-current="page"{% endif %}>Events</a>
+    <a href="{{ root }}/settings" class="{{ 'active' if path.startswith('/settings') else '' }}" {% if path.startswith('/settings') %}aria-current="page"{% endif %}>Settings</a>
   </nav>
   <div class="topbar-right">
     <div id="themeSeg" class="segmented" role="group" aria-label="Theme">

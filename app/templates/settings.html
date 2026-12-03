@@ -1,5 +1,4 @@
 {% extends "base.html" %}
-{% from "_macros.html" import tip %}
 {% block title %}Settings · Webcam Manager{% endblock %}
 {% block content %}
 <div class="page-head">
@@ -13,15 +12,16 @@
   <section class="card">
     <h2>Email notifications</h2>
     <label class="check"><input type="checkbox" name="smtp_enabled" {% if values.smtp_enabled == 'true' %}checked{% endif %}>
-      enable email notifications{{ tip("Sends outage, recovery and stale-camera notifications by email. Disabled cameras are muted per camera.") }}</label>
+      enable email notifications</label>
+    <p class="field-help">Passwords and tokens are write-only: leave a field blank to keep the stored value.</p>
     <div class="grid three">
-      <label><span class="label-title">SMTP host{{ tip("Hostname of the SMTP server, e.g. smtp.example.com.") }}</span>
+      <label>SMTP host
         <input name="smtp_host" value="{{ values.smtp_host }}">
       </label>
-      <label><span class="label-title">Port{{ tip("SMTP port: 587 for STARTTLS, 465 for SSL/TLS.") }}</span>
+      <label>Port
         <input type="number" name="smtp_port" min="1" max="65535" value="{{ values.smtp_port or 587 }}">
       </label>
-      <label><span class="label-title">Security{{ tip("STARTTLS upgrades a plain connection. SSL/TLS connects encrypted from the start. Plain is refused for authenticated delivery.") }}</span>
+      <label>Security
         <select name="smtp_mode">
           {% for value, label in [('starttls','STARTTLS'), ('ssl','SSL/TLS'), ('plain','Plain')] %}
             <option value="{{ value }}" {% if values.smtp_mode == value %}selected{% endif %}>{{ label }}</option>
@@ -30,18 +30,18 @@
       </label>
     </div>
     <div class="grid three">
-      <label><span class="label-title">Username{{ tip("SMTP login name, if the server requires authentication.") }}</span>
+      <label>Username
         <input name="smtp_user" value="{{ values.smtp_user }}" autocomplete="off">
       </label>
-      <label><span class="label-title">Password{{ tip("SMTP password. It is stored encrypted; leave blank to keep the current value.") }}</span>
+      <label>Password
         <input type="password" name="smtp_password" autocomplete="new-password"
                placeholder="{{ 'leave blank to keep current' if values.has_smtp_password else '' }}">
       </label>
-      <label><span class="label-title">From address{{ tip("Sender address used in notification emails.") }}</span>
+      <label>From address
         <input name="smtp_from" value="{{ values.smtp_from }}" placeholder="webcam@example.com">
       </label>
     </div>
-    <label><span class="label-title">Recipients (comma separated){{ tip("One or more recipient addresses, separated by commas.") }}</span>
+    <label>Recipients (comma separated)
       <input name="smtp_to" value="{{ values.smtp_to }}" placeholder="ops@example.com">
     </label>
     {% if values.has_smtp_password %}
@@ -52,13 +52,13 @@
   <section class="card">
     <h2>Telegram notifications</h2>
     <label class="check"><input type="checkbox" name="telegram_enabled" {% if values.telegram_enabled == 'true' %}checked{% endif %}>
-      enable Telegram notifications{{ tip("Sends the same outage, recovery and stale-camera notifications through a Telegram bot.") }}</label>
+      enable Telegram notifications</label>
     <div class="grid two">
-      <label><span class="label-title">Bot token{{ tip("Token from @BotFather. It is stored encrypted; leave blank to keep the current token.") }}</span>
+      <label>Bot token
         <input type="password" name="telegram_bot_token" autocomplete="off"
                placeholder="{{ 'leave blank to keep current' if values.has_telegram_token else '123456:ABC...' }}">
       </label>
-      <label><span class="label-title">Chat IDs (comma separated){{ tip("One or more Telegram chat IDs that should receive the messages.") }}</span>
+      <label>Chat IDs (comma separated)
         <input name="telegram_chat_ids" value="{{ values.telegram_chat_ids }}">
       </label>
     </div>
@@ -68,11 +68,11 @@
   </section>
 
   <section class="card">
-    <h2>Notification triggers{{ tip("Choose which state changes produce a notification. Camera and destination mutes still apply.") }}</h2>
+    <h2>Notification triggers</h2>
     <div class="grid three">
-      {% for toggle in toggles %}
+      {% for toggle, label in toggles %}
         <label class="check"><input type="checkbox" name="{{ toggle }}" {% if values[toggle] == 'true' %}checked{% endif %}>
-          {{ toggle.replace('notify_', '').replace('_', ' ') }}</label>
+          {{ label }}</label>
       {% endfor %}
     </div>
   </section>
@@ -80,17 +80,17 @@
   <section class="card">
     <h2>Retention and cache</h2>
     <div class="grid three">
-      <label><span class="label-title">Snapshot files and raw rows (days, 0 = keep){{ tip("Deletes local snapshot files and raw snapshot rows older than this. Files still needed by pending uploads are kept.") }}</span>
+      <label>Snapshot files and raw rows (days, 0 = keep)
         <input type="number" name="snapshot_retention_days" min="0" max="3650" value="{{ values.snapshot_retention_days or 30 }}">
       </label>
-      <label><span class="label-title">Events (days, 0 = keep){{ tip("Deletes event history older than this after the daily cleanup.") }}</span>
+      <label>Events (days, 0 = keep)
         <input type="number" name="event_retention_days" min="0" max="3650" value="{{ values.event_retention_days or 90 }}">
       </label>
-      <label><span class="label-title">Hourly statistics (days, 0 = keep){{ tip("Keeps aggregated hourly availability and upload statistics for this long. 0 keeps them forever.") }}</span>
+      <label>Hourly statistics (days, 0 = keep)
         <input type="number" name="stats_retention_days" min="0" max="3650" value="{{ values.stats_retention_days or 400 }}">
       </label>
     </div>
-    <label><span class="label-title">Cache quota (MB, 0 = unlimited){{ tip("Evicts the oldest unreferenced snapshots when the local cache grows beyond this size. 0 disables the quota.") }}</span>
+    <label>Cache quota (MB, 0 = unlimited)
       <input type="number" name="cache_quota_mb" min="0" value="{{ values.cache_quota_mb or 0 }}">
     </label>
     <p class="hint">Files referenced by pending uploads are never deleted. Statistics survive raw-row cleanup because they are aggregated hourly.</p>

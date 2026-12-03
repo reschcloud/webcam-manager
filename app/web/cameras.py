@@ -46,7 +46,24 @@ def split_camera_url(url: str) -> tuple[str, str, str]:
     path = parts.path or "/"
     if parts.query:
         path = f"{path}?{parts.query}"
-    return (parts.scheme or "http", parts.netloc, path)
+    host = parts.hostname or ""
+    if parts.port:
+        host = f"{host}:{parts.port}"
+    return (parts.scheme or "http", host, path)
+
+
+def safe_camera_url(url: str) -> str:
+    """Strip URL userinfo before rendering it back into a form."""
+    scheme, host, path = split_camera_url(url)
+    if not host:
+        return url
+    return compose_camera_url(scheme, host, path)
+
+
+def _url_origin(url: str) -> tuple[str, str, int]:
+    parts = urlsplit(url)
+    port = parts.port or (443 if parts.scheme.lower() == "https" else 80)
+    return (parts.scheme.lower(), (parts.hostname or "").lower(), port)
 
 
 def compose_camera_url(scheme: str, host: str, path: str) -> str:
@@ -97,6 +114,7 @@ def _form_new(destinations: list[Destination]) -> dict:
         "id": None,
         "name": "",
         "url": "",
+        "url_display": "",
         "url_scheme": "http",
         "url_host": "",
         "url_path": "/",
@@ -140,11 +158,13 @@ def _form_from_camera(camera: Camera, destinations: list[Destination]) -> dict:
             "archive_filename_template": link.archive_filename_template or "",
             "latest_filename": link.latest_filename or "",
         }
-    url_scheme, url_host, url_path = split_camera_url(camera.url)
+    safe_url = safe_camera_url(camera.url)
+    url_scheme, url_host, url_path = split_camera_url(safe_url)
     return {
         "id": camera.id,
         "name": camera.name,
-        "url": camera.url,
+        "url": safe_url,
+        "url_display": safe_url,
         "url_scheme": url_scheme,
         "url_host": url_host,
         "url_path": url_path,
@@ -202,6 +222,7 @@ def _form_from_request(form, destinations: list[Destination], current: dict) -> 
         "id": current.get("id"),
         "name": form_text(form, "name"),
         "url": url,
+        "url_display": safe_camera_url(url) if url else "",
         "url_scheme": url_scheme,
         "url_host": url_host,
         "url_path": url_path,
@@ -251,6 +272,8 @@ def _validate(
     parts = urlsplit(data["url"])
     if parts.scheme not in {"http", "https"} or not parts.netloc:
         raise ValueError("URL must be an absolute http:// or https:// URL.")
+    if parts.username or parts.password:
+        raise ValueError("Do not put credentials in the URL; use Authentication instead.")
     if data["auth_type"] not in AUTH_TYPES:
         raise ValueError("Unknown authentication type.")
     if data["auth_type"] in {"basic", "digest"} and not data["username"]:
@@ -405,6 +428,8 @@ def _preview_runtime(db: Session, form) -> CameraRuntime:
     parts = urlsplit(url)
     if parts.scheme not in {"http", "https"} or not parts.netloc:
         raise ValueError("URL must be an absolute http:// or https:// URL.")
+    if parts.username or parts.password:
+        raise ValueError("Do not put credentials in the URL; use Authentication instead.")
 
     auth_type = form_text(form, "auth_type", "none")
     if auth_type not in AUTH_TYPES:
@@ -426,16 +451,21 @@ def _preview_runtime(db: Session, form) -> CameraRuntime:
         except ValueError:
             camera = None
 
+    same_origin = camera is not None and _url_origin(camera.url) == _url_origin(url)
     password_enc = None
     if password:
         password_enc = encrypt(settings, password)
-    elif camera is not None and not form_bool(form, "clear_password"):
+    elif camera is not None and same_origin and not form_bool(form, "clear_password"):
         password_enc = camera.password_enc
+    elif camera is not None and camera.password_enc and not form_bool(form, "clear_password"):
+        raise ValueError("Camera address changed; re-enter the stored password.")
     token_enc = None
     if token:
         token_enc = encrypt(settings, token)
-    elif camera is not None and not form_bool(form, "clear_token"):
+    elif camera is not None and same_origin and not form_bool(form, "clear_token"):
         token_enc = camera.token_enc
+    elif camera is not None and camera.token_enc and not form_bool(form, "clear_token"):
+        raise ValueError("Camera address changed; re-enter the stored token.")
     if auth_type in {"bearer", "header", "query"} and not token_enc:
         raise ValueError("A token is required for this authentication type.")
 
@@ -450,7 +480,7 @@ def _preview_runtime(db: Session, form) -> CameraRuntime:
         auth_param_name=auth_param_name,
         extra_headers=_parse_extra_headers(form_text(form, "extra_headers", "{}")),
         verify_tls=form_bool(form, "verify_tls"),
-        timeout_seconds=max(1, form_int(form, "timeout_seconds", 20)),
+        timeout_seconds=min(30, max(1, form_int(form, "timeout_seconds", 20))),
     )
 
 
@@ -481,6 +511,7 @@ async def camera_preview(request: Request, db: Session = Depends(get_db)):
             "Cache-Control": "no-store",
             "X-WCM-Duration-Ms": str(result.duration_ms),
             "X-WCM-Status": str(result.status_code or ""),
+            "X-WCM-Bytes": str(len(prepared.data)),
         },
     )
 
