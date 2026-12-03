@@ -167,13 +167,13 @@
     return parsed.pathname + parsed.search;
   }
 
-  function initCameraUrlEditor() {
-    var input = document.getElementById("camera_url");
+  function initVariantUrlEditor(slot) {
+    var input = document.getElementById("variant_" + slot + "_url");
     if (!input) return;
-    var summary = document.getElementById("camera_url_summary");
-    var scheme = document.getElementById("camera_url_scheme");
-    var host = document.getElementById("camera_url_host");
-    var path = document.getElementById("camera_url_path");
+    var summary = document.getElementById("variant_" + slot + "_summary");
+    var scheme = document.getElementById("variant_" + slot + "_scheme");
+    var host = document.getElementById("variant_" + slot + "_host");
+    var path = document.getElementById("variant_" + slot + "_path");
 
     function renderSummary() {
       if (!summary) return;
@@ -182,7 +182,7 @@
       if (!parsed) {
         summary.textContent = input.value.trim()
           ? "Enter a valid http(s) URL."
-          : "Enter the full still-image URL from the camera documentation.";
+          : "Enter the full still-image URL for this parameter set.";
         return;
       }
       summary.appendChild(document.createTextNode("Requests: "));
@@ -230,22 +230,19 @@
     renderParts();
   }
 
-  function initCameraPreview() {
-    var button = document.getElementById("camera_test_preview");
-    if (!button) return;
+  function initVariantPreview(button) {
     var form = button.closest("form");
-    var input = document.getElementById("camera_url");
-    var status = document.getElementById("camera_test_status");
-    var result = document.getElementById("camera_test_result");
-    var image = document.getElementById("camera_test_image");
-    var meta = document.getElementById("camera_test_meta");
-    if (!form || !status || !result || !image) return;
-
+    var url = document.getElementById(button.dataset.variantUrl);
+    var status = document.getElementById(button.dataset.status);
+    var result = document.getElementById(button.dataset.result);
+    if (!form || !url || !status || !result) return;
+    var image = document.getElementById(result.id.replace(/_result$/, "_image"));
+    var meta = document.getElementById(result.id.replace(/_result$/, "_meta"));
     var objectUrl = null;
     var controller = null;
 
     function clearResult() {
-      image.removeAttribute("src");
+      if (image) image.removeAttribute("src");
       result.hidden = true;
       if (meta) meta.textContent = "";
       if (objectUrl) {
@@ -263,8 +260,12 @@
 
       var data = new FormData(form);
       data.delete("fallback_image");
+      data.set("url", url.value);
       var timeoutInput = form.querySelector('[name="timeout_seconds"]');
-      var timeout = Math.min(30, Math.max(1, parseInt(timeoutInput && timeoutInput.value, 10) || 20));
+      var timeout = Math.min(
+        30,
+        Math.max(1, parseInt(timeoutInput && timeoutInput.value, 10) || 20)
+      );
       controller = new AbortController();
       var timer = window.setTimeout(function () {
         if (controller) controller.abort();
@@ -293,7 +294,7 @@
           }
           return response.blob().then(function (blob) {
             objectUrl = URL.createObjectURL(blob);
-            image.src = objectUrl;
+            if (image) image.src = objectUrl;
             result.hidden = false;
             status.dataset.state = "ok";
             var ms = response.headers.get("X-WCM-Duration-Ms");
@@ -305,7 +306,7 @@
               (ms ? " · " + ms + " ms" : "");
             if (meta) {
               meta.textContent =
-                (input ? input.value : "Snapshot") +
+                url.value +
                 (bytes ? " · " + (bytes / 1024).toFixed(1) + " KB" : "");
             }
           });
@@ -328,21 +329,81 @@
     window.addEventListener("pagehide", clearResult);
   }
 
-  function initCameraPresets() {
-    var vendor = document.getElementById("camera_vendor");
-    var input = document.getElementById("camera_url");
-    var resolution = document.getElementById("preset_resolution");
-    var compression = document.getElementById("preset_compression");
-    var resolutionWrap = document.getElementById("preset_resolution_wrap");
-    var compressionWrap = document.getElementById("preset_compression_wrap");
-    var note = document.getElementById("preset_note");
-    var authHint = document.getElementById("preset_auth_hint");
-    var authText = document.getElementById("preset_auth_text");
-    var authApply = document.getElementById("preset_auth_apply");
-    var auth = document.getElementById("auth_type");
-    var conflict = document.getElementById("preset_conflict");
-    var keep = document.getElementById("preset_keep");
-    var replace = document.getElementById("preset_replace");
+  function initVariantSchedule(slot) {
+    var interval = document.getElementById("variant_" + slot + "_interval_minutes");
+    if (!interval) return;
+    var offset = document.querySelector('[name="variant_' + slot + '_offset_seconds"]');
+    var jitter = document.querySelector('[name="variant_' + slot + '_random_offset_seconds"]');
+    var summary = document.getElementById("variant_" + slot + "_schedule_summary");
+    var windowToggle = document.getElementById("variant_" + slot + "_active_window");
+    var windowFields = document.getElementById("variant_" + slot + "_active_fields");
+    var from = document.querySelector('[name="variant_' + slot + '_active_from"]');
+    var until = document.querySelector('[name="variant_' + slot + '_active_until"]');
+    var nameInput = document.querySelector('[name="variant_' + slot + '_name"]');
+
+    function formatMinutes(value) {
+      var minutes = parseFloat(value);
+      if (isNaN(minutes)) return "—";
+      var seconds = Math.round(minutes * 60);
+      if (seconds < 60) return seconds + " s";
+      var wholeMinutes = Math.floor(seconds / 60);
+      var rest = seconds % 60;
+      if (!rest) return wholeMinutes + " min";
+      return wholeMinutes + " min " + rest + " s";
+    }
+
+    function renderSummary() {
+      if (!summary) return;
+      var label = nameInput && nameInput.value.trim() ? nameInput.value.trim() : "Set " + slot;
+      var text = label + " captures every " + formatMinutes(interval.value);
+      var offsetValue = offset ? parseInt(offset.value, 10) || 0 : 0;
+      var jitterValue = jitter ? parseInt(jitter.value, 10) || 0 : 0;
+      if (offsetValue) text += ", offset " + offsetValue + " s";
+      if (jitterValue) text += ", random spread 0–" + jitterValue + " s";
+      if (windowToggle && windowToggle.checked && from && until && from.value && until.value) {
+        text += ", only between " + from.value + " and " + until.value;
+      }
+      summary.textContent = text + ".";
+    }
+
+    function syncWindow() {
+      if (!windowFields || !windowToggle) return;
+      windowFields.hidden = !windowToggle.checked;
+      if (!windowToggle.checked) {
+        if (from) from.value = "";
+        if (until) until.value = "";
+      }
+      renderSummary();
+    }
+
+    document
+      .querySelectorAll('[data-variant-interval="' + slot + '"]')
+      .forEach(function (button) {
+        button.addEventListener("click", function () {
+          interval.value = button.dataset.intervalMinutes;
+          interval.dispatchEvent(new Event("input", { bubbles: true }));
+          renderSummary();
+        });
+      });
+    interval.addEventListener("input", renderSummary);
+    if (offset) offset.addEventListener("input", renderSummary);
+    if (jitter) jitter.addEventListener("input", renderSummary);
+    if (from) from.addEventListener("input", renderSummary);
+    if (until) until.addEventListener("input", renderSummary);
+    if (nameInput) nameInput.addEventListener("input", renderSummary);
+    if (windowToggle) windowToggle.addEventListener("change", syncWindow);
+    syncWindow();
+  }
+
+  function initVariantPresets(slot) {
+    var vendor = document.getElementById("variant_" + slot + "_vendor");
+    var input = document.getElementById("variant_" + slot + "_url");
+    var resolution = document.getElementById("variant_" + slot + "_resolution");
+    var compression = document.getElementById("variant_" + slot + "_compression");
+    var resolutionWrap = document.getElementById("variant_" + slot + "_resolution_wrap");
+    var compressionWrap = document.getElementById("variant_" + slot + "_compression_wrap");
+    var note = document.getElementById("variant_" + slot + "_preset_note");
+    var conflict = document.getElementById("variant_" + slot + "_preset_conflict");
     if (
       !vendor ||
       !input ||
@@ -351,9 +412,7 @@
       !resolutionWrap ||
       !compressionWrap ||
       !note ||
-      !conflict ||
-      !keep ||
-      !replace
+      !conflict
     )
       return;
 
@@ -379,15 +438,6 @@
       uniview:
         "Uniview LAPI: stream 0 = main, 1 = sub. Size/quality are device settings.",
     };
-    var authHints = {
-      axis: ["digest", "Axis usually uses Digest authentication."],
-      hikvision: ["digest", "Hikvision usually uses Digest authentication."],
-      reolink: ["basic", "Reolink usually uses Basic authentication."],
-      dahua: ["digest", "Dahua usually uses Digest authentication."],
-      amcrest: ["digest", "Amcrest usually uses Digest authentication."],
-      uniview: ["digest", "Uniview usually uses Digest authentication."],
-    };
-
     var selected = "";
     var lastGenerated = null;
     var pending = null;
@@ -402,21 +452,21 @@
       var caps = capabilities(name);
       resolutionWrap.hidden = !caps.resolution;
       compressionWrap.hidden = !caps.compression;
-      if (authHint && authText && authApply) {
-        if (name && authHints[name]) {
-          authHint.hidden = false;
-          authText.textContent = authHints[name][1];
-          authApply.dataset.auth = authHints[name][0];
-        } else {
-          authHint.hidden = true;
-        }
-      }
     }
 
     function updateNote() {
       note.textContent = selected
         ? notes[selected]
-        : "Choose a brand after entering a camera address.";
+        : "Choose a brand after entering this set's URL.";
+    }
+
+    function compressionValue() {
+      var value = parseInt(compression.value, 10);
+      var clamped = isNaN(value) ? 25 : Math.max(0, Math.min(100, value));
+      if (compression.value !== String(clamped)) {
+        compression.value = String(clamped);
+      }
+      return String(clamped);
     }
 
     function buildPath(name) {
@@ -454,15 +504,6 @@
       return "";
     }
 
-    function compressionValue() {
-      var value = parseInt(compression.value, 10);
-      var clamped = isNaN(value) ? 25 : Math.max(0, Math.min(100, value));
-      if (compression.value !== String(clamped)) {
-        compression.value = String(clamped);
-      }
-      return String(clamped);
-    }
-
     function applyPath(nextPath, name) {
       var parsed = parseHttpUrl(input.value);
       if (!parsed) return false;
@@ -487,7 +528,7 @@
         vendor.value = selected;
         setOptions(selected);
         updateNote();
-        note.textContent = "Enter the camera address first, then choose a brand.";
+        note.textContent = "Enter this set's camera address first, then choose a brand.";
         input.focus();
         return;
       }
@@ -560,8 +601,7 @@
           "Preset customized — changing resolution or compression no longer updates the URL.";
         return;
       }
-      var nextPath = buildPath(selected);
-      applyPath(nextPath, selected);
+      applyPath(buildPath(selected), selected);
     }
 
     vendor.addEventListener("change", function () {
@@ -577,91 +617,134 @@
     });
     resolution.addEventListener("change", refreshFromOptions);
     compression.addEventListener("input", refreshFromOptions);
-    keep.addEventListener("click", function () {
-      if (!pending) return;
-      vendor.value = pending.previous || "";
-      selected = pending.previous || "";
-      pending = null;
-      conflict.hidden = true;
-      setOptions(selected);
-      updateNote();
-    });
-    replace.addEventListener("click", function () {
-      if (!pending) return;
-      var next = pending;
-      pending = null;
-      applyPath(next.path, next.name);
-    });
-    if (authApply && auth) {
-      authApply.addEventListener("click", function () {
-        auth.value = authApply.dataset.auth || "digest";
-        auth.dispatchEvent(new Event("change"));
+
+    document
+      .querySelectorAll('[data-variant="' + slot + '"][data-preset-action]')
+      .forEach(function (button) {
+        button.addEventListener("click", function () {
+          if (button.dataset.presetAction === "keep") {
+            if (!pending) return;
+            vendor.value = pending.previous || "";
+            selected = pending.previous || "";
+            pending = null;
+            conflict.hidden = true;
+            setOptions(selected);
+            updateNote();
+            return;
+          }
+          if (!pending) return;
+          var next = pending;
+          pending = null;
+          applyPath(next.path, next.name);
+        });
       });
-    }
     setOptions("");
     updateNote();
     hydrateFromUrl();
   }
 
-  function initScheduleEditor() {
-    var interval = document.getElementById("interval_minutes");
-    if (!interval) return;
-    var offset = document.querySelector('[name="offset_seconds"]');
-    var jitter = document.querySelector('[name="random_offset_seconds"]');
-    var summary = document.getElementById("schedule_summary");
-    var windowToggle = document.getElementById("active_window");
-    var windowFields = document.getElementById("active_window_fields");
-    var from = document.querySelector('[name="active_from"]');
-    var until = document.querySelector('[name="active_until"]');
+  function initRemotePreviews() {
+    var form = document.getElementById("camera_form");
+    if (!form) return;
+    var endpoint = form.dataset.linkPreviewUrl;
+    if (!endpoint) return;
+    var containers = Array.from(document.querySelectorAll('[id^="remote_preview_"]'));
+    if (!containers.length) return;
+    var timer = null;
+    var controller = null;
 
-    function formatMinutes(value) {
-      var minutes = parseFloat(value);
-      if (isNaN(minutes)) return "—";
-      var seconds = Math.round(minutes * 60);
-      if (seconds < 60) return seconds + " s";
-      var wholeMinutes = Math.floor(seconds / 60);
-      var rest = seconds % 60;
-      if (!rest) return wholeMinutes + " min";
-      return wholeMinutes + " min " + rest + " s";
+    function text(value) {
+      return value === null || value === undefined || value === "" ? "—" : String(value);
     }
 
-    function renderSummary() {
-      if (!summary) return;
-      var text = "Captures every " + formatMinutes(interval.value);
-      var offsetValue = offset ? parseInt(offset.value, 10) || 0 : 0;
-      var jitterValue = jitter ? parseInt(jitter.value, 10) || 0 : 0;
-      if (offsetValue) text += ", offset " + offsetValue + " s";
-      if (jitterValue) text += ", random spread 0–" + jitterValue + " s";
-      if (windowToggle && windowToggle.checked && from && until && from.value && until.value) {
-        text += ", only between " + from.value + " and " + until.value;
-      }
-      summary.textContent = text + ".";
-    }
-
-    function syncWindow() {
-      if (!windowFields || !windowToggle) return;
-      windowFields.hidden = !windowToggle.checked;
-      if (!windowToggle.checked) {
-        if (from) from.value = "";
-        if (until) until.value = "";
-      }
-      renderSummary();
-    }
-
-    document.querySelectorAll("[data-interval-minutes]").forEach(function (button) {
-      button.addEventListener("click", function () {
-        interval.value = button.dataset.intervalMinutes;
-        interval.dispatchEvent(new Event("input", { bubbles: true }));
-        renderSummary();
+    function render(data) {
+      var destinations = (data && data.destinations) || {};
+      containers.forEach(function (container) {
+        var id = container.id.replace(/^remote_preview_/, "");
+        var rows = destinations[id] || [];
+        container.innerHTML = "";
+        if (!rows.length) {
+          var empty = document.createElement("span");
+          empty.className = "field-help";
+          empty.textContent = "Enable this destination to see resolved filenames.";
+          container.appendChild(empty);
+          return;
+        }
+        rows.forEach(function (row) {
+          var line = document.createElement("div");
+          line.className = "remote-preview-row";
+          var name = document.createElement("strong");
+          name.textContent = row.variant;
+          line.appendChild(name);
+          if (row.error) {
+            var error = document.createElement("span");
+            error.className = "error-text";
+            error.textContent = row.error;
+            line.appendChild(error);
+          } else {
+            var archive = document.createElement("span");
+            archive.appendChild(document.createTextNode("archive "));
+            var archiveCode = document.createElement("code");
+            archiveCode.textContent = text(row.archive);
+            archive.appendChild(archiveCode);
+            line.appendChild(archive);
+            var latest = document.createElement("span");
+            latest.appendChild(document.createTextNode("latest "));
+            var latestCode = document.createElement("code");
+            latestCode.textContent = text(row.latest);
+            latest.appendChild(latestCode);
+            line.appendChild(latest);
+          }
+          container.appendChild(line);
+        });
       });
-    });
-    interval.addEventListener("input", renderSummary);
-    if (offset) offset.addEventListener("input", renderSummary);
-    if (jitter) jitter.addEventListener("input", renderSummary);
-    if (from) from.addEventListener("input", renderSummary);
-    if (until) until.addEventListener("input", renderSummary);
-    if (windowToggle) windowToggle.addEventListener("change", syncWindow);
-    syncWindow();
+    }
+
+    function refresh() {
+      if (controller) controller.abort();
+      controller = new AbortController();
+      var data = new FormData(form);
+      data.delete("fallback_image");
+      containers.forEach(function (container) {
+        container.setAttribute("aria-busy", "true");
+      });
+      fetch(endpoint, {
+        method: "POST",
+        body: data,
+        credentials: "same-origin",
+        headers: { "X-Requested-With": "fetch" },
+        signal: controller.signal,
+      })
+        .then(function (response) {
+          if (!response.ok) throw new Error("HTTP " + response.status);
+          return response.json();
+        })
+        .then(render)
+        .catch(function (error) {
+          if (error && error.name === "AbortError") return;
+          containers.forEach(function (container) {
+            container.innerHTML = "";
+            var message = document.createElement("span");
+            message.className = "error-text";
+            message.textContent = error.message || "Could not render remote paths.";
+            container.appendChild(message);
+          });
+        })
+        .finally(function () {
+          containers.forEach(function (container) {
+            container.removeAttribute("aria-busy");
+          });
+          controller = null;
+        });
+    }
+
+    function schedule() {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(refresh, 300);
+    }
+
+    form.addEventListener("input", schedule);
+    form.addEventListener("change", schedule);
   }
 
   function initDirtyForm() {
@@ -724,10 +807,14 @@
   document.addEventListener("DOMContentLoaded", function () {
     initTheme();
     syncAuthFields();
-    initCameraUrlEditor();
-    initCameraPreview();
-    initCameraPresets();
-    initScheduleEditor();
+    for (var slot = 1; slot <= 3; slot += 1) {
+      initVariantUrlEditor(slot);
+      initVariantSchedule(slot);
+      initVariantPresets(slot);
+      var button = document.getElementById("variant_" + slot + "_test");
+      if (button) initVariantPreview(button);
+    }
+    initRemotePreviews();
     initDirtyForm();
     syncDestinationProtocol();
     syncDestinationAuth();

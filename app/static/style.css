@@ -343,11 +343,53 @@ details.advanced-card > summary {
   color: var(--text);
 }
 
+.variant-card {
+  display: block;
+}
+.variant-card > summary {
+  display: flex;
+  align-items: center;
+  gap: 8px 10px;
+  flex-wrap: wrap;
+  cursor: pointer;
+  list-style: none;
+}
+.variant-card > summary::-webkit-details-marker {
+  display: none;
+}
+.variant-card[open] > summary {
+  margin-bottom: 12px;
+}
+.variant-card[open] > *:not(summary) {
+  margin-top: 12px;
+}
+.variant-title {
+  font-weight: 600;
+}
+
 .test-row {
   display: flex;
   align-items: center;
   gap: 10px;
   flex-wrap: wrap;
+}
+.remote-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: var(--radius-s);
+  background: var(--surface);
+}
+.remote-preview-row {
+  display: flex;
+  align-items: baseline;
+  gap: 4px 10px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.remote-preview-row code {
+  overflow-wrap: anywhere;
 }
 .test-status[data-state="ok"] { color: var(--ok-text); }
 .test-status[data-state="error"] { color: var(--error-text); }

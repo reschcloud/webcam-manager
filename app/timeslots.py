@@ -48,11 +48,14 @@ def template_context(
     slot_utc: datetime,
     zone: ZoneInfo,
     destination: Any | None = None,
+    variant: Any | None = None,
 ) -> dict[str, Any]:
     local = localize(slot_utc, zone)
     return {
         "camera": camera.name,
         "camera_slug": slugify(camera.name),
+        "variant": variant.name if variant else "Default",
+        "variant_slug": slugify(variant.name if variant else "Default"),
         "destination": destination.name if destination else "",
         "destination_slug": slugify(destination.name) if destination else "",
         "timestamp": local,
@@ -63,11 +66,12 @@ def template_context(
     }
 
 
-def render_local_relative(camera: Any, slot_utc: datetime, zone: ZoneInfo) -> str:
-    context = template_context(camera, slot_utc, zone)
-    rendered = render_template(
-        camera.local_filename_template, context, what="local filename template"
-    )
+def render_local_relative(
+    camera: Any, slot_utc: datetime, zone: ZoneInfo, variant: Any | None = None
+) -> str:
+    context = template_context(camera, slot_utc, zone, variant=variant)
+    template = variant.local_filename_template if variant else camera.local_filename_template
+    rendered = render_template(template, context, what="local filename template")
     relative = safe_relative_path(rendered)
     if PurePosixPath(relative).suffix == "":
         relative += ".jpg"
@@ -104,8 +108,9 @@ def remote_dir_for(
     camera: Any,
     slot_utc: datetime,
     zone: ZoneInfo,
+    variant: Any | None = None,
 ) -> str:
-    context = template_context(camera, slot_utc, zone, destination)
+    context = template_context(camera, slot_utc, zone, destination, variant)
     return _render_remote_dir(destination.base_dir, link.remote_dir_template, context)
 
 
@@ -115,14 +120,18 @@ def archive_path_for(
     camera: Any,
     slot_utc: datetime,
     zone: ZoneInfo,
+    variant: Any | None = None,
 ) -> str | None:
-    if not link.archive_filename_template:
-        return None
-    context = template_context(camera, slot_utc, zone, destination)
-    directory = _render_remote_dir(destination.base_dir, link.remote_dir_template, context)
-    filename = _render_remote_filename(
-        link.archive_filename_template, context, "archive filename template"
+    template = (
+        variant.archive_filename_template
+        if variant is not None and variant.archive_filename_template
+        else link.archive_filename_template
     )
+    if not template:
+        return None
+    context = template_context(camera, slot_utc, zone, destination, variant)
+    directory = _render_remote_dir(destination.base_dir, link.remote_dir_template, context)
+    filename = _render_remote_filename(template, context, "archive filename template")
     return posixpath.join(directory, filename)
 
 
@@ -132,10 +141,16 @@ def latest_path_for(
     camera: Any,
     slot_utc: datetime,
     zone: ZoneInfo,
+    variant: Any | None = None,
 ) -> str | None:
-    if not link.latest_filename:
+    template = (
+        variant.latest_filename
+        if variant is not None and variant.latest_filename
+        else link.latest_filename
+    )
+    if not template:
         return None
-    context = template_context(camera, slot_utc, zone, destination)
+    context = template_context(camera, slot_utc, zone, destination, variant)
     directory = _render_remote_dir(destination.base_dir, link.remote_dir_template, context)
-    filename = _render_remote_filename(link.latest_filename, context, "latest filename")
+    filename = _render_remote_filename(template, context, "latest filename")
     return posixpath.join(directory, filename)

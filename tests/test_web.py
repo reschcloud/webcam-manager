@@ -192,7 +192,8 @@ def test_camera_without_destination_can_be_created_and_previewed(client):
     edit = client.get(f"/cameras/{camera_id}/edit")
     assert edit.status_code == 200
     assert "No upload destination is assigned" in edit.text
-    assert "Capture now" in edit.text
+    assert "Test this set" in edit.text
+    assert "Parameter sets" in edit.text
     assert "without a destination" in edit.text
 
     with SessionLocal() as db:
@@ -350,23 +351,34 @@ def test_camera_form_has_simplified_sections_and_live_controls(client):
     login(client)
     page = client.get("/cameras/new")
     assert page.status_code == 200
-    assert 'name="interval_minutes"' in page.text
-    assert 'name="random_offset_seconds"' in page.text
-    assert 'id="camera_url"' in page.text
-    assert 'id="camera_url_scheme"' in page.text
-    assert 'id="camera_url_host"' in page.text
-    assert 'id="camera_url_path"' in page.text
-    assert 'id="camera_url_summary"' in page.text
-    assert 'id="camera_test_preview"' in page.text
+    assert 'name="variant_1_interval_minutes"' in page.text
+    assert 'name="variant_1_random_offset_seconds"' in page.text
+    assert 'id="variant_1_url"' in page.text
+    assert 'id="variant_1_scheme"' in page.text
+    assert 'id="variant_1_host"' in page.text
+    assert 'id="variant_1_path"' in page.text
+    assert 'id="variant_1_summary"' in page.text
+    assert 'id="variant_1_test"' in page.text
     assert 'data-preview-url="/cameras/preview"' in page.text
-    assert 'id="camera_vendor"' in page.text
+    assert 'id="variant_1_vendor"' in page.text
     assert 'data-interval-minutes="5"' in page.text
     assert 'class="field-help"' in page.text
     assert 'class="tip"' not in page.text
     assert 'id="source"' in page.text
-    assert 'id="schedule"' in page.text
+    assert 'id="parameter-sets"' in page.text
     assert 'id="destinations"' in page.text
     assert 'id="monitoring"' in page.text
+
+
+def test_camera_form_supports_three_parameter_sets(client):
+    login(client)
+    page = client.get("/cameras/new")
+    assert page.status_code == 200
+    for slot in (1, 2, 3):
+        assert f'name="variant_{slot}_name"' in page.text
+        assert f'name="variant_{slot}_url"' in page.text
+        assert f'name="variant_{slot}_interval_minutes"' in page.text
+        assert f'name="variant_{slot}_local_filename_template"' in page.text
 
 
 def test_camera_url_parts_are_composed_and_saved(client):
@@ -386,12 +398,13 @@ def test_camera_url_parts_are_composed_and_saved(client):
     with SessionLocal() as db:
         camera = db.query(Camera).filter_by(name="parts-cam").one()
         assert camera.url == "https://camera.local:8443/snap.jpg?channel=1"
+        assert len(camera.variants) == 1
         camera_id = camera.id
 
     edit = client.get(f"/cameras/{camera_id}/edit")
     assert '<option value="https" selected>https</option>' in edit.text
-    assert 'value="camera.local:8443"' in edit.text
-    assert 'value="/snap.jpg?channel=1"' in edit.text
+    assert 'id="variant_1_host" value="camera.local:8443"' in edit.text
+    assert 'id="variant_1_path" value="/snap.jpg?channel=1"' in edit.text
 
 
 def test_camera_preview_uses_unsaved_form_values(client, monkeypatch):
@@ -562,6 +575,103 @@ def test_camera_interval_minutes_and_random_offset_are_saved(client):
     assert 'value="2.5"' in edit.text
 
 
+def test_camera_supports_multiple_parameter_sets(client):
+    login(client)
+    page = client.get("/cameras")
+    token = token_from(page.text)
+    response = create_camera(
+        client,
+        token,
+        "multi-cam",
+        variant_1_enabled="on",
+        variant_1_name="Small",
+        variant_1_url="http://camera.local/small.jpg",
+        variant_1_interval_minutes="1",
+        variant_1_local_filename_template="{camera_slug}/{variant_slug}-{timestamp:%H%M%S}.jpg",
+        variant_2_enabled="on",
+        variant_2_name="Large",
+        variant_2_url="http://camera.local/large.jpg",
+        variant_2_interval_minutes="5",
+        variant_2_local_filename_template="{camera_slug}/{variant_slug}-{timestamp:%H%M%S}.jpg",
+    )
+    assert response.status_code == 303
+
+    with SessionLocal() as db:
+        camera = db.query(Camera).filter_by(name="multi-cam").one()
+        assert [variant.name for variant in camera.variants] == ["Small", "Large"]
+        assert [variant.url for variant in camera.variants] == [
+            "http://camera.local/small.jpg",
+            "http://camera.local/large.jpg",
+        ]
+        assert [variant.interval_seconds for variant in camera.variants] == [60, 300]
+        assert camera.url == "http://camera.local/small.jpg"
+        assert camera.interval_seconds == 60
+        assert camera.local_filename_template == (
+            "{camera_slug}/{variant_slug}-{timestamp:%H%M%S}.jpg"
+        )
+
+
+def test_link_preview_renders_each_parameter_set(client):
+    login(client)
+    with SessionLocal() as db:
+        destination = Destination(
+            name="preview-dest",
+            protocol="sftp",
+            host="server",
+            username="user",
+            base_dir="/srv/cams",
+            enabled=True,
+            upload_mode="immediate",
+            upload_interval_seconds=300,
+            max_batch_size=50,
+            max_attempts=3,
+            max_age_hours=24,
+            failure_threshold=1,
+        )
+        db.add(destination)
+        db.commit()
+        destination_id = destination.id
+
+    page = client.get("/cameras/new")
+    token = token_from(page.text)
+    response = client.post(
+        "/cameras/link-preview",
+        data={
+            "_csrf": token,
+            "name": "preview-cam",
+            "variant_1_enabled": "on",
+            "variant_1_name": "Small",
+            "variant_1_url": "http://camera.local/small.jpg",
+            "variant_1_interval_minutes": "1",
+            "variant_1_local_filename_template": "{camera_slug}/{variant_slug}.jpg",
+            "variant_2_enabled": "on",
+            "variant_2_name": "Large",
+            "variant_2_url": "http://camera.local/large.jpg",
+            "variant_2_interval_minutes": "5",
+            "variant_2_local_filename_template": "{camera_slug}/{variant_slug}.jpg",
+            f"link_{destination_id}_enabled": "on",
+            f"link_{destination_id}_remote": "{camera_slug}",
+            f"link_{destination_id}_archive": "{variant_slug}.jpg",
+            f"link_{destination_id}_latest": "{variant_slug}-latest.jpg",
+        },
+        follow_redirects=False,
+    )
+    assert response.status_code == 200
+    rows = response.json()["destinations"][str(destination_id)]
+    assert [(row["variant"], row["archive"], row["latest"]) for row in rows] == [
+        (
+            "Small",
+            "/srv/cams/preview-cam/small.jpg",
+            "/srv/cams/preview-cam/small-latest.jpg",
+        ),
+        (
+            "Large",
+            "/srv/cams/preview-cam/large.jpg",
+            "/srv/cams/preview-cam/large-latest.jpg",
+        ),
+    ]
+
+
 def test_form_minutes_converts_decimal_and_falls_back():
     from app.web.common import form_minutes
 
@@ -578,8 +688,8 @@ def test_camera_form_has_vendor_select(client):
     assert page.status_code == 200
     for vendor in ("axis", "hikvision", "reolink", "dahua", "amcrest", "uniview"):
         assert f'<option value="{vendor}">{vendor.title()}</option>' in page.text
-    assert 'id="preset_resolution"' in page.text
-    assert 'id="preset_compression"' in page.text
+    assert 'id="variant_1_resolution"' in page.text
+    assert 'id="variant_1_compression"' in page.text
     assert "data-camera-preset" not in page.text
 
 

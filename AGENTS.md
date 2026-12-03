@@ -48,7 +48,8 @@ docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
 
 - `app/main.py` – app factory, auth middleware, security headers, lifespan
   (migrations, seed settings, workers, scheduler).
-- `app/scheduler.py` – capture jobs, camera state machine, cleanup.
+- `app/scheduler.py` – one capture job per enabled camera parameter set, camera state
+  machine, cleanup.
 - `app/transfers/queue.py` – persistent queue claim/backoff/supersede.
 - `app/transfers/worker.py` – one worker per destination, batching, state/notifications.
 - `app/transfers/protocols.py` – FTPS/SFTP/SCP clients, host-key policy, test upload.
@@ -69,8 +70,12 @@ docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
   unknown hosts are pinned on first use (TOFU), and later key changes are rejected.
 - **No network I/O inside a DB transaction.** Load detached runtime/config data, close
   the session, fetch/upload, then record results in a short transaction.
+- **A camera has up to three parameter sets** (`CameraVariant`), each with its own URL,
+  schedule and filenames. Legacy camera fields mirror the first enabled set. An empty
+  variant list uses the legacy camera fields as one implicit set.
 - **Filenames come from `slot_at`, not fetch completion.** Fallback images must use the
-  same rendered remote names as the missing capture.
+  same rendered remote names as the missing capture. `{variant}`/`{variant_slug}` are
+  available in templates.
 - **`latest` transfers are superseded** by newer pending ones for the same remote path.
   Archive transfers are delivered in order. One connection per destination per batch.
 - **Local files are kept** while a transfer is pending and when a transfer is

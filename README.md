@@ -151,12 +151,15 @@ the destination page only after verifying a legitimate key change.
 
 ### Cameras
 
-- One **Snapshot URL** field for normal use, with an optional advanced editor for
-  protocol, host and path/parameters. **Test with these settings** fetches and shows
-  the image from the current unsaved form values.
+- Up to **three parameter sets per camera**, e.g. a small preview and a large snapshot.
+  Each set has its own snapshot URL, interval in minutes, optional active hours,
+  local filename template and optional archive/current filename overrides.
+- **Test this set** fetches and shows the image from the current unsaved form values.
+  **Capture now** starts one manual capture for every enabled set.
 - Snapshot interval in minutes with quick picks (minimum 10 s), optional active hours,
-  fixed offset and random spread in seconds. Captures align to wall-clock slots; the
-  random delay spreads requests from many cameras.
+  fixed offset and random spread in seconds. Each set has its own wall-clock schedule.
+- The destination editor always shows the resolved archive and current-image paths for
+  every enabled set, using the current (unsaved) form values.
 - Optional active window in `WCM_TZ`; outside it no captures run and no alarms fire.
 - Failure threshold before "offline", recovery successes before "recovered", optional
   frozen-image threshold based on identical SHA-256 hashes.
@@ -166,18 +169,17 @@ the destination page only after verifying a legitimate key change.
   - `every_slot` – for every missed slot, upload the fallback under the archive and
     latest filenames the real image would have used
 - Fallback images can be generated placeholders or an uploaded image per camera.
-- Template placeholders: `{camera}`, `{camera_slug}`, `{destination}`,
-  `{destination_slug}`, `{timestamp}` (local, supports format specs), `{utc}`,
-  `{date}`, `{time}`, `{ext}`.
+- Template placeholders: `{camera}`, `{camera_slug}`, `{variant}`, `{variant_slug}`,
+  `{destination}`, `{destination_slug}`, `{timestamp}` (local, supports format specs),
+  `{utc}`, `{date}`, `{time}`, `{ext}`.
 
 ### Snapshot URL presets
 
-The camera form has an optional **Start from a camera brand** section. Choosing a
-vendor fills only the path and parameters; the URL host and the authentication type are
-never overwritten. Changing resolution or Axis compression updates the URL immediately.
-A separate **Use this authentication** button applies the vendor's usual auth mode only
-when clicked. Enter the camera address first, then use **Test with these settings** to
-check the current values without saving.
+Each parameter set has an optional **Start this set from a camera brand** section.
+Choosing a vendor fills only the path and parameters; the URL host and the
+authentication type are never overwritten. Changing resolution or Axis compression
+updates the URL immediately. Enter the set's camera address first, then use
+**Test this set** to check the current values without saving.
 
 | Vendor | Example | Per-request resolution | Per-request compression |
 |---|---|---|---|

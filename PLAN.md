@@ -113,8 +113,19 @@ state: consecutive_failures, consecutive_successes, is_offline, is_stale,
 last_attempt_at, last_success_at, last_error, last_sha256, identical_count,
 created_at, updated_at`
 
-Validation: `timeout_seconds < interval_seconds`, interval ≥ 10 s, offset < interval,
-random offset < interval. The form edits the interval in minutes.
+The legacy `url`/interval/offset/random/active/local-template fields mirror the first
+enabled parameter set. A camera without variants uses those fields as one implicit set.
+
+### CameraVariant (parameter set)
+`id, camera_id, name, url, interval_seconds, offset_seconds,
+random_offset_seconds, active_from, active_until (local time, nullable),
+local_filename_template, archive_filename_template (nullable override),
+latest_filename (nullable override), enabled, created_at, updated_at`
+
+Validation: at least one enabled set, each name unique per camera,
+`timeout_seconds < interval_seconds`, interval ≥ 10 s, offset < interval,
+random offset < interval. The form edits the interval in minutes. Up to three sets per
+camera; disabled sets are kept but do not schedule or upload.
 
 ### Destination
 `id, name (unique), protocol (ftps|sftp|scp), ftps_mode (explicit|implicit),
@@ -133,9 +144,9 @@ This gives every camera its own custom path on each server and allows both
 a timestamped archive and a fixed "latest" file.
 
 ### Snapshot (one row per attempted slot)
-`id, camera_id, slot_at (UTC), captured_at, trigger (scheduled|manual),
-status (ok|failed|stale), duration_ms, size_bytes, sha256, local_path (nullable after
-cleanup), error`
+`id, camera_id, variant_id (nullable), slot_at (UTC), captured_at,
+trigger (scheduled|manual), status (ok|failed|stale), duration_ms, size_bytes, sha256,
+local_path (nullable after cleanup), error`
 
 ### Transfer (persistent queue)
 `id, snapshot_id, destination_id, kind (archive|latest|fallback_archive|fallback_latest),
@@ -165,10 +176,11 @@ Deletes cascade for snapshots/transfers/links; event references are set to NULL.
 
 ## 6. Time slots and templates
 
-- Slots are aligned to wall-clock boundaries: `slot_at = floor((now - offset) / interval)
-  * interval + offset` (e.g. every 5 min at :00, :05, …). A fixed `offset_seconds`
-  staggers cameras; an optional `random_offset_seconds` adds a per-capture random
-  delay after the slot without changing `slot_at` or filenames.
+- Slots are aligned to wall-clock boundaries per parameter set:
+  `slot_at = floor((now - offset) / interval) * interval + offset` (e.g. every 5 min at
+  :00, :05, …). A fixed `offset_seconds` staggers cameras; an optional
+  `random_offset_seconds` adds a per-capture random delay after the slot without
+  changing `slot_at` or filenames. Each enabled set has its own scheduler job.
 - **All filenames are rendered from `slot_at`, not from the actual fetch time.** This
   makes the "expected filename" of a missed slot deterministic for fallback uploads
   and keeps names stable when fetches are slow.
@@ -276,10 +288,11 @@ Deletes cascade for snapshots/transfers/links; event references are set to NULL.
 - Cameras: list with latest-snapshot thumbnails, create, edit with preview, duplicate,
   delete, enable/disable, mute, "test now" / "capture now" (manual trigger, shows image
   + timing, excluded from stats), link editor for destinations with live template
-  preview. The camera form uses four sections (image source, schedule, destinations,
-  monitoring) with advanced options collapsed. The primary URL field has an optional
-  URL-parts editor; an unsaved camera can be tested from the form. Cameras can be
-  created and previewed without any destination.
+  preview. The camera form has *Camera* and up to three collapsible *Parameter sets*
+  (each with URL, schedule, active hours and filenames), plus destinations and
+  monitoring. The destination editor always shows resolved archive/current paths for
+  every enabled set. An unsaved set can be tested from the form. Cameras can be created
+  and previewed without any destination.
 - Destinations: CRUD, "test connection" (connect, mkdir, write + rename + delete
   a test file), fingerprint display/reset, queue view, "retry failed".
 - Events: list with filters, clear.
@@ -391,6 +404,7 @@ Written in phase 0 from this plan; updated whenever a decision changes.
 22. `0022-pull-prebuilt-images-from-ghcr.md`
 23. `0023-simplified-camera-form.md`
 24. `0024-ssh-host-key-first-use-pinning.md`
+25. `0025-camera-parameter-sets.md`
 
 Format: status, context, decision, consequences, alternatives considered.
 

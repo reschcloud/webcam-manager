@@ -47,9 +47,9 @@ def _unique_relative(settings: Settings, relative: str) -> str:
 
 
 def write_local_snapshot(
-    settings: Settings, camera: Camera, slot_utc, data: bytes
+    settings: Settings, camera: Camera, slot_utc, data: bytes, variant=None
 ) -> tuple[str, Path]:
-    rendered = render_local_relative(camera, slot_utc, settings.zone)
+    rendered = render_local_relative(camera, slot_utc, settings.zone, variant)
     with _PATH_LOCK:
         relative = _unique_relative(settings, rendered)
         _ACTIVE_PATHS.add(relative)

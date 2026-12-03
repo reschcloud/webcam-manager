@@ -39,11 +39,11 @@ class FetchResult:
     duration_ms: int = 0
 
 
-def runtime_from_camera(camera) -> CameraRuntime:
+def runtime_from_camera(camera, variant=None) -> CameraRuntime:
     return CameraRuntime(
         id=camera.id,
         name=camera.name,
-        url=camera.url,
+        url=variant.url if variant is not None else camera.url,
         auth_type=camera.auth_type,
         username=camera.username,
         password_enc=camera.password_enc,

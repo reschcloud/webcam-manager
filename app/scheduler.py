@@ -15,7 +15,7 @@ from .camera import fetch_snapshot, runtime_from_camera
 from .config import Settings, get_settings
 from .db import SessionLocal
 from .imaging import prepare_image
-from .models import Camera, Event, Snapshot
+from .models import Camera, CameraVariant, Event, Snapshot
 from .notify import notify_event
 from .stats import add_camera_stat
 from .timeslots import is_active, slot_for
@@ -58,13 +58,15 @@ def _task_done(task: asyncio.Task) -> None:
         log.error("capture task failed", exc_info=(type(error), error, error.__traceback__))
 
 
-def job_id(camera_id: int) -> str:
-    return f"{JOB_PREFIX}{camera_id}"
+def job_id(camera_id: int, variant_id: int | None = None) -> str:
+    if variant_id is None:
+        return f"{JOB_PREFIX}{camera_id}"
+    return f"{JOB_PREFIX}{camera_id}-v{variant_id}"
 
 
-def capture_jitter(camera: Camera) -> float:
+def capture_jitter(target: Camera | CameraVariant) -> float:
     """Random delay after a slot so cameras do not fetch on the same second."""
-    maximum = max(0, int(camera.random_offset_seconds or 0))
+    maximum = max(0, int(target.random_offset_seconds or 0))
     if maximum <= 0:
         return 0.0
     return random.uniform(0, maximum)
@@ -83,22 +85,20 @@ def _next_slot(now: datetime, interval: int, offset: int) -> datetime:
     return candidate.replace(tzinfo=UTC)
 
 
-def schedule_camera(camera: Camera) -> None:
-    settings = get_settings()
-    if not settings.scheduler_enabled:
-        return
-    unschedule_camera(camera.id)
-    if not camera.enabled:
-        return
-    interval = max(10, camera.interval_seconds)
-    start = _next_slot(utcnow(), interval, camera.offset_seconds)
+def _schedule_target(camera: Camera, variant: CameraVariant | None = None) -> None:
+    interval = max(10, variant.interval_seconds if variant else camera.interval_seconds)
+    offset = variant.offset_seconds if variant else camera.offset_seconds
+    start = _next_slot(utcnow(), interval, offset)
+    name = f"capture {camera.name}"
+    if variant is not None:
+        name = f"{name} [{variant.name}]"
     try:
         scheduler.add_job(
             run_capture_job,
             IntervalTrigger(seconds=interval, start_date=start),
-            args=[camera.id],
-            id=job_id(camera.id),
-            name=f"capture {camera.name}",
+            args=[camera.id, variant.id if variant else None],
+            id=job_id(camera.id, variant.id if variant else None),
+            name=name,
             replace_existing=True,
             max_instances=1,
             coalesce=True,
@@ -108,11 +108,29 @@ def schedule_camera(camera: Camera) -> None:
         log.exception("could not schedule camera %s", camera.name)
 
 
+def schedule_camera(camera: Camera) -> None:
+    settings = get_settings()
+    if not settings.scheduler_enabled:
+        return
+    unschedule_camera(camera.id)
+    if not camera.enabled:
+        return
+    if camera.variants:
+        for variant in camera.variants:
+            if variant.enabled:
+                _schedule_target(camera, variant)
+        return
+    _schedule_target(camera)
+
+
 def unschedule_camera(camera_id: int) -> None:
-    try:
-        scheduler.remove_job(job_id(camera_id))
-    except Exception:
-        pass
+    prefix = job_id(camera_id)
+    for job in list(scheduler.get_jobs()):
+        if job.id == prefix or job.id.startswith(prefix + "-v"):
+            try:
+                scheduler.remove_job(job.id)
+            except Exception:
+                pass
 
 
 def reschedule_camera(camera_id: int) -> None:
@@ -126,26 +144,34 @@ def reschedule_camera(camera_id: int) -> None:
 
 def next_run_for(camera_id: int):
     try:
-        job = scheduler.get_job(job_id(camera_id))
-        return getattr(job, "next_run_time", None) if job else None
+        prefix = job_id(camera_id)
+        runs = [
+            getattr(job, "next_run_time", None)
+            for job in scheduler.get_jobs()
+            if job.id == prefix or job.id.startswith(prefix + "-v")
+        ]
+        runs = [run for run in runs if run is not None]
+        return min(runs) if runs else None
     except Exception:
         return None
 
 
-async def run_capture_job(camera_id: int) -> None:
+async def run_capture_job(camera_id: int, variant_id: int | None = None) -> None:
     try:
-        await run_capture(camera_id, trigger="scheduled")
+        await run_capture(camera_id, variant_id=variant_id, trigger="scheduled")
     except Exception:
         log.exception("scheduled capture for camera %s failed", camera_id)
 
 
-def spawn_capture(camera_id: int, trigger: str = "manual") -> None:
-    task = asyncio.create_task(run_capture(camera_id, trigger=trigger))
+def spawn_capture(camera_id: int, trigger: str = "manual", variant_id: int | None = None) -> None:
+    task = asyncio.create_task(run_capture(camera_id, variant_id=variant_id, trigger=trigger))
     _capture_tasks.add(task)
     task.add_done_callback(_task_done)
 
 
-async def run_capture(camera_id: int, trigger: str = "scheduled") -> None:
+async def run_capture(
+    camera_id: int, variant_id: int | None = None, trigger: str = "scheduled"
+) -> None:
     settings = get_settings()
     with SessionLocal() as db:
         camera = db.get(Camera, camera_id)
@@ -153,15 +179,22 @@ async def run_capture(camera_id: int, trigger: str = "scheduled") -> None:
             return
         if trigger == "scheduled" and not camera.enabled:
             return
+        variant = db.get(CameraVariant, variant_id) if variant_id else None
+        if variant is not None and variant.camera_id != camera.id:
+            variant = None
+        if variant is None and camera.variants and trigger != "scheduled":
+            variant = next((item for item in camera.variants if item.enabled), None)
+        target = variant or camera
         now = utcnow()
         if trigger == "scheduled":
-            if not is_active(camera, now, settings.zone):
+            if not is_active(target, now, settings.zone):
                 return
-            slot = slot_for(now, camera.interval_seconds, camera.offset_seconds)
+            slot = slot_for(now, target.interval_seconds, target.offset_seconds)
             duplicate = db.scalar(
                 select(Snapshot.id)
                 .where(
                     Snapshot.camera_id == camera.id,
+                    Snapshot.variant_id == (variant.id if variant is not None else None),
                     Snapshot.slot_at == slot,
                     Snapshot.trigger == "scheduled",
                 )
@@ -169,11 +202,11 @@ async def run_capture(camera_id: int, trigger: str = "scheduled") -> None:
             )
             if duplicate:
                 return
-            jitter = capture_jitter(camera)
+            jitter = capture_jitter(target)
         else:
             slot = now
             jitter = 0.0
-        runtime = runtime_from_camera(camera)
+        runtime = runtime_from_camera(camera, variant)
 
     if jitter > 0:
         await _sleep(jitter)
@@ -182,7 +215,12 @@ async def run_capture(camera_id: int, trigger: str = "scheduled") -> None:
         result = await fetch_snapshot(runtime, settings)
     if not result.ok:
         await _handle_failure(
-            camera_id, slot, trigger, result.error or "unknown fetch error", result.duration_ms
+            camera_id,
+            slot,
+            trigger,
+            result.error or "unknown fetch error",
+            result.duration_ms,
+            variant_id,
         )
         return
 
@@ -190,13 +228,23 @@ async def run_capture(camera_id: int, trigger: str = "scheduled") -> None:
         async with _image_limit(settings):
             prepared = await asyncio.to_thread(prepare_image, result.data or b"")
     except ValueError as exc:
-        await _handle_failure(camera_id, slot, trigger, str(exc), result.duration_ms)
+        await _handle_failure(camera_id, slot, trigger, str(exc), result.duration_ms, variant_id)
         return
 
-    await _handle_success(camera_id, slot, trigger, prepared, result.duration_ms, settings)
+    await _handle_success(
+        camera_id, slot, trigger, prepared, result.duration_ms, settings, variant_id
+    )
 
 
-async def _handle_success(camera_id, slot, trigger, prepared, duration_ms, settings: Settings):
+async def _handle_success(
+    camera_id,
+    slot,
+    trigger,
+    prepared,
+    duration_ms,
+    settings: Settings,
+    variant_id: int | None = None,
+):
     event_ids: list[int] = []
     wake: set[int] = set()
     muted = False
@@ -205,7 +253,13 @@ async def _handle_success(camera_id, slot, trigger, prepared, duration_ms, setti
         camera = db.get(Camera, camera_id)
         if camera is None:
             return
-        relative, _path = storage.write_local_snapshot(settings, camera, slot, prepared.data)
+        variant = db.get(CameraVariant, variant_id) if variant_id else None
+        if variant is not None and variant.camera_id != camera.id:
+            variant = None
+        label = f"'{camera.name}'" + (f" [{variant.name}]" if variant else "")
+        relative, _path = storage.write_local_snapshot(
+            settings, camera, slot, prepared.data, variant
+        )
         now = utcnow()
 
         status = "ok"
@@ -224,7 +278,7 @@ async def _handle_success(camera_id, slot, trigger, prepared, duration_ms, setti
                     camera_id=camera.id,
                     kind="camera_stale",
                     message=(
-                        f"Camera '{camera.name}' returned the same image for "
+                        f"Camera {label} returned the same image for "
                         f"{camera.identical_count} consecutive captures"
                     ),
                 )
@@ -236,6 +290,7 @@ async def _handle_success(camera_id, slot, trigger, prepared, duration_ms, setti
 
         snapshot = Snapshot(
             camera_id=camera.id,
+            variant_id=variant.id if variant is not None else None,
             slot_at=slot,
             captured_at=now,
             trigger=trigger,
@@ -267,7 +322,7 @@ async def _handle_success(camera_id, slot, trigger, prepared, duration_ms, setti
                 camera_id=camera.id,
                 kind="camera_recovery",
                 message=(
-                    f"Camera '{camera.name}' recovered after "
+                    f"Camera {label} recovered after "
                     f"{camera.consecutive_successes} successful capture(s)"
                 ),
             )
@@ -277,7 +332,7 @@ async def _handle_success(camera_id, slot, trigger, prepared, duration_ms, setti
 
         if trigger == "scheduled":
             add_camera_stat(db, camera.id, now, status, duration_ms)
-        wake = enqueue_transfers(db, camera, snapshot, settings)
+        wake = enqueue_transfers(db, camera, snapshot, settings, variant=variant)
         muted = camera.muted
         db.commit()
 
@@ -285,7 +340,14 @@ async def _handle_success(camera_id, slot, trigger, prepared, duration_ms, setti
     await _notify_events(event_ids, muted)
 
 
-async def _handle_failure(camera_id, slot, trigger, error: str, duration_ms: int):
+async def _handle_failure(
+    camera_id,
+    slot,
+    trigger,
+    error: str,
+    duration_ms: int,
+    variant_id: int | None = None,
+):
     settings = get_settings()
     error = redact_text(error)
     event_ids: list[int] = []
@@ -295,6 +357,10 @@ async def _handle_failure(camera_id, slot, trigger, error: str, duration_ms: int
         camera = db.get(Camera, camera_id)
         if camera is None:
             return
+        variant = db.get(CameraVariant, variant_id) if variant_id else None
+        if variant is not None and variant.camera_id != camera.id:
+            variant = None
+        label = f"'{camera.name}'" + (f" [{variant.name}]" if variant else "")
         now = utcnow()
         camera.last_attempt_at = now
         camera.consecutive_failures += 1
@@ -304,6 +370,7 @@ async def _handle_failure(camera_id, slot, trigger, error: str, duration_ms: int
 
         snapshot = Snapshot(
             camera_id=camera.id,
+            variant_id=variant.id if variant is not None else None,
             slot_at=slot,
             captured_at=now,
             trigger=trigger,
@@ -336,7 +403,7 @@ async def _handle_failure(camera_id, slot, trigger, error: str, duration_ms: int
                 camera_id=camera.id,
                 kind="camera_offline",
                 message=(
-                    f"Camera '{camera.name}' is offline after "
+                    f"Camera {label} is offline after "
                     f"{camera.consecutive_failures} failed attempt(s): {error}"
                     + (f" (destinations: {destinations})" if destinations else "")
                 ),
@@ -354,6 +421,7 @@ async def _handle_failure(camera_id, slot, trigger, error: str, duration_ms: int
                 fallback=True,
                 fallback_mode=camera.fallback_mode,
                 transitioned=just_offline,
+                variant=variant,
             )
         muted = camera.muted
         db.commit()

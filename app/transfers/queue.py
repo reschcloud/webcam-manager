@@ -52,6 +52,7 @@ def enqueue_transfers(
     fallback: bool = False,
     fallback_mode: str = "every_slot",
     transitioned: bool = False,
+    variant=None,
 ) -> set[int]:
     """Queue archive/latest (or fallback) uploads for every enabled link."""
     wake: set[int] = set()
@@ -61,10 +62,10 @@ def enqueue_transfers(
             continue
         try:
             archive = timeslots.archive_path_for(
-                destination, link, camera, snapshot.slot_at, settings.zone
+                destination, link, camera, snapshot.slot_at, settings.zone, variant
             )
             latest = timeslots.latest_path_for(
-                destination, link, camera, snapshot.slot_at, settings.zone
+                destination, link, camera, snapshot.slot_at, settings.zone, variant
             )
         except ValueError as exc:
             log.error(

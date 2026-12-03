@@ -16,7 +16,7 @@ from ..config import get_settings
 from ..crypto import encrypt
 from ..db import get_db
 from ..imaging import prepare_image
-from ..models import Camera, CameraDestination, Destination
+from ..models import Camera, CameraDestination, CameraVariant, Destination
 from ..scheduler import next_run_for, reschedule_camera, spawn_capture, unschedule_camera
 from ..stats import latest_snapshot
 from ..util import redact_text, utcnow
@@ -37,7 +37,9 @@ router = APIRouter()
 AUTH_TYPES = {"none", "basic", "digest", "bearer", "query", "header"}
 FALLBACK_MODES = {"off", "once", "every_slot"}
 LOCAL_DEFAULT = "{camera_slug}/{timestamp:%Y/%m/%d}/{timestamp:%H%M%S}.jpg"
-ARCHIVE_DEFAULT = "{camera_slug}_{timestamp:%Y%m%d-%H%M%S}.jpg"
+ARCHIVE_DEFAULT = "{variant_slug}_{timestamp:%Y%m%d-%H%M%S}.jpg"
+MAX_VARIANTS = 3
+VARIANT_NAMES = ("Default", "Small", "Large")
 
 
 def split_camera_url(url: str) -> tuple[str, str, str]:
@@ -109,6 +111,93 @@ def _default_links(destinations: list[Destination]) -> dict[int, dict]:
     }
 
 
+def _variant_form(
+    index: int,
+    *,
+    variant=None,
+    url: str = "",
+    interval_seconds: int = 300,
+    offset_seconds: int = 0,
+    random_offset_seconds: int = 0,
+    active_from: str = "",
+    active_until: str = "",
+    local_filename_template: str = LOCAL_DEFAULT,
+    enabled: bool | None = None,
+) -> dict:
+    raw_url = variant.url if variant is not None else url
+    safe_url = safe_camera_url(raw_url) if raw_url else ""
+    scheme, host, path = split_camera_url(safe_url) if safe_url else ("http", "", "/")
+    if variant is not None:
+        return {
+            "slot": index,
+            "id": variant.id,
+            "name": variant.name,
+            "url": safe_url,
+            "url_display": safe_url,
+            "url_scheme": scheme,
+            "url_host": host,
+            "url_path": path,
+            "interval_seconds": variant.interval_seconds,
+            "offset_seconds": variant.offset_seconds,
+            "random_offset_seconds": variant.random_offset_seconds,
+            "active_from": variant.active_from or "",
+            "active_until": variant.active_until or "",
+            "local_filename_template": variant.local_filename_template,
+            "archive_filename_template": variant.archive_filename_template or "",
+            "latest_filename": variant.latest_filename or "",
+            "enabled": variant.enabled,
+        }
+    return {
+        "slot": index,
+        "id": None,
+        "name": VARIANT_NAMES[index - 1],
+        "url": safe_url,
+        "url_display": safe_url,
+        "url_scheme": scheme,
+        "url_host": host,
+        "url_path": path,
+        "interval_seconds": interval_seconds,
+        "offset_seconds": offset_seconds,
+        "random_offset_seconds": random_offset_seconds,
+        "active_from": active_from,
+        "active_until": active_until,
+        "local_filename_template": local_filename_template,
+        "archive_filename_template": "",
+        "latest_filename": "",
+        "enabled": index == 1 if enabled is None else enabled,
+    }
+
+
+def _variant_from_request(form, index: int, existing) -> dict:
+    prefix = f"variant_{index}_"
+    url = form_text(form, prefix + "url")
+    safe_url = safe_camera_url(url) if url else ""
+    scheme, host, path = split_camera_url(safe_url) if safe_url else ("http", "", "/")
+    return {
+        "slot": index,
+        "id": existing.id if existing is not None else None,
+        "name": form_text(form, prefix + "name"),
+        "url": url,
+        "url_display": safe_url,
+        "url_scheme": scheme,
+        "url_host": host,
+        "url_path": path,
+        "interval_seconds": form_minutes(
+            form, prefix + "interval_minutes", 300, prefix + "interval_seconds"
+        ),
+        "offset_seconds": form_int(form, prefix + "offset_seconds", 0),
+        "random_offset_seconds": form_int(form, prefix + "random_offset_seconds", 0),
+        "active_from": form_text(form, prefix + "active_from"),
+        "active_until": form_text(form, prefix + "active_until"),
+        "local_filename_template": form_text(
+            form, prefix + "local_filename_template", LOCAL_DEFAULT
+        ),
+        "archive_filename_template": form_text(form, prefix + "archive", ""),
+        "latest_filename": form_text(form, prefix + "latest", ""),
+        "enabled": form_bool(form, prefix + "enabled"),
+    }
+
+
 def _form_new(destinations: list[Destination]) -> dict:
     return {
         "id": None,
@@ -139,6 +228,7 @@ def _form_new(destinations: list[Destination]) -> dict:
         "local_filename_template": LOCAL_DEFAULT,
         "fallback_mode": "every_slot",
         "keep_local_after_upload": False,
+        "variants": [_variant_form(index) for index in range(1, MAX_VARIANTS + 1)],
         "links": _default_links(destinations),
         "has_password": False,
         "has_token": False,
@@ -160,6 +250,26 @@ def _form_from_camera(camera: Camera, destinations: list[Destination]) -> dict:
         }
     safe_url = safe_camera_url(camera.url)
     url_scheme, url_host, url_path = split_camera_url(safe_url)
+    variants = [
+        _variant_form(index, variant=variant)
+        for index, variant in enumerate(camera.variants, start=1)
+    ]
+    if not variants:
+        variants = [
+            _variant_form(
+                1,
+                url=camera.url,
+                interval_seconds=camera.interval_seconds,
+                offset_seconds=camera.offset_seconds,
+                random_offset_seconds=camera.random_offset_seconds,
+                active_from=camera.active_from or "",
+                active_until=camera.active_until or "",
+                local_filename_template=camera.local_filename_template,
+                enabled=True,
+            )
+        ]
+    while len(variants) < MAX_VARIANTS:
+        variants.append(_variant_form(len(variants) + 1))
     return {
         "id": camera.id,
         "name": camera.name,
@@ -189,6 +299,7 @@ def _form_from_camera(camera: Camera, destinations: list[Destination]) -> dict:
         "local_filename_template": camera.local_filename_template,
         "fallback_mode": camera.fallback_mode,
         "keep_local_after_upload": camera.keep_local_after_upload,
+        "variants": variants,
         "links": links,
         "has_password": bool(camera.password_enc),
         "has_token": bool(camera.token_enc),
@@ -218,6 +329,53 @@ def _form_from_request(form, destinations: list[Destination], current: dict) -> 
     else:
         url = form_text(form, "url")
         url_scheme, url_host, url_path = split_camera_url(url) if url else ("http", "", "/")
+
+    current_variants = [item for item in current.get("variants", []) if item.get("id")]
+    variants_by_id = {item["id"]: item for item in current_variants}
+    variants: list[dict] = []
+    if any(key.startswith("variant_") for key in form):
+        for index in range(1, MAX_VARIANTS + 1):
+            existing = None
+            raw_id = str(form.get(f"variant_{index}_id", "")).strip()
+            if raw_id:
+                try:
+                    existing = variants_by_id.get(int(raw_id))
+                except ValueError:
+                    existing = None
+            item = _variant_from_request(form, index, existing)
+            if item["id"] is None and not item["enabled"] and not item["url"] and not item["name"]:
+                continue
+            variants.append(item)
+    else:
+        first = current_variants[0] if current_variants else None
+        safe_legacy_url = safe_camera_url(url) if url else ""
+        legacy_scheme, legacy_host, legacy_path = (
+            split_camera_url(safe_legacy_url) if safe_legacy_url else ("http", "", "/")
+        )
+        variants.append(
+            {
+                "slot": 1,
+                "id": first["id"] if first is not None else None,
+                "name": first["name"] if first is not None else "Default",
+                "url": url,
+                "url_display": safe_legacy_url,
+                "url_scheme": legacy_scheme,
+                "url_host": legacy_host,
+                "url_path": legacy_path,
+                "interval_seconds": form_minutes(form, "interval_minutes", 300, "interval_seconds"),
+                "offset_seconds": form_int(form, "offset_seconds", 0),
+                "random_offset_seconds": form_int(form, "random_offset_seconds", 0),
+                "active_from": form_text(form, "active_from"),
+                "active_until": form_text(form, "active_until"),
+                "local_filename_template": form_text(
+                    form, "local_filename_template", LOCAL_DEFAULT
+                ),
+                "archive_filename_template": "",
+                "latest_filename": "",
+                "enabled": True,
+            }
+        )
+
     return {
         "id": current.get("id"),
         "name": form_text(form, "name"),
@@ -247,6 +405,7 @@ def _form_from_request(form, destinations: list[Destination], current: dict) -> 
         "local_filename_template": form_text(form, "local_filename_template", LOCAL_DEFAULT),
         "fallback_mode": form_text(form, "fallback_mode", "every_slot"),
         "keep_local_after_upload": form_bool(form, "keep_local_after_upload"),
+        "variants": variants,
         "links": links,
         "has_password": current.get("has_password", False)
         and not form_bool(form, "clear_password"),
@@ -269,11 +428,6 @@ def _validate(
     )
     if clash is not None:
         raise ValueError("A camera with this name already exists.")
-    parts = urlsplit(data["url"])
-    if parts.scheme not in {"http", "https"} or not parts.netloc:
-        raise ValueError("URL must be an absolute http:// or https:// URL.")
-    if parts.username or parts.password:
-        raise ValueError("Do not put credentials in the URL; use Authentication instead.")
     if data["auth_type"] not in AUTH_TYPES:
         raise ValueError("Unknown authentication type.")
     if data["auth_type"] in {"basic", "digest"} and not data["username"]:
@@ -286,17 +440,6 @@ def _validate(
     if data["clear_token"]:
         data["has_token"] = False
 
-    if data["interval_seconds"] < 10:
-        raise ValueError("Interval must be at least 0.17 minutes (10 seconds).")
-    if data["timeout_seconds"] < 1 or data["timeout_seconds"] >= data["interval_seconds"]:
-        raise ValueError("Timeout must be at least 1 second and shorter than the interval.")
-    if data["offset_seconds"] < 0 or data["offset_seconds"] >= data["interval_seconds"]:
-        raise ValueError("Offset must be between 0 and interval-1 seconds.")
-    if (
-        data["random_offset_seconds"] < 0
-        or data["random_offset_seconds"] >= data["interval_seconds"]
-    ):
-        raise ValueError("Random offset must be between 0 and interval-1 seconds.")
     if not 1 <= data["failure_threshold"] <= 100:
         raise ValueError("Failure threshold must be between 1 and 100.")
     if not 1 <= data["recovery_threshold"] <= 100:
@@ -305,73 +448,215 @@ def _validate(
         raise ValueError("Stale threshold must be between 0 and 10000.")
     if data["fallback_mode"] not in FALLBACK_MODES:
         raise ValueError("Unknown fallback mode.")
-    if bool(data["active_from"]) != bool(data["active_until"]):
-        raise ValueError("Set both active-from and active-until, or neither.")
-    if data["active_from"]:
-        if (
-            timeslots.parse_hhmm(data["active_from"]) is None
-            or timeslots.parse_hhmm(data["active_until"]) is None
-        ):
-            raise ValueError("Active hours must use HH:MM.")
+    if not data["timeout_seconds"] >= 1:
+        raise ValueError("Timeout must be at least 1 second.")
 
     data["extra_headers_obj"] = _parse_extra_headers(data["extra_headers"])
 
-    settings = get_settings()
-    camera_stub = SimpleNamespace(
-        name=data["name"], local_filename_template=data["local_filename_template"]
-    )
-    try:
-        timeslots.render_local_relative(camera_stub, utcnow(), settings.zone)
-    except ValueError as exc:
-        raise ValueError(f"Local filename template: {exc}") from exc
+    enabled_variants = [variant for variant in data["variants"] if variant["enabled"]]
+    if not enabled_variants:
+        raise ValueError("Enable at least one parameter set.")
+    if len(data["variants"]) > MAX_VARIANTS:
+        raise ValueError(f"At most {MAX_VARIANTS} parameter sets are allowed.")
 
+    settings = get_settings()
+    camera_stub = SimpleNamespace(name=data["name"])
+    seen_names: set[str] = set()
     destinations = {destination.id: destination for destination in _all_destinations(db)}
+    for variant in enabled_variants:
+        variant_name = variant["name"].strip()
+        if not variant_name:
+            raise ValueError("Every enabled parameter set needs a name.")
+        key = variant_name.casefold()
+        if key in seen_names:
+            raise ValueError(f"A parameter set named '{variant_name}' already exists.")
+        seen_names.add(key)
+        parts = urlsplit(variant["url"])
+        if parts.scheme not in {"http", "https"} or not parts.netloc:
+            raise ValueError(
+                f"Parameter set '{variant_name}' needs an absolute http:// or https:// URL."
+            )
+        if parts.username or parts.password:
+            raise ValueError(
+                f"Parameter set '{variant_name}' must not contain credentials in its URL."
+            )
+        interval_seconds = int(variant["interval_seconds"])
+        if interval_seconds < 10:
+            raise ValueError(
+                f"Parameter set '{variant_name}': interval must be at least 10 seconds."
+            )
+        if data["timeout_seconds"] >= interval_seconds:
+            raise ValueError(
+                f"Parameter set '{variant_name}': timeout must be shorter than its interval."
+            )
+        if variant["offset_seconds"] < 0 or variant["offset_seconds"] >= interval_seconds:
+            raise ValueError(
+                f"Parameter set '{variant_name}': offset must be between 0 and interval-1 seconds."
+            )
+        if (
+            variant["random_offset_seconds"] < 0
+            or variant["random_offset_seconds"] >= interval_seconds
+        ):
+            raise ValueError(
+                f"Parameter set '{variant_name}': random offset must be between 0 and "
+                "interval-1 seconds."
+            )
+        if bool(variant["active_from"]) != bool(variant["active_until"]):
+            raise ValueError(
+                f"Parameter set '{variant_name}': set both active-from and active-until, "
+                "or neither."
+            )
+        if variant["active_from"]:
+            if (
+                timeslots.parse_hhmm(variant["active_from"]) is None
+                or timeslots.parse_hhmm(variant["active_until"]) is None
+            ):
+                raise ValueError(f"Parameter set '{variant_name}': active hours must use HH:MM.")
+
+        variant_stub = SimpleNamespace(
+            name=variant_name,
+            local_filename_template=variant["local_filename_template"],
+            archive_filename_template=variant["archive_filename_template"] or None,
+            latest_filename=variant["latest_filename"] or None,
+        )
+        try:
+            timeslots.render_local_relative(camera_stub, utcnow(), settings.zone, variant_stub)
+        except ValueError as exc:
+            raise ValueError(f"Parameter set '{variant_name}': {exc}") from exc
+
+        for destination_id, item in data["links"].items():
+            if not item["enabled"]:
+                continue
+            destination = destinations.get(destination_id)
+            if destination is None:
+                raise ValueError("Unknown destination in link list.")
+            if not item["archive_filename_template"] and not item["latest_filename"]:
+                raise ValueError(
+                    f"Destination '{destination.name}' needs an archive filename, "
+                    "a latest filename, or both."
+                )
+            link_stub = SimpleNamespace(
+                remote_dir_template=item["remote_dir_template"],
+                archive_filename_template=item["archive_filename_template"] or None,
+                latest_filename=item["latest_filename"] or None,
+            )
+            try:
+                timeslots.archive_path_for(
+                    destination,
+                    link_stub,
+                    camera_stub,
+                    utcnow(),
+                    settings.zone,
+                    variant_stub,
+                )
+                timeslots.latest_path_for(
+                    destination,
+                    link_stub,
+                    camera_stub,
+                    utcnow(),
+                    settings.zone,
+                    variant_stub,
+                )
+            except ValueError as exc:
+                raise ValueError(
+                    f"Parameter set '{variant_name}' / destination '{destination.name}': {exc}"
+                ) from exc
+    return data, destinations
+
+
+def _link_previews(
+    data: dict, destinations: dict[int, Destination], settings
+) -> dict[int, list[dict]]:
+    now = utcnow()
+    camera_stub = SimpleNamespace(name=data.get("name") or "camera")
+    enabled_variants = [variant for variant in data["variants"] if variant["enabled"]]
+    previews: dict[int, list[dict]] = {}
     for destination_id, item in data["links"].items():
         if not item["enabled"]:
             continue
         destination = destinations.get(destination_id)
         if destination is None:
-            raise ValueError("Unknown destination in link list.")
-        if not item["archive_filename_template"] and not item["latest_filename"]:
-            raise ValueError(
-                f"Destination '{destination.name}' needs an archive filename, "
-                "a latest filename, or both."
+            continue
+        rows: list[dict] = []
+        for variant in enabled_variants:
+            variant_stub = SimpleNamespace(
+                name=variant["name"] or f"Set {variant['slot']}",
+                local_filename_template=variant["local_filename_template"],
+                archive_filename_template=variant["archive_filename_template"] or None,
+                latest_filename=variant["latest_filename"] or None,
             )
-        link_stub = SimpleNamespace(
-            remote_dir_template=item["remote_dir_template"],
-            archive_filename_template=item["archive_filename_template"] or None,
-            latest_filename=item["latest_filename"] or None,
-        )
-        try:
-            timeslots.archive_path_for(destination, link_stub, camera_stub, utcnow(), settings.zone)
-            timeslots.latest_path_for(destination, link_stub, camera_stub, utcnow(), settings.zone)
-        except ValueError as exc:
-            raise ValueError(f"Destination '{destination.name}': {exc}") from exc
-    return data, destinations
+            row = {
+                "variant": variant_stub.name,
+                "local": None,
+                "archive": None,
+                "latest": None,
+                "error": None,
+            }
+            link_stub = SimpleNamespace(
+                remote_dir_template=item["remote_dir_template"],
+                archive_filename_template=item["archive_filename_template"] or None,
+                latest_filename=item["latest_filename"] or None,
+            )
+            try:
+                row["local"] = timeslots.render_local_relative(
+                    camera_stub, now, settings.zone, variant_stub
+                )
+                row["archive"] = timeslots.archive_path_for(
+                    destination, link_stub, camera_stub, now, settings.zone, variant_stub
+                )
+                row["latest"] = timeslots.latest_path_for(
+                    destination, link_stub, camera_stub, now, settings.zone, variant_stub
+                )
+            except ValueError as exc:
+                row["error"] = str(exc)
+            rows.append(row)
+        previews[destination_id] = rows
+    return previews
 
 
 def _apply(camera: Camera, data: dict, db: Session, destinations: dict[int, Destination]) -> None:
     camera.name = data["name"]
-    camera.url = data["url"]
     camera.auth_type = data["auth_type"]
     camera.username = data["username"] or None
     camera.auth_param_name = data["auth_param_name"] or None
     camera.extra_headers = data["extra_headers_obj"]
     camera.verify_tls = data["verify_tls"]
     camera.timeout_seconds = data["timeout_seconds"]
-    camera.interval_seconds = data["interval_seconds"]
-    camera.offset_seconds = data["offset_seconds"]
-    camera.random_offset_seconds = data["random_offset_seconds"]
-    camera.active_from = data["active_from"] or None
-    camera.active_until = data["active_until"] or None
     camera.enabled = data["enabled"]
     camera.muted = data["muted"]
     camera.failure_threshold = data["failure_threshold"]
     camera.recovery_threshold = data["recovery_threshold"]
     camera.stale_threshold = data["stale_threshold"]
-    camera.local_filename_template = data["local_filename_template"]
     camera.fallback_mode = data["fallback_mode"]
     camera.keep_local_after_upload = data["keep_local_after_upload"]
+
+    existing_variants = {variant.id: variant for variant in camera.variants}
+    for item in data["variants"]:
+        variant = existing_variants.get(item["id"]) if item["id"] else None
+        if variant is None:
+            variant = CameraVariant(camera=camera)
+            db.add(variant)
+        variant.name = item["name"].strip() or f"Set {item['slot']}"
+        variant.url = item["url"]
+        variant.interval_seconds = int(item["interval_seconds"])
+        variant.offset_seconds = int(item["offset_seconds"])
+        variant.random_offset_seconds = int(item["random_offset_seconds"])
+        variant.active_from = item["active_from"] or None
+        variant.active_until = item["active_until"] or None
+        variant.local_filename_template = item["local_filename_template"]
+        variant.archive_filename_template = item["archive_filename_template"] or None
+        variant.latest_filename = item["latest_filename"] or None
+        variant.enabled = bool(item["enabled"])
+
+    enabled_variants = [item for item in data["variants"] if item["enabled"]]
+    primary = enabled_variants[0] if enabled_variants else data["variants"][0]
+    camera.url = primary["url"]
+    camera.interval_seconds = int(primary["interval_seconds"])
+    camera.offset_seconds = int(primary["offset_seconds"])
+    camera.random_offset_seconds = int(primary["random_offset_seconds"])
+    camera.active_from = primary["active_from"] or None
+    camera.active_until = primary["active_until"] or None
+    camera.local_filename_template = primary["local_filename_template"]
 
     settings = get_settings()
     if data["password"]:
@@ -451,7 +736,11 @@ def _preview_runtime(db: Session, form) -> CameraRuntime:
         except ValueError:
             camera = None
 
-    same_origin = camera is not None and _url_origin(camera.url) == _url_origin(url)
+    origins: set[tuple[str, str, int]] = set()
+    if camera is not None:
+        origins.add(_url_origin(camera.url))
+        origins.update(_url_origin(variant.url) for variant in camera.variants if variant.url)
+    same_origin = camera is not None and _url_origin(url) in origins
     password_enc = None
     if password:
         password_enc = encrypt(settings, password)
@@ -481,6 +770,34 @@ def _preview_runtime(db: Session, form) -> CameraRuntime:
         extra_headers=_parse_extra_headers(form_text(form, "extra_headers", "{}")),
         verify_tls=form_bool(form, "verify_tls"),
         timeout_seconds=min(30, max(1, form_int(form, "timeout_seconds", 20))),
+    )
+
+
+@router.post("/cameras/link-preview", name="camera_link_preview")
+async def camera_link_preview(request: Request, db: Session = Depends(get_db)):
+    form = await request.form()
+    verify_csrf(request, form)
+    destinations = {destination.id: destination for destination in _all_destinations(db)}
+    camera = None
+    raw_id = str(form.get("camera_id", "")).strip()
+    if raw_id:
+        try:
+            camera = db.get(Camera, int(raw_id))
+        except ValueError:
+            camera = None
+    current = (
+        _form_from_camera(camera, list(destinations.values()))
+        if camera is not None
+        else _form_new(list(destinations.values()))
+    )
+    try:
+        data = _form_from_request(form, list(destinations.values()), current)
+    except ValueError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=400)
+    settings = get_settings()
+    previews = _link_previews(data, destinations, settings)
+    return JSONResponse(
+        {"destinations": {str(destination_id): rows for destination_id, rows in previews.items()}}
     )
 
 
@@ -531,12 +848,16 @@ async def cameras_view(request: Request, db: Session = Depends(get_db)):
 @router.get("/cameras/new", response_class=HTMLResponse, name="camera_new")
 async def camera_new(request: Request, db: Session = Depends(get_db)):
     destinations = _all_destinations(db)
+    form_data = _form_new(destinations)
     return render(
         request,
         "camera_form.html",
-        form=_form_new(destinations),
+        form=form_data,
         destinations=destinations,
         camera=None,
+        link_previews=_link_previews(
+            form_data, {destination.id: destination for destination in destinations}, get_settings()
+        ),
     )
 
 
@@ -565,6 +886,11 @@ async def camera_create(request: Request, db: Session = Depends(get_db)):
             form=data,
             destinations=destinations,
             camera=None,
+            link_previews=_link_previews(
+                data,
+                {destination.id: destination for destination in destinations},
+                get_settings(),
+            ),
             error=str(exc),
             status_code=400,
         )
@@ -575,13 +901,18 @@ async def camera_edit(camera_id: int, request: Request, db: Session = Depends(ge
     camera = db.get(Camera, camera_id)
     if camera is None:
         raise HTTPException(404, "Camera not found")
+    destinations = _all_destinations(db)
+    form_data = _form_from_camera(camera, destinations)
     return render(
         request,
         "camera_form.html",
-        form=_form_from_camera(camera, _all_destinations(db)),
-        destinations=_all_destinations(db),
+        form=form_data,
+        destinations=destinations,
         camera=camera,
         latest=latest_snapshot(db, camera.id),
+        link_previews=_link_previews(
+            form_data, {destination.id: destination for destination in destinations}, get_settings()
+        ),
     )
 
 
@@ -611,6 +942,11 @@ async def camera_update(camera_id: int, request: Request, db: Session = Depends(
             form=data,
             destinations=destinations,
             camera=camera,
+            link_previews=_link_previews(
+                data,
+                {destination.id: destination for destination in destinations},
+                get_settings(),
+            ),
             error=str(exc),
             status_code=400,
         )
@@ -643,8 +979,18 @@ async def camera_test(camera_id: int, request: Request, db: Session = Depends(ge
     camera = db.get(Camera, camera_id)
     if camera is None:
         raise HTTPException(404, "Camera not found")
-    spawn_capture(camera.id, trigger="manual")
-    flash(request, f"Capture for '{camera.name}' started. Reload in a moment to see the preview.")
+    variants = [variant for variant in camera.variants if variant.enabled]
+    if variants:
+        for variant in variants:
+            spawn_capture(camera.id, trigger="manual", variant_id=variant.id)
+        suffix = f" ({len(variants)} parameter set(s))"
+    else:
+        spawn_capture(camera.id, trigger="manual")
+        suffix = ""
+    flash(
+        request,
+        f"Capture for '{camera.name}' started{suffix}. Reload in a moment to see the preview.",
+    )
     return redirect_to(request, safe_next(str(form.get("next", "")) or None))
 
 
@@ -689,6 +1035,39 @@ async def camera_duplicate(camera_id: int, request: Request, db: Session = Depen
             clone.fallback_image = storage.save_fallback_image(
                 get_settings(), clone.id, source.read_bytes()
             )
+    if original.variants:
+        for variant in original.variants:
+            db.add(
+                CameraVariant(
+                    camera=clone,
+                    name=variant.name,
+                    url=variant.url,
+                    interval_seconds=variant.interval_seconds,
+                    offset_seconds=variant.offset_seconds,
+                    random_offset_seconds=variant.random_offset_seconds,
+                    active_from=variant.active_from,
+                    active_until=variant.active_until,
+                    local_filename_template=variant.local_filename_template,
+                    archive_filename_template=variant.archive_filename_template,
+                    latest_filename=variant.latest_filename,
+                    enabled=variant.enabled,
+                )
+            )
+    else:
+        db.add(
+            CameraVariant(
+                camera=clone,
+                name="Default",
+                url=original.url,
+                interval_seconds=original.interval_seconds,
+                offset_seconds=original.offset_seconds,
+                random_offset_seconds=original.random_offset_seconds,
+                active_from=original.active_from,
+                active_until=original.active_until,
+                local_filename_template=original.local_filename_template,
+                enabled=original.enabled,
+            )
+        )
     for link in original.destination_links:
         db.add(
             CameraDestination(

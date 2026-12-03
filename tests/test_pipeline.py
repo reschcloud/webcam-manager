@@ -6,7 +6,15 @@ import pytest
 
 from app.camera import FetchResult
 from app.config import get_settings
-from app.models import Camera, CameraDestination, Destination, Event, Snapshot, Transfer
+from app.models import (
+    Camera,
+    CameraDestination,
+    CameraVariant,
+    Destination,
+    Event,
+    Snapshot,
+    Transfer,
+)
 from app.scheduler import run_capture
 
 
@@ -178,6 +186,43 @@ async def test_stale_detection(db, monkeypatch):
     assert "camera_stale" in [event.kind for event in db.query(Event).all()]
 
 
+async def test_capture_uses_variant_url_and_filename(db, monkeypatch):
+    camera = make_camera(db, url="http://camera.local/default.jpg")
+    variant = CameraVariant(
+        camera=camera,
+        name="Small",
+        url="http://camera.local/small.jpg",
+        interval_seconds=10,
+        offset_seconds=0,
+        random_offset_seconds=0,
+        local_filename_template="{camera_slug}/{variant_slug}-{timestamp:%H%M%S}.jpg",
+        enabled=True,
+    )
+    db.add(variant)
+    db.commit()
+    seen = {}
+
+    async def fake_fetch(runtime, settings):
+        seen["url"] = runtime.url
+        return FetchResult(
+            ok=True,
+            data=fake_image(),
+            status_code=200,
+            duration_ms=1,
+        )
+
+    monkeypatch.setattr("app.scheduler.fetch_snapshot", fake_fetch)
+    await run_capture(camera.id, variant_id=variant.id, trigger="manual")
+
+    db.expire_all()
+    snapshot = db.query(Snapshot).one()
+    assert snapshot.variant_id == variant.id
+    assert snapshot.local_path
+    assert "/small-" in snapshot.local_path
+    assert snapshot.local_path.endswith(".jpg")
+    assert seen["url"] == "http://camera.local/small.jpg"
+
+
 async def test_scheduled_capture_applies_random_offset(db, monkeypatch):
     camera = make_camera(db, random_offset_seconds=30)
     db.commit()
@@ -198,6 +243,14 @@ async def test_scheduled_capture_applies_random_offset(db, monkeypatch):
     assert slept == [7.5]
     db.expire_all()
     assert db.query(Snapshot).one().status == "ok"
+
+
+def test_variant_job_ids_are_distinct():
+    from app.scheduler import job_id
+
+    assert job_id(1) == "camera-1"
+    assert job_id(1, 2) == "camera-1-v2"
+    assert job_id(1, 3) != job_id(1, 2)
 
 
 async def test_manual_capture_ignores_random_offset(db, monkeypatch):

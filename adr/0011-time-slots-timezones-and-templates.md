@@ -19,9 +19,9 @@ time, while scheduling and database timestamps should be stable.
 - Optional `random_offset_seconds` adds a random delay after the slot before fetching.
   It does not change `slot_at`, filenames or duplicate detection; it only spreads
   requests when many cameras share a server.
-- Template context: `{camera}`, `{camera_slug}`, `{destination}`,
-  `{destination_slug}`, `{timestamp}` (aware local datetime, supports format specs),
-  `{utc}`, `{date}`, `{time}`, `{ext}`.
+- Template context: `{camera}`, `{camera_slug}`, `{variant}`, `{variant_slug}`,
+  `{destination}`, `{destination_slug}`, `{timestamp}` (aware local datetime, supports
+  format specs), `{utc}`, `{date}`, `{time}`, `{ext}`.
 - Unknown placeholders are validation errors when saving. Local paths must remain
   inside the snapshot root; remote paths must remain below the destination base
   directory and render a plain filename.

@@ -72,6 +72,13 @@ class Camera(Base):
     destination_links: Mapped[list[CameraDestination]] = relationship(
         back_populates="camera", cascade="all, delete-orphan", passive_deletes=True, lazy="selectin"
     )
+    variants: Mapped[list[CameraVariant]] = relationship(
+        back_populates="camera",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+        lazy="selectin",
+        order_by="CameraVariant.id",
+    )
     snapshots: Mapped[list[Snapshot]] = relationship(
         back_populates="camera", cascade="all, delete-orphan", passive_deletes=True
     )
@@ -81,6 +88,37 @@ class Camera(Base):
         return [
             link for link in self.destination_links if link.enabled and link.destination.enabled
         ]
+
+    @property
+    def enabled_variants(self) -> list[CameraVariant]:
+        return [variant for variant in self.variants if variant.enabled]
+
+
+class CameraVariant(Base):
+    __tablename__ = "camera_variants"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    camera_id: Mapped[int] = mapped_column(
+        ForeignKey("cameras.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+    url: Mapped[str] = mapped_column(String(2000), nullable=False)
+    interval_seconds: Mapped[int] = mapped_column(Integer, default=300, nullable=False)
+    offset_seconds: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    random_offset_seconds: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    active_from: Mapped[str | None] = mapped_column(String(5))
+    active_until: Mapped[str | None] = mapped_column(String(5))
+    local_filename_template: Mapped[str] = mapped_column(String(500), nullable=False)
+    archive_filename_template: Mapped[str | None] = mapped_column(String(500))
+    latest_filename: Mapped[str | None] = mapped_column(String(255))
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, default=utcnow, onupdate=utcnow, nullable=False
+    )
+
+    camera: Mapped[Camera] = relationship(back_populates="variants")
+    snapshots: Mapped[list[Snapshot]] = relationship(back_populates="variant")
 
 
 class Destination(Base):
@@ -158,6 +196,9 @@ class Snapshot(Base):
     camera_id: Mapped[int] = mapped_column(
         ForeignKey("cameras.id", ondelete="CASCADE"), index=True, nullable=False
     )
+    variant_id: Mapped[int | None] = mapped_column(
+        ForeignKey("camera_variants.id", ondelete="SET NULL"), index=True
+    )
     slot_at: Mapped[datetime] = mapped_column(DateTime, index=True, nullable=False)
     captured_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
     trigger: Mapped[str] = mapped_column(String(10), default="scheduled", nullable=False)
@@ -169,6 +210,7 @@ class Snapshot(Base):
     error: Mapped[str | None] = mapped_column(Text)
 
     camera: Mapped[Camera] = relationship(back_populates="snapshots")
+    variant: Mapped[CameraVariant | None] = relationship(back_populates="snapshots")
     transfers: Mapped[list[Transfer]] = relationship(
         back_populates="snapshot", cascade="all, delete-orphan", passive_deletes=True
     )
