@@ -70,9 +70,10 @@ docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
   unknown hosts are pinned on first use (TOFU), and later key changes are rejected.
 - **No network I/O inside a DB transaction.** Load detached runtime/config data, close
   the session, fetch/upload, then record results in a short transaction.
-- **A camera has up to three parameter sets** (`CameraVariant`), each with its own URL,
-  schedule and filenames. Legacy camera fields mirror the first enabled set. An empty
-  variant list uses the legacy camera fields as one implicit set.
+- **A camera has up to three parameter sets** (`CameraVariant`). Protocol and IP/domain
+  belong to the camera; each set adds only its path/parameters, schedule and filenames.
+  Legacy camera fields mirror the first enabled set. An empty variant list uses the
+  legacy camera fields as one implicit set.
 - **Filenames come from `slot_at`, not fetch completion.** Fallback images must use the
   same rendered remote names as the missing capture. `{variant}`/`{variant_slug}` are
   available in templates.

@@ -151,9 +151,10 @@ the destination page only after verifying a legitimate key change.
 
 ### Cameras
 
-- Up to **three parameter sets per camera**, e.g. a small preview and a large snapshot.
-  Each set has its own snapshot URL, interval in minutes, optional active hours,
-  local filename template and optional archive/current filename overrides.
+- **Protocol and IP/domain belong to the camera.** Up to **three parameter sets per
+  camera** add only the path and parameters, e.g. a small preview and a large snapshot.
+  Each set has its own interval in minutes, optional active hours, local filename
+  template and optional archive/current filename overrides.
 - **Test this set** fetches and shows the image from the current unsaved form values.
   **Capture now** starts one manual capture for every enabled set.
 - Snapshot interval in minutes with quick picks (minimum 10 s), optional active hours,
@@ -176,10 +177,10 @@ the destination page only after verifying a legitimate key change.
 ### Snapshot URL presets
 
 Each parameter set has an optional **Start this set from a camera brand** section.
-Choosing a vendor fills only the path and parameters; the URL host and the
-authentication type are never overwritten. Changing resolution or Axis compression
-updates the URL immediately. Enter the set's camera address first, then use
-**Test this set** to check the current values without saving.
+Choosing a vendor fills only the set's path and parameters. The camera protocol,
+IP/domain and authentication type are never overwritten. Changing resolution or Axis
+compression updates the path immediately. The resolved request URL is always shown,
+and **Test this set** checks the current values without saving.
 
 | Vendor | Example | Per-request resolution | Per-request compression |
 |---|---|---|---|

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 from types import SimpleNamespace
 from urllib.parse import urlsplit
 
@@ -33,13 +34,14 @@ from .common import (
 )
 
 router = APIRouter()
+log = logging.getLogger(__name__)
 
 AUTH_TYPES = {"none", "basic", "digest", "bearer", "query", "header"}
 FALLBACK_MODES = {"off", "once", "every_slot"}
 LOCAL_DEFAULT = "{camera_slug}/{timestamp:%Y/%m/%d}/{timestamp:%H%M%S}.jpg"
 ARCHIVE_DEFAULT = "{variant_slug}_{timestamp:%Y%m%d-%H%M%S}.jpg"
 MAX_VARIANTS = 3
-VARIANT_NAMES = ("Default", "Small", "Large")
+VARIANT_NAMES = ("Default", "", "")
 
 
 def split_camera_url(url: str) -> tuple[str, str, str]:
@@ -168,11 +170,28 @@ def _variant_form(
     }
 
 
-def _variant_from_request(form, index: int, existing) -> dict:
+def _variant_from_request(form, index: int, existing, base_scheme: str, base_host: str) -> dict:
     prefix = f"variant_{index}_"
-    url = form_text(form, prefix + "url")
+    raw_url = form_text(form, prefix + "url")
+    if prefix + "path" in form:
+        path = form_text(form, prefix + "path", "/")
+        url = compose_camera_url(base_scheme, base_host, path)
+    elif raw_url:
+        url = raw_url
+    elif base_host:
+        url = compose_camera_url(base_scheme, base_host, "/")
+    else:
+        url = ""
     safe_url = safe_camera_url(url) if url else ""
-    scheme, host, path = split_camera_url(safe_url) if safe_url else ("http", "", "/")
+    scheme, host, parsed_path = (
+        split_camera_url(safe_url)
+        if safe_url
+        else (
+            base_scheme,
+            base_host,
+            "/",
+        )
+    )
     return {
         "slot": index,
         "id": existing.id if existing is not None else None,
@@ -181,7 +200,7 @@ def _variant_from_request(form, index: int, existing) -> dict:
         "url_display": safe_url,
         "url_scheme": scheme,
         "url_host": host,
-        "url_path": path,
+        "url_path": parsed_path,
         "interval_seconds": form_minutes(
             form, prefix + "interval_minutes", 300, prefix + "interval_seconds"
         ),
@@ -335,6 +354,9 @@ def _form_from_request(form, destinations: list[Destination], current: dict) -> 
     variants: list[dict] = []
     if any(key.startswith("variant_") for key in form):
         for index in range(1, MAX_VARIANTS + 1):
+            prefix = f"variant_{index}_"
+            if not any(key.startswith(prefix) for key in form):
+                continue
             existing = None
             raw_id = str(form.get(f"variant_{index}_id", "")).strip()
             if raw_id:
@@ -342,8 +364,16 @@ def _form_from_request(form, destinations: list[Destination], current: dict) -> 
                     existing = variants_by_id.get(int(raw_id))
                 except ValueError:
                     existing = None
-            item = _variant_from_request(form, index, existing)
-            if item["id"] is None and not item["enabled"] and not item["url"] and not item["name"]:
+            item = _variant_from_request(form, index, existing, url_scheme, url_host)
+            raw_path = form_text(form, prefix + "path", "/").strip("/")
+            raw_url = form_text(form, prefix + "url")
+            if (
+                item["id"] is None
+                and not item["enabled"]
+                and not item["name"]
+                and not raw_path
+                and not raw_url
+            ):
                 continue
             variants.append(item)
     else:
@@ -374,6 +404,20 @@ def _form_from_request(form, destinations: list[Destination], current: dict) -> 
                 "latest_filename": "",
                 "enabled": True,
             }
+        )
+
+    if variants:
+        enabled_variants = [item for item in variants if item["enabled"]]
+        primary = enabled_variants[0] if enabled_variants else variants[0]
+        url = primary["url"]
+        url_scheme, url_host, url_path = (
+            split_camera_url(url)
+            if url
+            else (
+                url_scheme,
+                url_host,
+                "/",
+            )
         )
 
     return {
@@ -458,6 +502,9 @@ def _validate(
         raise ValueError("Enable at least one parameter set.")
     if len(data["variants"]) > MAX_VARIANTS:
         raise ValueError(f"At most {MAX_VARIANTS} parameter sets are allowed.")
+    if data["url_scheme"] not in {"http", "https"} or not data["url_host"]:
+        raise ValueError("Camera address needs a protocol and an IP or hostname.")
+    base_origin = _url_origin(compose_camera_url(data["url_scheme"], data["url_host"], "/"))
 
     settings = get_settings()
     camera_stub = SimpleNamespace(name=data["name"])
@@ -479,6 +526,10 @@ def _validate(
         if parts.username or parts.password:
             raise ValueError(
                 f"Parameter set '{variant_name}' must not contain credentials in its URL."
+            )
+        if _url_origin(variant["url"]) != base_origin:
+            raise ValueError(
+                f"Parameter set '{variant_name}' must use the camera address configured above."
             )
         interval_seconds = int(variant["interval_seconds"])
         if interval_seconds < 10:
@@ -607,8 +658,8 @@ def _link_previews(
                 row["latest"] = timeslots.latest_path_for(
                     destination, link_stub, camera_stub, now, settings.zone, variant_stub
                 )
-            except ValueError as exc:
-                row["error"] = str(exc)
+            except Exception as exc:
+                row["error"] = redact_text(f"{type(exc).__name__}: {exc}")
             rows.append(row)
         previews[destination_id] = rows
     return previews
@@ -792,10 +843,15 @@ async def camera_link_preview(request: Request, db: Session = Depends(get_db)):
     )
     try:
         data = _form_from_request(form, list(destinations.values()), current)
+        previews = _link_previews(data, destinations, get_settings())
     except ValueError as exc:
         return JSONResponse({"error": str(exc)}, status_code=400)
-    settings = get_settings()
-    previews = _link_previews(data, destinations, settings)
+    except Exception:
+        log.exception("could not render camera link preview")
+        return JSONResponse(
+            {"error": "Could not render preview paths. Check the patterns."},
+            status_code=400,
+        )
     return JSONResponse(
         {"destinations": {str(destination_id): rows for destination_id, rows in previews.items()}}
     )

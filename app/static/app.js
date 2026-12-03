@@ -159,83 +159,84 @@
     }
   }
 
-  function hostWithPort(parsed) {
-    return parsed.hostname + (parsed.port ? ":" + parsed.port : "");
+  function normalizedPath(value) {
+    var path = String(value || "").trim();
+    if (!path) return "/";
+    if (path.charAt(0) === "?") return "/" + path;
+    if (path.charAt(0) !== "/") return "/" + path;
+    return path;
   }
 
-  function pathWithQuery(parsed) {
-    return parsed.pathname + parsed.search;
+  function formBaseScheme() {
+    var select = document.getElementById("camera_base_scheme");
+    return select && select.value === "https" ? "https" : "http";
   }
 
-  function initVariantUrlEditor(slot) {
-    var input = document.getElementById("variant_" + slot + "_url");
-    if (!input) return;
-    var summary = document.getElementById("variant_" + slot + "_summary");
-    var scheme = document.getElementById("variant_" + slot + "_scheme");
-    var host = document.getElementById("variant_" + slot + "_host");
+  function formBaseHost() {
+    var input = document.getElementById("camera_base_host");
+    return input ? input.value.trim() : "";
+  }
+
+  function variantUrlFromForm(slot) {
+    var host = formBaseHost();
+    if (!host) return "";
     var path = document.getElementById("variant_" + slot + "_path");
+    return formBaseScheme() + "://" + host + normalizedPath(path && path.value);
+  }
 
-    function renderSummary() {
-      if (!summary) return;
-      var parsed = parseHttpUrl(input.value);
-      summary.innerHTML = "";
-      if (!parsed) {
-        summary.textContent = input.value.trim()
-          ? "Enter a valid http(s) URL."
-          : "Enter the full still-image URL for this parameter set.";
-        return;
+  function updateVariantSummary(slot) {
+    var summary = document.getElementById("variant_" + slot + "_summary");
+    if (!summary) return;
+    var url = variantUrlFromForm(slot);
+    summary.innerHTML = "";
+    if (!url) {
+      summary.textContent = "Enter the camera address above, then set this set's path.";
+      return;
+    }
+    summary.appendChild(document.createTextNode("Requests: "));
+    var code = document.createElement("code");
+    code.textContent = url;
+    summary.appendChild(code);
+  }
+
+  function updateCameraBaseSummary() {
+    var summary = document.getElementById("camera_base_summary");
+    if (!summary) return;
+    var host = formBaseHost();
+    summary.innerHTML = "";
+    summary.appendChild(document.createTextNode("All parameter sets use this camera address: "));
+    var code = document.createElement("code");
+    code.textContent = formBaseScheme() + "://" + (host || "CAMERA-IP") + "/";
+    summary.appendChild(code);
+    for (var slot = 1; slot <= 3; slot += 1) updateVariantSummary(slot);
+  }
+
+  function initCameraAddress() {
+    var scheme = document.getElementById("camera_base_scheme");
+    var host = document.getElementById("camera_base_host");
+    if (!scheme || !host) return;
+    scheme.addEventListener("change", updateCameraBaseSummary);
+    host.addEventListener("input", updateCameraBaseSummary);
+    for (var slot = 1; slot <= 3; slot += 1) {
+      var path = document.getElementById("variant_" + slot + "_path");
+      if (path) {
+        path.addEventListener("input", (function (index) {
+          return function () {
+            updateVariantSummary(index);
+          };
+        })(slot));
       }
-      summary.appendChild(document.createTextNode("Requests: "));
-      var code = document.createElement("code");
-      code.textContent = parsed.toString();
-      summary.appendChild(code);
     }
-
-    function renderParts() {
-      var parsed = parseHttpUrl(input.value);
-      if (!parsed) return;
-      if (scheme) scheme.value = parsed.protocol === "https:" ? "https" : "http";
-      if (host) host.value = hostWithPort(parsed);
-      if (path) path.value = pathWithQuery(parsed);
-    }
-
-    function updateFromParts() {
-      var schemeValue = scheme && scheme.value === "https" ? "https" : "http";
-      var hostValue = host ? host.value.trim() : "";
-      if (!hostValue) return;
-      var pathValue = path ? path.value.trim() : "/";
-      if (!pathValue) pathValue = "/";
-      if (pathValue.charAt(0) === "?") pathValue = "/" + pathValue;
-      if (pathValue.charAt(0) !== "/") pathValue = "/" + pathValue;
-      input.value = schemeValue + "://" + hostValue + pathValue;
-      renderSummary();
-    }
-
-    if (scheme) scheme.addEventListener("change", updateFromParts);
-    if (host) host.addEventListener("input", updateFromParts);
-    if (path) path.addEventListener("input", updateFromParts);
-    input.addEventListener("input", function () {
-      renderSummary();
-      renderParts();
-    });
-    input.addEventListener("blur", function () {
-      var raw = input.value.trim();
-      if (raw && !/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(raw)) {
-        input.value = "http://" + raw;
-      }
-      renderSummary();
-      renderParts();
-    });
-    renderSummary();
-    renderParts();
+    updateCameraBaseSummary();
   }
 
   function initVariantPreview(button) {
     var form = button.closest("form");
-    var url = document.getElementById(button.dataset.variantUrl);
+    var match = /^variant_(\d+)_test$/.exec(button.id);
+    var slot = match ? parseInt(match[1], 10) : 0;
     var status = document.getElementById(button.dataset.status);
     var result = document.getElementById(button.dataset.result);
-    if (!form || !url || !status || !result) return;
+    if (!form || !slot || !status || !result) return;
     var image = document.getElementById(result.id.replace(/_result$/, "_image"));
     var meta = document.getElementById(result.id.replace(/_result$/, "_meta"));
     var objectUrl = null;
@@ -254,13 +255,19 @@
     button.addEventListener("click", function () {
       clearResult();
       delete status.dataset.state;
+      var url = variantUrlFromForm(slot);
+      if (!url) {
+        status.dataset.state = "error";
+        status.textContent = "Enter the camera address and a path for this set first.";
+        return;
+      }
       status.textContent = "Fetching snapshot…";
       button.disabled = true;
       result.setAttribute("aria-busy", "true");
 
       var data = new FormData(form);
       data.delete("fallback_image");
-      data.set("url", url.value);
+      data.set("url", url);
       var timeoutInput = form.querySelector('[name="timeout_seconds"]');
       var timeout = Math.min(
         30,
@@ -306,7 +313,7 @@
               (ms ? " · " + ms + " ms" : "");
             if (meta) {
               meta.textContent =
-                url.value +
+                url +
                 (bytes ? " · " + (bytes / 1024).toFixed(1) + " KB" : "");
             }
           });
@@ -397,7 +404,7 @@
 
   function initVariantPresets(slot) {
     var vendor = document.getElementById("variant_" + slot + "_vendor");
-    var input = document.getElementById("variant_" + slot + "_url");
+    var path = document.getElementById("variant_" + slot + "_path");
     var resolution = document.getElementById("variant_" + slot + "_resolution");
     var compression = document.getElementById("variant_" + slot + "_compression");
     var resolutionWrap = document.getElementById("variant_" + slot + "_resolution_wrap");
@@ -406,7 +413,7 @@
     var conflict = document.getElementById("variant_" + slot + "_preset_conflict");
     if (
       !vendor ||
-      !input ||
+      !path ||
       !resolution ||
       !compression ||
       !resolutionWrap ||
@@ -416,14 +423,6 @@
     )
       return;
 
-    var labels = {
-      axis: "Axis",
-      hikvision: "Hikvision",
-      reolink: "Reolink",
-      dahua: "Dahua",
-      amcrest: "Amcrest",
-      uniview: "Uniview",
-    };
     var notes = {
       axis:
         "Axis VAPIX: resolution and compression are per request. Higher compression means smaller/lower quality.",
@@ -457,7 +456,7 @@
     function updateNote() {
       note.textContent = selected
         ? notes[selected]
-        : "Choose a brand after entering this set's URL.";
+        : "Choose a brand to fill this set's path and parameters.";
     }
 
     function compressionValue() {
@@ -505,35 +504,21 @@
     }
 
     function applyPath(nextPath, name) {
-      var parsed = parseHttpUrl(input.value);
-      if (!parsed) return false;
-      var queryAt = nextPath.indexOf("?");
-      parsed.pathname = queryAt >= 0 ? nextPath.slice(0, queryAt) : nextPath;
-      parsed.search = queryAt >= 0 ? nextPath.slice(queryAt) : "";
-      input.value = parsed.toString();
-      input.dispatchEvent(new Event("input", { bubbles: true }));
+      path.value = nextPath;
+      path.dispatchEvent(new Event("input", { bubbles: true }));
       selected = name;
-      lastGenerated = pathWithQuery(parsed);
+      lastGenerated = normalizedPath(nextPath);
       vendor.value = name;
       conflict.hidden = true;
       pending = null;
       setOptions(name);
       updateNote();
-      return true;
+      updateVariantSummary(slot);
     }
 
     function requestApply(name) {
-      var parsed = parseHttpUrl(input.value);
-      if (!parsed || !parsed.hostname) {
-        vendor.value = selected;
-        setOptions(selected);
-        updateNote();
-        note.textContent = "Enter this set's camera address first, then choose a brand.";
-        input.focus();
-        return;
-      }
       var nextPath = buildPath(name);
-      var current = pathWithQuery(parsed);
+      var current = normalizedPath(path.value);
       if (current && current !== "/" && current !== lastGenerated) {
         pending = { name: name, path: nextPath, previous: selected };
         conflict.hidden = false;
@@ -552,9 +537,7 @@
     }
 
     function hydrateFromUrl() {
-      var parsed = parseHttpUrl(input.value);
-      if (!parsed) return;
-      var pathValue = pathWithQuery(parsed);
+      var pathValue = normalizedPath(path.value);
       var detected = detectVendor(pathValue);
       if (!detected) return;
       selected = detected;
@@ -562,43 +545,45 @@
       lastGenerated = pathValue;
       setOptions(detected);
       updateNote();
-      var params = parsed.searchParams;
-      if (detected === "axis") {
-        var axisRes = params.get("resolution");
-        if (
-          axisRes &&
-          Array.from(resolution.options).some(function (option) {
-            return option.value === axisRes;
-          })
-        ) {
-          resolution.value = axisRes;
-        }
-        var axisCompression = params.get("compression");
-        if (axisCompression !== null) compression.value = axisCompression;
-      }
-      if (detected === "hikvision") {
-        var width = params.get("videoResolutionWidth");
-        var height = params.get("videoResolutionHeight");
-        if (width && height) {
-          var candidate = width + "x" + height;
+      try {
+        var params = new URL(pathValue, "http://camera.invalid").searchParams;
+        if (detected === "axis") {
+          var axisRes = params.get("resolution");
           if (
+            axisRes &&
             Array.from(resolution.options).some(function (option) {
-              return option.value === candidate;
+              return option.value === axisRes;
             })
           ) {
-            resolution.value = candidate;
+            resolution.value = axisRes;
+          }
+          var axisCompression = params.get("compression");
+          if (axisCompression !== null) compression.value = axisCompression;
+        }
+        if (detected === "hikvision") {
+          var width = params.get("videoResolutionWidth");
+          var height = params.get("videoResolutionHeight");
+          if (width && height) {
+            var candidate = width + "x" + height;
+            if (
+              Array.from(resolution.options).some(function (option) {
+                return option.value === candidate;
+              })
+            ) {
+              resolution.value = candidate;
+            }
           }
         }
+      } catch (e) {
+        /* path is not parseable yet */
       }
     }
 
     function refreshFromOptions() {
       if (!selected) return;
-      var parsed = parseHttpUrl(input.value);
-      if (!parsed) return;
-      if (pathWithQuery(parsed) !== lastGenerated) {
+      if (normalizedPath(path.value) !== lastGenerated) {
         note.textContent =
-          "Preset customized — changing resolution or compression no longer updates the URL.";
+          "Preset customized — changing resolution or compression no longer updates the path.";
         return;
       }
       applyPath(buildPath(selected), selected);
@@ -658,6 +643,16 @@
     }
 
     function render(data) {
+      if (data && data.error) {
+        containers.forEach(function (container) {
+          container.innerHTML = "";
+          var message = document.createElement("span");
+          message.className = "error-text";
+          message.textContent = "Preview unavailable: " + data.error;
+          container.appendChild(message);
+        });
+        return;
+      }
       var destinations = (data && data.destinations) || {};
       containers.forEach(function (container) {
         var id = container.id.replace(/^remote_preview_/, "");
@@ -716,8 +711,12 @@
         signal: controller.signal,
       })
         .then(function (response) {
-          if (!response.ok) throw new Error("HTTP " + response.status);
-          return response.json();
+          return response.json().then(function (payload) {
+            if (!response.ok) {
+              throw new Error(payload.error || "HTTP " + response.status);
+            }
+            return payload;
+          });
         })
         .then(render)
         .catch(function (error) {
@@ -726,7 +725,8 @@
             container.innerHTML = "";
             var message = document.createElement("span");
             message.className = "error-text";
-            message.textContent = error.message || "Could not render remote paths.";
+            message.textContent =
+              "Preview unavailable: " + (error.message || "could not render remote paths");
             container.appendChild(message);
           });
         })
@@ -807,8 +807,8 @@
   document.addEventListener("DOMContentLoaded", function () {
     initTheme();
     syncAuthFields();
+    initCameraAddress();
     for (var slot = 1; slot <= 3; slot += 1) {
-      initVariantUrlEditor(slot);
       initVariantSchedule(slot);
       initVariantPresets(slot);
       var button = document.getElementById("variant_" + slot + "_test");

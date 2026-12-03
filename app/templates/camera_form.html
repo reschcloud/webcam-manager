@@ -45,6 +45,23 @@
       </label>
     </div>
 
+    <div class="grid three">
+      <label>Protocol
+        <select name="url_scheme" id="camera_base_scheme">
+          <option value="http" {% if form.url_scheme != 'https' %}selected{% endif %}>http</option>
+          <option value="https" {% if form.url_scheme == 'https' %}selected{% endif %}>https</option>
+        </select>
+      </label>
+      <label>IP / domain
+        <input name="url_host" id="camera_base_host" value="{{ form.url_host }}" required
+               placeholder="192.168.1.10:8080" autocomplete="off">
+      </label>
+    </div>
+    <p class="field-help" id="camera_base_summary">
+      All parameter sets use this camera address:
+      <code>{{ form.url_scheme }}://{{ form.url_host or 'CAMERA-IP' }}/</code>
+    </p>
+
     <div class="grid two">
       <label>Authentication
         <select name="auth_type" id="auth_type">
@@ -135,42 +152,23 @@
           <input name="variant_{{ variant.slot }}_name" value="{{ variant.name }}"
                  placeholder="Small or Large" required>
         </label>
-        <label>URL
-          <input name="variant_{{ variant.slot }}_url" id="variant_{{ variant.slot }}_url"
-                 value="{{ variant.url_display or variant.url }}" required inputmode="url"
-                 placeholder="http://192.168.1.10/axis-cgi/jpg/image.cgi?resolution=1280x720"
-                 autocomplete="off">
+        <label>Path and parameters
+          <input name="variant_{{ variant.slot }}_path" id="variant_{{ variant.slot }}_path"
+                 value="{{ variant.url_path }}" autocomplete="off"
+                 placeholder="/axis-cgi/jpg/image.cgi?resolution=1280x720&amp;compression=25">
         </label>
       </div>
       <p class="field-help" id="variant_{{ variant.slot }}_summary">
-        {% if variant.url %}Requests: <code>{{ variant.url_display or variant.url }}</code>{% else %}Enter the full still-image URL for this parameter set.{% endif %}
+        {% if form.url_host %}Requests: <code>{{ form.url_scheme }}://{{ form.url_host }}{{ variant.url_path }}</code>{% else %}Enter the camera address above, then set this set's path.{% endif %}
       </p>
-
-      <details class="advanced">
-        <summary>URL details (protocol, host, path/parameters)</summary>
-        <div class="grid three">
-          <label>Protocol
-            <select id="variant_{{ variant.slot }}_scheme">
-              <option value="http" {% if variant.url_scheme != 'https' %}selected{% endif %}>http</option>
-              <option value="https" {% if variant.url_scheme == 'https' %}selected{% endif %}>https</option>
-            </select>
-          </label>
-          <label>Host / IP
-            <input id="variant_{{ variant.slot }}_host" value="{{ variant.url_host }}"
-                   autocomplete="off" placeholder="192.168.1.10:8080">
-          </label>
-          <label>Path and parameters
-            <input id="variant_{{ variant.slot }}_path" value="{{ variant.url_path }}"
-                   autocomplete="off" placeholder="/snapshot.jpg?channel=1">
-          </label>
-        </div>
-      </details>
 
       <div class="test-row">
         <button type="button" class="btn secondary variant-test"
                 id="variant_{{ variant.slot }}_test"
                 data-preview-url="{{ root }}/cameras/preview"
-                data-variant-url="variant_{{ variant.slot }}_url"
+                data-variant-path="variant_{{ variant.slot }}_path"
+                data-base-scheme="camera_base_scheme"
+                data-base-host="camera_base_host"
                 data-status="variant_{{ variant.slot }}_test_status"
                 data-result="variant_{{ variant.slot }}_test_result">Test this set</button>
         <span class="field-help">Uses the current form values and does not save.</span>
@@ -310,9 +308,10 @@
           </span>
         </label>
         <div id="link-fields-{{ destination.id }}" class="link-fields">
-          <label>Folder on server (under <code>{{ destination.base_dir }}</code>)
+          <label>Folder on server
             <input name="link_{{ destination.id }}_remote" value="{{ link.remote_dir_template }}">
           </label>
+          <p class="field-help">Relative to <code>{{ destination.base_dir }}</code>.</p>
           <div class="grid two">
             <label>Archive filename pattern
               <input name="link_{{ destination.id }}_archive" value="{{ link.archive_filename_template }}">
@@ -323,9 +322,10 @@
             </label>
           </div>
           <p class="field-help">
-            Include <code>{variant_slug}</code> in a pattern, or use the per-set overrides,
-            so each parameter set gets its own file.
+            Use <code>{variant_slug}</code> or a per-set override so each parameter set
+            gets its own file.
           </p>
+          <strong>Resolved filenames</strong>
           <div class="remote-preview" id="remote_preview_{{ destination.id }}" aria-live="polite">
             {% for item in link_previews.get(destination.id, []) %}
               <div class="remote-preview-row">

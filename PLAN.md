@@ -122,10 +122,13 @@ random_offset_seconds, active_from, active_until (local time, nullable),
 local_filename_template, archive_filename_template (nullable override),
 latest_filename (nullable override), enabled, created_at, updated_at`
 
-Validation: at least one enabled set, each name unique per camera,
+The stored `url` is composed from the camera-level protocol/IP and the set's
+path/parameters. The form edits only the path per set; protocol and host live on the
+camera. Validation: at least one enabled set, each name unique per camera,
 `timeout_seconds < interval_seconds`, interval ≥ 10 s, offset < interval,
-random offset < interval. The form edits the interval in minutes. Up to three sets per
-camera; disabled sets are kept but do not schedule or upload.
+random offset < interval, and every set URL shares the camera origin. The form edits
+the interval in minutes. Up to three sets per camera; disabled sets are kept but do not
+schedule or upload.
 
 ### Destination
 `id, name (unique), protocol (ftps|sftp|scp), ftps_mode (explicit|implicit),

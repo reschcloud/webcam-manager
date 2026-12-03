@@ -12,9 +12,11 @@ cameras for the same device, duplicating credentials and destination links.
 
 ## Decision
 
-- A camera owns up to **three parameter sets** (`CameraVariant`). A set holds its own
-  full URL, interval, offset, random spread, active hours, local filename template and
-  optional archive/latest filename overrides.
+- A camera owns up to **three parameter sets** (`CameraVariant`). Protocol and IP/domain
+  are configured once on the camera; a set holds only its path/parameters, interval,
+  offset, random spread, active hours, local filename template and optional
+  archive/latest filename overrides. The stored variant URL is composed from the camera
+  origin and the set path.
 - Authentication, timeout, request headers and destination links stay camera-level.
 - Each enabled set gets its own APScheduler job. The job id is
   `camera-<id>-v<variant-id>`; the legacy `camera-<id>` job remains for cameras without

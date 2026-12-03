@@ -353,9 +353,11 @@ def test_camera_form_has_simplified_sections_and_live_controls(client):
     assert page.status_code == 200
     assert 'name="variant_1_interval_minutes"' in page.text
     assert 'name="variant_1_random_offset_seconds"' in page.text
-    assert 'id="variant_1_url"' in page.text
-    assert 'id="variant_1_scheme"' in page.text
-    assert 'id="variant_1_host"' in page.text
+    assert 'name="url_scheme"' in page.text
+    assert 'id="camera_base_scheme"' in page.text
+    assert 'name="url_host"' in page.text
+    assert 'id="camera_base_host"' in page.text
+    assert 'id="camera_base_summary"' in page.text
     assert 'id="variant_1_path"' in page.text
     assert 'id="variant_1_summary"' in page.text
     assert 'id="variant_1_test"' in page.text
@@ -376,7 +378,7 @@ def test_camera_form_supports_three_parameter_sets(client):
     assert page.status_code == 200
     for slot in (1, 2, 3):
         assert f'name="variant_{slot}_name"' in page.text
-        assert f'name="variant_{slot}_url"' in page.text
+        assert f'name="variant_{slot}_path"' in page.text
         assert f'name="variant_{slot}_interval_minutes"' in page.text
         assert f'name="variant_{slot}_local_filename_template"' in page.text
 
@@ -403,8 +405,9 @@ def test_camera_url_parts_are_composed_and_saved(client):
 
     edit = client.get(f"/cameras/{camera_id}/edit")
     assert '<option value="https" selected>https</option>' in edit.text
-    assert 'id="variant_1_host" value="camera.local:8443"' in edit.text
-    assert 'id="variant_1_path" value="/snap.jpg?channel=1"' in edit.text
+    assert 'id="camera_base_host" value="camera.local:8443"' in edit.text
+    assert 'name="variant_1_path"' in edit.text
+    assert 'value="/snap.jpg?channel=1"' in edit.text
 
 
 def test_camera_preview_uses_unsaved_form_values(client, monkeypatch):
@@ -609,6 +612,37 @@ def test_camera_supports_multiple_parameter_sets(client):
         assert camera.local_filename_template == (
             "{camera_slug}/{variant_slug}-{timestamp:%H%M%S}.jpg"
         )
+
+
+def test_camera_uses_one_base_address_for_all_parameter_sets(client):
+    login(client)
+    page = client.get("/cameras")
+    token = token_from(page.text)
+    response = create_camera(
+        client,
+        token,
+        "base-cam",
+        url_scheme="https",
+        url_host="camera.local:8443",
+        variant_1_enabled="on",
+        variant_1_name="Small",
+        variant_1_path="/axis-cgi/jpg/image.cgi?resolution=1280x720",
+        variant_1_interval_minutes="1",
+        variant_1_local_filename_template="{camera_slug}/{variant_slug}.jpg",
+        variant_2_enabled="on",
+        variant_2_name="Large",
+        variant_2_path="/axis-cgi/jpg/image.cgi?resolution=1920x1080",
+        variant_2_interval_minutes="5",
+        variant_2_local_filename_template="{camera_slug}/{variant_slug}.jpg",
+    )
+    assert response.status_code == 303
+
+    with SessionLocal() as db:
+        camera = db.query(Camera).filter_by(name="base-cam").one()
+        assert [variant.url for variant in camera.variants] == [
+            "https://camera.local:8443/axis-cgi/jpg/image.cgi?resolution=1280x720",
+            "https://camera.local:8443/axis-cgi/jpg/image.cgi?resolution=1920x1080",
+        ]
 
 
 def test_link_preview_renders_each_parameter_set(client):
