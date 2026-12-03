@@ -263,19 +263,33 @@ def _load_private_key(material: str, passphrase: str | None) -> paramiko.PKey:
     raise UploadError("unsupported or invalid SSH private key (" + "; ".join(errors) + ")")
 
 
-def _open_ssh(runtime: DestinationRuntime, timeout: int) -> tuple[paramiko.SSHClient, str | None]:
-    client = paramiko.SSHClient()
-    policy: PinnedHostKeyPolicy | None = None
+def _known_host(client: paramiko.SSHClient, hostname: str, port: int) -> bool:
+    lookup = hostname if port == 22 else f"[{hostname}]:{port}"
+    return client.get_host_keys().lookup(lookup) is not None
+
+
+def _install_host_key_policy(
+    client: paramiko.SSHClient, runtime: DestinationRuntime
+) -> PinnedHostKeyPolicy | None:
+    """Strict mode honors known_hosts, but still pins an unknown host on first use."""
     if runtime.strict_host_key:
         known_hosts = get_settings().known_hosts
         if known_hosts and known_hosts.exists():
             client.load_system_host_keys(str(known_hosts))
         else:
             client.load_system_host_keys()
-        client.set_missing_host_key_policy(paramiko.RejectPolicy())
-    else:
-        policy = PinnedHostKeyPolicy(runtime.host_key_fingerprint)
-        client.set_missing_host_key_policy(policy)
+        if _known_host(client, runtime.host, runtime.port):
+            client.set_missing_host_key_policy(paramiko.RejectPolicy())
+            return None
+
+    policy = PinnedHostKeyPolicy(runtime.host_key_fingerprint)
+    client.set_missing_host_key_policy(policy)
+    return policy
+
+
+def _open_ssh(runtime: DestinationRuntime, timeout: int) -> tuple[paramiko.SSHClient, str | None]:
+    client = paramiko.SSHClient()
+    policy = _install_host_key_policy(client, runtime)
 
     kwargs: dict = {
         "hostname": runtime.host,

@@ -17,8 +17,9 @@ behavior.
   session reuse on the data connection.
 - SFTP and SCP via `paramiko`; `scp` for the SCP data channel.
 - SSH keys: RSA, ECDSA and Ed25519, optional passphrase.
-- Host keys: trust-on-first-use with a stored SHA-256 fingerprint; optional strict
-  `known_hosts` mode.
+- Host keys: strict mode honors configured `known_hosts`; hosts that are not present
+  are pinned on first use with a stored SHA-256 fingerprint. Later mismatches are
+  rejected.
 - Atomic upload: write `.<name>.<random>.wcm-part`, then rename. FTP falls back to
   delete-then-rename when the server refuses to overwrite. SCP creates directories and
   renames via SSH exec (`mkdir -p`, `mv -f`) so SCP-only servers work.

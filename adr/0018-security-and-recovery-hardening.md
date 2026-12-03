@@ -27,7 +27,8 @@ Fail closed and prefer a safe failure over a silent one:
   from untrusted peers and bound the login rate-limit table.
 - Create `.env`, backups and managed keys with mode `0600`; stop printing the admin
   password from the installer.
-- Make SSH host-key checking strict by default; TOFU is an explicit opt-out.
+- Make SSH host-key checking strict by default: enforce configured `known_hosts`
+  entries and pin unknown hosts on first use (see ADR 0024).
 
 Make queue and storage recovery-safe:
 

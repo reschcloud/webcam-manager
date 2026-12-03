@@ -144,11 +144,10 @@ protocols:
 The base directory is absolute. Each camera link renders a relative directory below it.
 "Test connection" writes, renames and deletes a test file in the base directory.
 
-SSH host keys are strict by default: the server must already exist in the configured
-`known_hosts` (`WCM_KNOWN_HOSTS`). For hosts without preloaded keys, uncheck *strict
-host key* explicitly to opt into trust-on-first-use; the first successful connection
-then pins the fingerprint and later mismatches are rejected. Reset the pin in the
-destination page only after verifying a legitimate key change.
+SSH host keys are strict by default: if the server exists in the configured
+`known_hosts` (`WCM_KNOWN_HOSTS`), that key is enforced. A host that is not present is
+pinned on first successful use (TOFU); later mismatches are rejected. Reset the pin in
+the destination page only after verifying a legitimate key change.
 
 ### Cameras
 
@@ -430,7 +429,8 @@ image to GHCR (`ghcr.io/reschcloud/webcam-manager`).
 
 The script requires a clean worktree and an existing release notes file, updates the
 version in `app/__init__.py` and `pyproject.toml`, commits if needed, creates an
-annotated tag and pushes it.
+annotated tag and pushes it. Release notes are written in English; notes for older
+releases remain in German.
 
 ## License
 

@@ -35,7 +35,7 @@ docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
 ./scripts/install.sh --update
 ./scripts/install.sh --rollback
 
-# release (clean tree, notes file docs/release-notes/<version>.md)
+# release (clean tree, English notes file docs/release-notes/<version>.md)
 ./scripts/release.sh <major.minor.patch>
 ```
 
@@ -65,7 +65,8 @@ docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
 - **Never log request URLs or tokens.** `app/logging_utils.py` redacts query values and
   Telegram bot tokens; keep `httpx`/`httpcore` at WARNING.
 - **Camera redirects are same-origin only** and cannot downgrade HTTPS→HTTP.
-- **SSH host keys are strict by default**; TOFU is an explicit per-destination opt-out.
+- **SSH host keys are strict by default**: entries in `WCM_KNOWN_HOSTS` are enforced,
+  unknown hosts are pinned on first use (TOFU), and later key changes are rejected.
 - **No network I/O inside a DB transaction.** Load detached runtime/config data, close
   the session, fetch/upload, then record results in a short transaction.
 - **Filenames come from `slot_at`, not fetch completion.** Fallback images must use the

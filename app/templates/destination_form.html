@@ -96,8 +96,13 @@
       <label class="check"><input type="checkbox" name="verify_tls" {% if form.verify_tls %}checked{% endif %}>
         verify FTPS TLS certificate</label>
       <label class="check"><input type="checkbox" name="strict_host_key" {% if form.strict_host_key %}checked{% endif %}>
-        strict SSH host key check (required by default; uncheck explicitly for TOFU)</label>
+        strict SSH host key check (pin on first use; honor known_hosts)</label>
     </div>
+    <p class="field-help">
+      New SSH hosts are pinned on first use. If the host already exists in
+      <code>WCM_KNOWN_HOSTS</code>, that key is enforced. Later key changes are rejected
+      until you reset the pinned host key.
+    </p>
     <div class="grid two">
       <label class="check"><input type="checkbox" name="passive" {% if form.passive %}checked{% endif %}>
         FTPS passive mode</label>

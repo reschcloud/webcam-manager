@@ -28,7 +28,7 @@ reverse proxy is the recommended production setup.
 | Releases | Updates track **release tags** (`vX.Y.Z`) by default; `--ref <branch\|tag>` overrides. |
 | "Bundled" upload | Interpreted as: persistent transfer queue, **one connection per destination per run** delivering all pending files. Upload mode per destination: `immediate` (debounced) or `interval`. Archive bundles (zip/tar) are out of scope. |
 | FTPS | Explicit (`AUTH TLS`, port 21) **and** implicit (port 990). Field `ftps_mode`. |
-| SSH host keys | Default **TOFU pinning**: fingerprint stored on first successful connect, mismatch rejects the connection; GUI shows the fingerprint and offers "reset". Optional `strict_host_key` uses `known_hosts` only. |
+| SSH host keys | Default **strict mode**: configured `known_hosts` entries are enforced; an unknown host is pinned on first successful connect, later mismatches reject the connection. GUI shows the fingerprint and offers "reset". |
 | Fallback timing | Fallback images are placed only once a camera is **offline** (failure threshold reached), never on a single transient failure. |
 | Timezone | `WCM_TZ` (IANA name). `install.sh` proposes the host timezone; fallback `UTC`. |
 | Schema evolution | **Alembic from day one**, `alembic upgrade head` on startup after an automatic DB backup. |
@@ -336,6 +336,8 @@ Deletes cascade for snapshots/transfers/links; event references are set to NULL.
 - Pushing a `v*` tag publishes a multi-arch image to GHCR through the release
   workflow. The default Compose setup and `install.sh` pull that image; local builds
   use `docker-compose.build.yml` / `install.sh --build`.
+- Release notes are mandatory and written in English; notes for releases before 0.1.9
+  remain in German.
 
 ## 14. Install, update, backup
 
@@ -388,6 +390,7 @@ Written in phase 0 from this plan; updated whenever a decision changes.
 21. `0021-cameras-without-destinations.md`
 22. `0022-pull-prebuilt-images-from-ghcr.md`
 23. `0023-simplified-camera-form.md`
+24. `0024-ssh-host-key-first-use-pinning.md`
 
 Format: status, context, decision, consequences, alternatives considered.
 

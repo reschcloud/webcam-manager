@@ -12,7 +12,7 @@ usage() {
 Usage: ./scripts/release.sh <major.minor.patch> [options]
 
 Set the version in app/__init__.py and pyproject.toml, commit if needed, create
-an annotated tag and push it. Requires a clean worktree and an existing
+an annotated tag and push it. Requires a clean worktree and an existing English
 docs/release-notes/<version>.md.
 
 Options:
