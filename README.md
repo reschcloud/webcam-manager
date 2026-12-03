@@ -79,7 +79,8 @@ docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
   backlog and free disk space.
 - Quiet light/dark dashboard design aligned with
   [`microvms-acap`](https://github.com/reschcloud/microvms-acap), with an
-  Auto / Light / Dark switch in the top bar.
+  Auto / Light / Dark switch in the top bar, clearly raised tiles in light mode and
+  accessible tooltips for non-obvious fields.
 - Self-signed HTTPS by default; designed to sit behind a TLS reverse proxy.
 - Unified install/update script with rollback and backup helpers.
 
@@ -151,7 +152,12 @@ destination page only after verifying a legitimate key change.
 
 ### Cameras
 
-- Snapshot interval (minimum 10 s) and offset. Captures align to wall-clock slots.
+- Snapshot URL editor split into protocol, IP/domain and path/parameters, with a
+  read-only composed URL. A **Test snapshot** button fetches and shows the image from
+  the current unsaved form values.
+- Snapshot interval in minutes (minimum 10 s), fixed offset and optional random
+  offset in seconds. Captures align to wall-clock slots; the random delay spreads
+  requests from many cameras.
 - Optional active window in `WCM_TZ`; outside it no captures run and no alarms fire.
 - Failure threshold before "offline", recovery successes before "recovered", optional
   frozen-image threshold based on identical SHA-256 hashes.
@@ -167,9 +173,11 @@ destination page only after verifying a legitimate key change.
 
 ### Snapshot URL presets
 
-The camera form has an **Example URLs** card. Clicking a vendor fills the URL field,
-keeps an existing host/scheme when possible, and selects the usual authentication mode.
-Replace `CAMERA-IP` (and set username/password) before saving.
+The camera form has an **Example URLs** card. Clicking a vendor fills the path and
+parameters, keeps the selected protocol and IP/domain, and selects the usual
+authentication mode. Changing resolution or Axis compression updates the path and the
+composed URL immediately. Replace `CAMERA-IP` (and set username/password) before
+saving, or use **Test snapshot** to check the current values first.
 
 | Vendor | Example | Per-request resolution | Per-request compression |
 |---|---|---|---|

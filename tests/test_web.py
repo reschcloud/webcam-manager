@@ -7,9 +7,11 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
+from app.camera import FetchResult
 from app.config import get_settings
 from app.crypto import decrypt
 from app.db import SessionLocal
+from app.imaging import make_placeholder
 from app.models import Camera, Destination, Snapshot
 
 
@@ -342,6 +344,126 @@ def test_root_path_rendering(client):
         assert 'href="/webcams/static/style.css"' in page.text
         assert 'src="/webcams/static/theme.js"' in page.text
         assert 'action="/webcams/login"' in page.text
+
+
+def test_camera_form_has_interval_minutes_and_tooltips(client):
+    login(client)
+    page = client.get("/cameras/new")
+    assert page.status_code == 200
+    assert 'name="interval_minutes"' in page.text
+    assert 'name="random_offset_seconds"' in page.text
+    assert 'class="tip"' in page.text
+    assert "random delay" in page.text
+    assert 'id="camera_url_scheme"' in page.text
+    assert 'id="camera_url_host"' in page.text
+    assert 'id="camera_url_path"' in page.text
+    assert 'id="camera_url_preview"' in page.text
+    assert 'id="camera_test_preview"' in page.text
+    assert 'data-preview-url="/cameras/preview"' in page.text
+
+
+def test_camera_url_parts_are_composed_and_saved(client):
+    login(client)
+    page = client.get("/cameras")
+    token = token_from(page.text)
+    response = create_camera(
+        client,
+        token,
+        "parts-cam",
+        url_scheme="https",
+        url_host="camera.local:8443",
+        url_path="snap.jpg?channel=1",
+    )
+    assert response.status_code == 303
+
+    with SessionLocal() as db:
+        camera = db.query(Camera).filter_by(name="parts-cam").one()
+        assert camera.url == "https://camera.local:8443/snap.jpg?channel=1"
+        camera_id = camera.id
+
+    edit = client.get(f"/cameras/{camera_id}/edit")
+    assert '<option value="https" selected>https</option>' in edit.text
+    assert 'value="camera.local:8443"' in edit.text
+    assert 'value="/snap.jpg?channel=1"' in edit.text
+
+
+def test_camera_preview_uses_unsaved_form_values(client, monkeypatch):
+    login(client)
+    page = client.get("/cameras/new")
+    token = token_from(page.text)
+    seen = {}
+
+    async def fake_fetch(runtime, settings):
+        seen["url"] = runtime.url
+        seen["auth"] = runtime.auth_type
+        seen["timeout"] = runtime.timeout_seconds
+        return FetchResult(
+            ok=True,
+            data=make_placeholder("preview", datetime(2026, 1, 1, 12, 0)),
+            status_code=200,
+            duration_ms=12,
+        )
+
+    monkeypatch.setattr("app.web.cameras.fetch_snapshot", fake_fetch)
+    response = client.post(
+        "/cameras/preview",
+        data={
+            "_csrf": token,
+            "name": "preview-cam",
+            "url_scheme": "https",
+            "url_host": "camera.local:8443",
+            "url_path": "/snap.jpg?channel=1",
+            "auth_type": "none",
+            "extra_headers": "{}",
+            "verify_tls": "on",
+            "timeout_seconds": "5",
+        },
+        follow_redirects=False,
+    )
+
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "image/jpeg"
+    assert response.headers["cache-control"] == "no-store"
+    assert response.headers["x-wcm-duration-ms"] == "12"
+    assert seen == {
+        "url": "https://camera.local:8443/snap.jpg?channel=1",
+        "auth": "none",
+        "timeout": 5,
+    }
+
+
+def test_camera_interval_minutes_and_random_offset_are_saved(client):
+    login(client)
+    page = client.get("/cameras")
+    token = token_from(page.text)
+    response = create_camera(
+        client,
+        token,
+        "minutes-cam",
+        interval_minutes="2.5",
+        random_offset_seconds="20",
+    )
+    assert response.status_code == 303
+
+    with SessionLocal() as db:
+        camera = db.query(Camera).filter_by(name="minutes-cam").one()
+        assert camera.interval_seconds == 150
+        assert camera.random_offset_seconds == 20
+        camera_id = camera.id
+
+    edit = client.get(f"/cameras/{camera_id}/edit")
+    assert edit.status_code == 200
+    assert 'value="2.5"' in edit.text
+
+
+def test_form_minutes_converts_decimal_and_falls_back():
+    from app.web.common import form_minutes
+
+    assert form_minutes({"interval_minutes": "2.5"}, "interval_minutes", 300) == 150
+    assert form_minutes({}, "interval_minutes", 300, "interval_seconds") == 300
+    assert (
+        form_minutes({"interval_seconds": "42"}, "interval_minutes", 300, "interval_seconds") == 42
+    )
 
 
 def test_camera_form_has_vendor_url_presets(client):

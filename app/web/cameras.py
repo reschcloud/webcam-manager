@@ -1,15 +1,17 @@
 from __future__ import annotations
 
+import asyncio
 import json
 from types import SimpleNamespace
 from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from fastapi.responses import FileResponse, HTMLResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from .. import storage, timeslots
+from ..camera import CameraRuntime, fetch_snapshot
 from ..config import get_settings
 from ..crypto import encrypt
 from ..db import get_db
@@ -17,11 +19,12 @@ from ..imaging import prepare_image
 from ..models import Camera, CameraDestination, Destination
 from ..scheduler import next_run_for, reschedule_camera, spawn_capture, unschedule_camera
 from ..stats import latest_snapshot
-from ..util import utcnow
+from ..util import redact_text, utcnow
 from .common import (
     flash,
     form_bool,
     form_int,
+    form_minutes,
     form_text,
     redirect_to,
     render,
@@ -35,6 +38,42 @@ AUTH_TYPES = {"none", "basic", "digest", "bearer", "query", "header"}
 FALLBACK_MODES = {"off", "once", "every_slot"}
 LOCAL_DEFAULT = "{camera_slug}/{timestamp:%Y/%m/%d}/{timestamp:%H%M%S}.jpg"
 ARCHIVE_DEFAULT = "{camera_slug}_{timestamp:%Y%m%d-%H%M%S}.jpg"
+
+
+def split_camera_url(url: str) -> tuple[str, str, str]:
+    """Split a stored URL into the form's protocol, host and path/query parts."""
+    parts = urlsplit(url)
+    path = parts.path or "/"
+    if parts.query:
+        path = f"{path}?{parts.query}"
+    return (parts.scheme or "http", parts.netloc, path)
+
+
+def compose_camera_url(scheme: str, host: str, path: str) -> str:
+    scheme = scheme if scheme in {"http", "https"} else "http"
+    host = host.strip()
+    if not host:
+        return ""
+    path = path.strip()
+    if not path:
+        path = "/"
+    elif path.startswith("?"):
+        path = f"/{path}"
+    elif not path.startswith("/"):
+        path = f"/{path}"
+    return f"{scheme}://{host}{path}"
+
+
+def _parse_extra_headers(raw: str) -> dict[str, str]:
+    try:
+        headers = json.loads(raw or "{}")
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"Extra headers must be valid JSON: {exc}") from exc
+    if not isinstance(headers, dict) or not all(
+        isinstance(key, str) and isinstance(value, str) for key, value in headers.items()
+    ):
+        raise ValueError("Extra headers must be a JSON object with string values.")
+    return headers
 
 
 def _all_destinations(db: Session) -> list[Destination]:
@@ -58,6 +97,9 @@ def _form_new(destinations: list[Destination]) -> dict:
         "id": None,
         "name": "",
         "url": "",
+        "url_scheme": "http",
+        "url_host": "",
+        "url_path": "/",
         "auth_type": "none",
         "username": "",
         "password": "",
@@ -68,6 +110,7 @@ def _form_new(destinations: list[Destination]) -> dict:
         "timeout_seconds": 20,
         "interval_seconds": 300,
         "offset_seconds": 0,
+        "random_offset_seconds": 0,
         "active_from": "",
         "active_until": "",
         "enabled": True,
@@ -97,10 +140,14 @@ def _form_from_camera(camera: Camera, destinations: list[Destination]) -> dict:
             "archive_filename_template": link.archive_filename_template or "",
             "latest_filename": link.latest_filename or "",
         }
+    url_scheme, url_host, url_path = split_camera_url(camera.url)
     return {
         "id": camera.id,
         "name": camera.name,
         "url": camera.url,
+        "url_scheme": url_scheme,
+        "url_host": url_host,
+        "url_path": url_path,
         "auth_type": camera.auth_type,
         "username": camera.username or "",
         "password": "",
@@ -111,6 +158,7 @@ def _form_from_camera(camera: Camera, destinations: list[Destination]) -> dict:
         "timeout_seconds": camera.timeout_seconds,
         "interval_seconds": camera.interval_seconds,
         "offset_seconds": camera.offset_seconds,
+        "random_offset_seconds": camera.random_offset_seconds,
         "active_from": camera.active_from or "",
         "active_until": camera.active_until or "",
         "enabled": camera.enabled,
@@ -142,10 +190,21 @@ def _form_from_request(form, destinations: list[Destination], current: dict) -> 
             "archive_filename_template": form_text(form, f"link_{destination.id}_archive", ""),
             "latest_filename": form_text(form, f"link_{destination.id}_latest", ""),
         }
+    if any(key in form for key in ("url_scheme", "url_host", "url_path")):
+        url_scheme = form_text(form, "url_scheme", "http")
+        url_host = form_text(form, "url_host")
+        url_path = form_text(form, "url_path", "/")
+        url = compose_camera_url(url_scheme, url_host, url_path)
+    else:
+        url = form_text(form, "url")
+        url_scheme, url_host, url_path = split_camera_url(url) if url else ("http", "", "/")
     return {
         "id": current.get("id"),
         "name": form_text(form, "name"),
-        "url": form_text(form, "url"),
+        "url": url,
+        "url_scheme": url_scheme,
+        "url_host": url_host,
+        "url_path": url_path,
         "auth_type": form_text(form, "auth_type", "none"),
         "username": form_text(form, "username"),
         "password": str(form.get("password", "")),
@@ -154,8 +213,9 @@ def _form_from_request(form, destinations: list[Destination], current: dict) -> 
         "extra_headers": form_text(form, "extra_headers", "{}"),
         "verify_tls": form_bool(form, "verify_tls"),
         "timeout_seconds": form_int(form, "timeout_seconds", 20),
-        "interval_seconds": form_int(form, "interval_seconds", 300),
+        "interval_seconds": form_minutes(form, "interval_minutes", 300, "interval_seconds"),
         "offset_seconds": form_int(form, "offset_seconds", 0),
+        "random_offset_seconds": form_int(form, "random_offset_seconds", 0),
         "active_from": form_text(form, "active_from"),
         "active_until": form_text(form, "active_until"),
         "enabled": form_bool(form, "enabled"),
@@ -204,11 +264,16 @@ def _validate(
         data["has_token"] = False
 
     if data["interval_seconds"] < 10:
-        raise ValueError("Interval must be at least 10 seconds.")
+        raise ValueError("Interval must be at least 0.17 minutes (10 seconds).")
     if data["timeout_seconds"] < 1 or data["timeout_seconds"] >= data["interval_seconds"]:
         raise ValueError("Timeout must be at least 1 second and shorter than the interval.")
     if data["offset_seconds"] < 0 or data["offset_seconds"] >= data["interval_seconds"]:
         raise ValueError("Offset must be between 0 and interval-1 seconds.")
+    if (
+        data["random_offset_seconds"] < 0
+        or data["random_offset_seconds"] >= data["interval_seconds"]
+    ):
+        raise ValueError("Random offset must be between 0 and interval-1 seconds.")
     if not 1 <= data["failure_threshold"] <= 100:
         raise ValueError("Failure threshold must be between 1 and 100.")
     if not 1 <= data["recovery_threshold"] <= 100:
@@ -226,15 +291,7 @@ def _validate(
         ):
             raise ValueError("Active hours must use HH:MM.")
 
-    try:
-        headers = json.loads(data["extra_headers"] or "{}")
-    except json.JSONDecodeError as exc:
-        raise ValueError(f"Extra headers must be valid JSON: {exc}") from exc
-    if not isinstance(headers, dict) or not all(
-        isinstance(key, str) and isinstance(value, str) for key, value in headers.items()
-    ):
-        raise ValueError("Extra headers must be a JSON object with string values.")
-    data["extra_headers_obj"] = headers
+    data["extra_headers_obj"] = _parse_extra_headers(data["extra_headers"])
 
     settings = get_settings()
     camera_stub = SimpleNamespace(
@@ -281,6 +338,7 @@ def _apply(camera: Camera, data: dict, db: Session, destinations: dict[int, Dest
     camera.timeout_seconds = data["timeout_seconds"]
     camera.interval_seconds = data["interval_seconds"]
     camera.offset_seconds = data["offset_seconds"]
+    camera.random_offset_seconds = data["random_offset_seconds"]
     camera.active_from = data["active_from"] or None
     camera.active_until = data["active_until"] or None
     camera.enabled = data["enabled"]
@@ -331,6 +389,100 @@ async def _apply_fallback_upload(form, camera: Camera, db: Session) -> None:
     elif form_bool(form, "clear_fallback"):
         storage.delete_fallback_image(settings, camera.id)
         camera.fallback_image = None
+
+
+def _preview_runtime(db: Session, form) -> CameraRuntime:
+    """Build an unsaved runtime for the live preview/test endpoint."""
+    settings = get_settings()
+    if any(key in form for key in ("url_scheme", "url_host", "url_path")):
+        url = compose_camera_url(
+            form_text(form, "url_scheme", "http"),
+            form_text(form, "url_host"),
+            form_text(form, "url_path", "/"),
+        )
+    else:
+        url = form_text(form, "url")
+    parts = urlsplit(url)
+    if parts.scheme not in {"http", "https"} or not parts.netloc:
+        raise ValueError("URL must be an absolute http:// or https:// URL.")
+
+    auth_type = form_text(form, "auth_type", "none")
+    if auth_type not in AUTH_TYPES:
+        raise ValueError("Unknown authentication type.")
+    username = form_text(form, "username") or None
+    token = str(form.get("token", ""))
+    password = str(form.get("password", ""))
+    auth_param_name = form_text(form, "auth_param_name") or None
+    if auth_type in {"basic", "digest"} and not username:
+        raise ValueError("Username is required for basic/digest authentication.")
+    if auth_type in {"header", "query"} and not auth_param_name:
+        raise ValueError("A header or query parameter name is required.")
+
+    camera = None
+    raw_id = str(form.get("camera_id", "")).strip()
+    if raw_id:
+        try:
+            camera = db.get(Camera, int(raw_id))
+        except ValueError:
+            camera = None
+
+    password_enc = None
+    if password:
+        password_enc = encrypt(settings, password)
+    elif camera is not None and not form_bool(form, "clear_password"):
+        password_enc = camera.password_enc
+    token_enc = None
+    if token:
+        token_enc = encrypt(settings, token)
+    elif camera is not None and not form_bool(form, "clear_token"):
+        token_enc = camera.token_enc
+    if auth_type in {"bearer", "header", "query"} and not token_enc:
+        raise ValueError("A token is required for this authentication type.")
+
+    return CameraRuntime(
+        id=camera.id if camera is not None else 0,
+        name=form_text(form, "name") or "preview",
+        url=url,
+        auth_type=auth_type,
+        username=username,
+        password_enc=password_enc,
+        token_enc=token_enc,
+        auth_param_name=auth_param_name,
+        extra_headers=_parse_extra_headers(form_text(form, "extra_headers", "{}")),
+        verify_tls=form_bool(form, "verify_tls"),
+        timeout_seconds=max(1, form_int(form, "timeout_seconds", 20)),
+    )
+
+
+@router.post("/cameras/preview", name="camera_preview")
+async def camera_preview(request: Request, db: Session = Depends(get_db)):
+    form = await request.form()
+    verify_csrf(request, form)
+    try:
+        runtime = _preview_runtime(db, form)
+    except ValueError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=400)
+
+    settings = get_settings()
+    result = await fetch_snapshot(runtime, settings)
+    if not result.ok:
+        return JSONResponse(
+            {"error": redact_text(result.error or "camera fetch failed")},
+            status_code=502,
+        )
+    try:
+        prepared = await asyncio.to_thread(prepare_image, result.data or b"")
+    except ValueError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=422)
+    return Response(
+        content=prepared.data,
+        media_type="image/jpeg",
+        headers={
+            "Cache-Control": "no-store",
+            "X-WCM-Duration-Ms": str(result.duration_ms),
+            "X-WCM-Status": str(result.status_code or ""),
+        },
+    )
 
 
 @router.get("/cameras", response_class=HTMLResponse, name="cameras")
@@ -486,6 +638,7 @@ async def camera_duplicate(camera_id: int, request: Request, db: Session = Depen
         timeout_seconds=original.timeout_seconds,
         interval_seconds=original.interval_seconds,
         offset_seconds=original.offset_seconds,
+        random_offset_seconds=original.random_offset_seconds,
         active_from=original.active_from,
         active_until=original.active_until,
         enabled=False,

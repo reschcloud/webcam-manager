@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import random
 from datetime import UTC, datetime, timedelta
 
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
@@ -59,6 +60,18 @@ def _task_done(task: asyncio.Task) -> None:
 
 def job_id(camera_id: int) -> str:
     return f"{JOB_PREFIX}{camera_id}"
+
+
+def capture_jitter(camera: Camera) -> float:
+    """Random delay after a slot so cameras do not fetch on the same second."""
+    maximum = max(0, int(camera.random_offset_seconds or 0))
+    if maximum <= 0:
+        return 0.0
+    return random.uniform(0, maximum)
+
+
+async def _sleep(seconds: float) -> None:
+    await asyncio.sleep(seconds)
 
 
 def _next_slot(now: datetime, interval: int, offset: int) -> datetime:
@@ -156,9 +169,14 @@ async def run_capture(camera_id: int, trigger: str = "scheduled") -> None:
             )
             if duplicate:
                 return
+            jitter = capture_jitter(camera)
         else:
             slot = now
+            jitter = 0.0
         runtime = runtime_from_camera(camera)
+
+    if jitter > 0:
+        await _sleep(jitter)
 
     async with _fetch_limit(settings):
         result = await fetch_snapshot(runtime, settings)

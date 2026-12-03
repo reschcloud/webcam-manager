@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 import secrets
 from datetime import UTC
 from pathlib import Path
@@ -33,9 +34,17 @@ def _display_datetime(value) -> str:
     return value.astimezone(get_settings().zone).strftime("%Y-%m-%d %H:%M:%S %Z")
 
 
+def _minutes(seconds: int | None) -> str:
+    if seconds is None:
+        return "0"
+    value = round(seconds / 60, 2)
+    return f"{value:g}"
+
+
 templates.env.filters["dt"] = _display_datetime
 templates.env.filters["bytes"] = human_bytes
 templates.env.filters["duration"] = _duration
+templates.env.filters["minutes"] = _minutes
 templates.env.globals["app_version"] = __version__
 
 
@@ -132,6 +141,23 @@ def form_int(form, key: str, default: int) -> int:
         return int(str(value).strip())
     except ValueError as exc:
         raise ValueError(f"{key.replace('_', ' ')} must be a number") from exc
+
+
+def form_minutes(form, key: str, default_seconds: int, fallback_key: str | None = None) -> int:
+    """Read a minutes field (decimal allowed) and return whole seconds."""
+    value = form.get(key)
+    if value is None or str(value).strip() == "":
+        if fallback_key:
+            return form_int(form, fallback_key, default_seconds)
+        return default_seconds
+    raw = str(value).strip().replace(",", ".")
+    try:
+        minutes = float(raw)
+    except ValueError as exc:
+        raise ValueError(f"{key.replace('_', ' ')} must be a number") from exc
+    if not math.isfinite(minutes):
+        raise ValueError(f"{key.replace('_', ' ')} must be a number")
+    return int(round(minutes * 60))
 
 
 def form_bool(form, key: str) -> bool:

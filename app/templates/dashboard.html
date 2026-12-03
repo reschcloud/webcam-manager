@@ -63,7 +63,7 @@
           </td>
           <td>
             <a href="{{ root }}/cameras/{{ camera.id }}/edit">{{ camera.name }}</a>
-            <div class="muted small">{{ camera.interval_seconds }}s interval</div>
+            <div class="muted small">{{ camera.interval_seconds|minutes }} min interval</div>
           </td>
           {% set state = camera_state(camera) %}
           <td>

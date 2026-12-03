@@ -56,22 +56,27 @@
   --sel: rgba(77, 124, 245, .22);
   --shadow: 0 16px 48px rgba(0, 0, 0, .5);
   --popover: #232428;
+  --panel-shadow: none;
 }
 
 :root[data-theme="light"] {
   color-scheme: light;
-  --bg: #f4f4f4;
+  --bg: #eceef1;
   --surface: #ffffff;
-  --surface-2: #ececee;
-  --surface-3: #dfdfe3;
+  --surface-2: #eef0f3;
+  --surface-3: #e1e4e8;
   --text: #171a20;
   --muted: #5c5e62;
-  --line: rgba(0, 0, 0, .08);
+  --line: rgba(0, 0, 0, .10);
   --accent: #3e6ae1;
   --accent-hover: #3259c4;
   --sel: rgba(62, 106, 225, .16);
   --shadow: 0 16px 48px rgba(0, 0, 0, .14);
   --popover: #ffffff;
+  --panel-shadow:
+    0 0 0 1px rgba(17, 24, 39, .06),
+    0 2px 6px rgba(17, 24, 39, .06),
+    0 10px 28px rgba(17, 24, 39, .04);
 }
 
 /* ---------------------------------------------------------------- Base */
@@ -225,6 +230,7 @@ section { margin: 24px 0; }
   background: var(--surface);
   border-radius: var(--radius);
   border: 0;
+  box-shadow: var(--panel-shadow);
 }
 
 .card {
@@ -243,6 +249,7 @@ section { margin: 24px 0; }
   background: var(--surface-2);
   border-radius: var(--radius-s);
   padding: 14px;
+  box-shadow: var(--panel-shadow);
 }
 
 /* Controls inside a nested surface need one more layer, otherwise they blend
@@ -426,6 +433,7 @@ label.check input,
   padding: 3px;
   border-radius: 12px;
   background: var(--surface-2);
+  box-shadow: var(--panel-shadow);
 }
 .segmented button {
   min-height: 34px;
@@ -487,6 +495,14 @@ tbody tr:hover { background: var(--surface-2); }
   height: auto;
   border-radius: 10px;
 }
+.preview-test {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+#camera_test_status[data-state="ok"] { color: var(--ok); }
+#camera_test_status[data-state="error"] { color: var(--error-text); }
 
 .availability { min-width: 190px; }
 .avail-row {
@@ -569,6 +585,67 @@ tbody tr:hover { background: var(--surface-2); }
 .flash.warn { background: var(--warn-soft); }
 .flash.warn::before { background: var(--warn); }
 .flash:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* ---------------------------------------------------------------- Tooltips */
+
+.label-title {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+}
+.label-title .tip { margin-left: 0; }
+
+.tip {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 18px;
+  height: 18px;
+  margin-left: 6px;
+  border-radius: 50%;
+  background: var(--surface-3);
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+  font-style: normal;
+  line-height: 1;
+  cursor: help;
+  vertical-align: middle;
+}
+.tip::after {
+  content: attr(data-tip);
+  position: absolute;
+  z-index: 60;
+  bottom: calc(100% + 8px);
+  left: 50%;
+  width: max-content;
+  max-width: min(300px, calc(100vw - 32px));
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--popover);
+  color: var(--text);
+  box-shadow: var(--shadow);
+  font-size: var(--fs);
+  font-weight: 400;
+  line-height: 1.35;
+  text-align: left;
+  white-space: normal;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transform: translate(-50%, 4px);
+  transition: opacity var(--dur) var(--ease), transform var(--dur) var(--ease);
+}
+.tip:hover::after,
+.tip:focus-visible::after {
+  opacity: 1;
+  visibility: visible;
+  transform: translate(-50%, 0);
+}
+.tip:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 /* ---------------------------------------------------------------- Login */
 

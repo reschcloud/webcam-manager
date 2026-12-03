@@ -16,6 +16,9 @@ time, while scheduling and database timestamps should be stable.
   `floor((epoch - offset) / interval) * interval + offset`.
 - Render **all** filenames (local and remote) from `slot_at`, not from fetch completion.
 - Store timestamps as naive UTC. Render templates and active hours in `WCM_TZ`.
+- Optional `random_offset_seconds` adds a random delay after the slot before fetching.
+  It does not change `slot_at`, filenames or duplicate detection; it only spreads
+  requests when many cameras share a server.
 - Template context: `{camera}`, `{camera_slug}`, `{destination}`,
   `{destination_slug}`, `{timestamp}` (aware local datetime, supports format specs),
   `{utc}`, `{date}`, `{time}`, `{ext}`.
@@ -28,6 +31,7 @@ time, while scheduling and database timestamps should be stable.
 - A missed slot has the same expected remote name as the real capture, so fallback
   uploads fill the gap.
 - Delayed fetches keep the scheduled slot name instead of drifting.
+- Random offsets avoid synchronized camera bursts without making filenames random.
 - DST transitions can make two local wall-clock times map to different UTC slots; the
   default template is documented and `{utc:...}` is available for collision-free names.
 - Users must set `WCM_TZ` correctly if they expect local filenames; install.sh proposes

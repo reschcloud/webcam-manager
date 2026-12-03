@@ -178,6 +178,47 @@ async def test_stale_detection(db, monkeypatch):
     assert "camera_stale" in [event.kind for event in db.query(Event).all()]
 
 
+async def test_scheduled_capture_applies_random_offset(db, monkeypatch):
+    camera = make_camera(db, random_offset_seconds=30)
+    db.commit()
+    patch_fetch(
+        monkeypatch,
+        FetchResult(ok=True, data=fake_image(), status_code=200, duration_ms=1),
+    )
+    slept: list[float] = []
+
+    async def fake_sleep(seconds: float) -> None:
+        slept.append(seconds)
+
+    monkeypatch.setattr("app.scheduler._sleep", fake_sleep)
+    monkeypatch.setattr("app.scheduler.random.uniform", lambda _start, _end: 7.5)
+
+    await run_capture(camera.id, trigger="scheduled")
+
+    assert slept == [7.5]
+    db.expire_all()
+    assert db.query(Snapshot).one().status == "ok"
+
+
+async def test_manual_capture_ignores_random_offset(db, monkeypatch):
+    camera = make_camera(db, random_offset_seconds=30)
+    db.commit()
+    patch_fetch(
+        monkeypatch,
+        FetchResult(ok=True, data=fake_image(), status_code=200, duration_ms=1),
+    )
+    slept: list[float] = []
+
+    async def fake_sleep(seconds: float) -> None:
+        slept.append(seconds)
+
+    monkeypatch.setattr("app.scheduler._sleep", fake_sleep)
+
+    await run_capture(camera.id, trigger="manual")
+
+    assert slept == []
+
+
 async def test_invalid_image_is_a_failure(db, monkeypatch):
     camera = make_camera(db)
     destination = make_destination(db)

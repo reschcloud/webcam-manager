@@ -36,6 +36,7 @@ class Camera(Base):
     timeout_seconds: Mapped[int] = mapped_column(Integer, default=20, nullable=False)
     interval_seconds: Mapped[int] = mapped_column(Integer, default=300, nullable=False)
     offset_seconds: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    random_offset_seconds: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     active_from: Mapped[str | None] = mapped_column(String(5))
     active_until: Mapped[str | None] = mapped_column(String(5))
 

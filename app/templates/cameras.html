@@ -34,7 +34,7 @@
           <span class="badge {{ state.tone }}">{{ state.label }}</span>
           {% if camera.muted %}<span class="badge muted">muted</span>{% endif %}
         </td>
-        <td>{{ camera.interval_seconds }}s</td>
+        <td>{{ camera.interval_seconds|minutes }} min</td>
         <td>
           {% if camera.enabled_links %}
             {{ camera.enabled_links|length }}

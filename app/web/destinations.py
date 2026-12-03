@@ -21,6 +21,7 @@ from .common import (
     flash,
     form_bool,
     form_int,
+    form_minutes,
     form_text,
     redirect_to,
     render,
@@ -130,7 +131,9 @@ def _form_from_request(form, current: dict) -> dict:
         "strict_host_key": form_bool(form, "strict_host_key"),
         "atomic_upload": form_bool(form, "atomic_upload"),
         "upload_mode": form_text(form, "upload_mode", "immediate"),
-        "upload_interval_seconds": form_int(form, "upload_interval_seconds", 300),
+        "upload_interval_seconds": form_minutes(
+            form, "upload_interval_minutes", 300, "upload_interval_seconds"
+        ),
         "max_batch_size": form_int(form, "max_batch_size", 50),
         "max_attempts": form_int(form, "max_attempts", 10),
         "max_age_hours": form_int(form, "max_age_hours", 24),
@@ -179,7 +182,7 @@ def _validate(db: Session, data: dict, destination_id: int | None) -> None:
     if data["upload_mode"] not in UPLOAD_MODES:
         raise ValueError("Unknown upload mode.")
     if data["upload_mode"] == "interval" and data["upload_interval_seconds"] < 10:
-        raise ValueError("Upload interval must be at least 10 seconds.")
+        raise ValueError("Upload interval must be at least 0.17 minutes (10 seconds).")
     if not 1 <= data["max_batch_size"] <= 500:
         raise ValueError("Batch size must be between 1 and 500.")
     if not 1 <= data["max_attempts"] <= 100:

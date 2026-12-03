@@ -129,14 +129,92 @@
     sync();
   }
 
+  function initCameraPreview() {
+    var button = document.getElementById("camera_test_preview");
+    if (!button) return;
+    var form = button.closest("form");
+    var status = document.getElementById("camera_test_status");
+    var result = document.getElementById("camera_test_result");
+    var image = document.getElementById("camera_test_image");
+    if (!form || !status || !result || !image) return;
+
+    var objectUrl = null;
+
+    button.addEventListener("click", function () {
+      if (objectUrl) {
+        URL.revokeObjectURL(objectUrl);
+        objectUrl = null;
+      }
+      image.removeAttribute("src");
+      result.hidden = true;
+      button.disabled = true;
+      delete status.dataset.state;
+      status.textContent = "Fetching snapshot…";
+
+      var data = new FormData(form);
+      data.delete("fallback_image");
+
+      fetch(button.dataset.previewUrl, {
+        method: "POST",
+        body: data,
+        credentials: "same-origin",
+        headers: { "X-Requested-With": "fetch" },
+      })
+        .then(function (response) {
+          if (!response.ok) {
+            return response
+              .json()
+              .catch(function () {
+                return { error: "HTTP " + response.status };
+              })
+              .then(function (payload) {
+                throw new Error(payload.error || "HTTP " + response.status);
+              });
+          }
+          return response.blob().then(function (blob) {
+            objectUrl = URL.createObjectURL(blob);
+            image.src = objectUrl;
+            result.hidden = false;
+            var ms = response.headers.get("X-WCM-Duration-Ms");
+            var httpStatus = response.headers.get("X-WCM-Status");
+            status.dataset.state = "ok";
+            status.textContent =
+              "OK" +
+              (httpStatus ? " · HTTP " + httpStatus : "") +
+              (ms ? " · " + ms + " ms" : "");
+          });
+        })
+        .catch(function (error) {
+          status.dataset.state = "error";
+          status.textContent = error.message || "Snapshot test failed.";
+        })
+        .finally(function () {
+          button.disabled = false;
+        });
+    });
+  }
+
   function initCameraPresets() {
-    var url = document.getElementById("camera_url");
+    var scheme = document.getElementById("camera_url_scheme");
+    var host = document.getElementById("camera_url_host");
+    var path = document.getElementById("camera_url_path");
+    var preview = document.getElementById("camera_url_preview");
     var auth = document.getElementById("auth_type");
     var resolution = document.getElementById("preset_resolution");
     var compression = document.getElementById("preset_compression");
     var note = document.getElementById("preset_note");
     var buttons = document.querySelectorAll("[data-camera-preset]");
-    if (!url || !auth || !resolution || !compression || !buttons.length) return;
+    if (
+      !scheme ||
+      !host ||
+      !path ||
+      !preview ||
+      !auth ||
+      !resolution ||
+      !compression ||
+      !buttons.length
+    )
+      return;
 
     var selected = null;
     var lastGenerated = null;
@@ -164,21 +242,27 @@
     };
 
     function target() {
-      try {
-        var parsed = new URL(url.value);
-        if (parsed.hostname) {
-          return {
-            scheme: parsed.protocol === "https:" ? "https" : "http",
-            host:
-              parsed.hostname.toLowerCase() === "camera-ip"
-                ? "CAMERA-IP"
-                : parsed.host,
-          };
-        }
-      } catch (e) {
-        /* empty or placeholder URL */
+      return {
+        scheme: scheme.value === "https" ? "https" : "http",
+        host: host.value.trim() || "CAMERA-IP",
+      };
+    }
+
+    function normalizedPath() {
+      var value = path.value.trim();
+      if (!value) return "/";
+      if (value.charAt(0) === "?") return "/" + value;
+      if (value.charAt(0) !== "/") return "/" + value;
+      return value;
+    }
+
+    function updatePreview() {
+      if (!host.value.trim()) {
+        preview.value = "";
+        return;
       }
-      return { scheme: "http", host: "CAMERA-IP" };
+      var base = target();
+      preview.value = base.scheme + "://" + base.host + normalizedPath();
     }
 
     function compressionValue() {
@@ -190,14 +274,13 @@
       return String(clamped);
     }
 
-    function build(preset) {
-      var base = target().scheme + "://" + target().host;
+    function buildPath(preset) {
       var res = resolution.value;
       if (preset === "axis") {
         var query = [];
         if (res !== "default") query.push("resolution=" + encodeURIComponent(res));
         query.push("compression=" + compressionValue());
-        return base + "/axis-cgi/jpg/image.cgi?" + query.join("&");
+        return "/axis-cgi/jpg/image.cgi?" + query.join("&");
       }
       if (preset === "hikvision") {
         var query = [];
@@ -207,23 +290,21 @@
           query.push("videoResolutionHeight=" + size[1]);
         }
         return (
-          base +
           "/ISAPI/Streaming/channels/101/picture" +
           (query.length ? "?" + query.join("&") : "")
         );
       }
       if (preset === "reolink") {
         return (
-          base +
           "/cgi-bin/api.cgi?cmd=Snap&channel=0&rs=" +
           Math.random().toString(36).slice(2, 10)
         );
       }
       if (preset === "dahua" || preset === "amcrest") {
-        return base + "/cgi-bin/snapshot.cgi?channel=1";
+        return "/cgi-bin/snapshot.cgi?channel=1";
       }
       if (preset === "uniview") {
-        return base + "/LAPI/V1.0/Channels/1/Media/Video/Streams/0/Snapshot";
+        return "/LAPI/V1.0/Channels/1/Media/Video/Streams/0/Snapshot";
       }
       return "";
     }
@@ -236,32 +317,43 @@
     }
 
     function apply(preset, button) {
-      var next = build(preset);
+      var next = buildPath(preset);
+      var current = path.value.trim();
       if (
-        url.value.trim() &&
-        url.value !== lastGenerated &&
+        current &&
+        current !== "/" &&
+        current !== lastGenerated &&
         !window.confirm(
-          "Replace the current camera URL with the " + labels[preset] + " example?"
+          "Replace the current camera path and parameters with the " +
+            labels[preset] +
+            " example?"
         )
       ) {
         return;
       }
       selected = preset;
       lastGenerated = next;
-      url.value = next;
+      if (!host.value.trim()) host.value = "CAMERA-IP";
+      path.value = next;
+      updatePreview();
       auth.value = button.dataset.auth || "digest";
       auth.dispatchEvent(new Event("change"));
       updateControls();
-      url.focus();
-      var marker = next.indexOf("CAMERA-IP");
-      if (marker >= 0) url.setSelectionRange(marker, marker + "CAMERA-IP".length);
+      if (host.value === "CAMERA-IP") {
+        host.focus();
+        host.setSelectionRange(0, host.value.length);
+      } else {
+        path.focus();
+      }
     }
 
     function refreshGenerated() {
       updateControls();
-      if (!selected || url.value !== lastGenerated) return;
-      lastGenerated = build(selected);
-      url.value = lastGenerated;
+      if (selected && path.value === lastGenerated) {
+        lastGenerated = buildPath(selected);
+        path.value = lastGenerated;
+      }
+      updatePreview();
     }
 
     buttons.forEach(function (button) {
@@ -271,7 +363,11 @@
     });
     resolution.addEventListener("change", refreshGenerated);
     compression.addEventListener("input", refreshGenerated);
+    scheme.addEventListener("change", updatePreview);
+    host.addEventListener("input", updatePreview);
+    path.addEventListener("input", updatePreview);
     updateControls();
+    updatePreview();
   }
 
   function syncLinkToggles() {
@@ -323,6 +419,7 @@
   document.addEventListener("DOMContentLoaded", function () {
     initTheme();
     syncAuthFields();
+    initCameraPreview();
     initCameraPresets();
     syncDestinationProtocol();
     syncDestinationAuth();

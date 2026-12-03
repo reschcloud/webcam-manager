@@ -104,7 +104,8 @@ Dockerfile, docker-compose.yml, docker-compose.test.yml, .env.example, README.md
 `id, name (unique), url, auth_type (none|basic|digest|bearer|query|header),
 username, password_enc, token_enc, auth_param_name (header or query name),
 extra_headers (JSON, non-secret), verify_tls, timeout_seconds, interval_seconds,
-offset_seconds, active_from, active_until (local time, nullable), enabled, muted,
+offset_seconds, random_offset_seconds, active_from, active_until (local time, nullable),
+enabled, muted,
 failure_threshold, recovery_threshold, stale_threshold (0 = off),
 local_filename_template, fallback_mode (off|once|every_slot), fallback_image
 (stored file under data/fallback/, nullable = generated), keep_local_after_upload,
@@ -112,7 +113,8 @@ state: consecutive_failures, consecutive_successes, is_offline, is_stale,
 last_attempt_at, last_success_at, last_error, last_sha256, identical_count,
 created_at, updated_at`
 
-Validation: `timeout_seconds < interval_seconds`, interval ≥ 10 s, offset < interval.
+Validation: `timeout_seconds < interval_seconds`, interval ≥ 10 s, offset < interval,
+random offset < interval. The form edits the interval in minutes.
 
 ### Destination
 `id, name (unique), protocol (ftps|sftp|scp), ftps_mode (explicit|implicit),
@@ -164,8 +166,9 @@ Deletes cascade for snapshots/transfers/links; event references are set to NULL.
 ## 6. Time slots and templates
 
 - Slots are aligned to wall-clock boundaries: `slot_at = floor((now - offset) / interval)
-  * interval + offset` (e.g. every 5 min at :00, :05, …). No random stagger; spread
-  load with `offset_seconds`.
+  * interval + offset` (e.g. every 5 min at :00, :05, …). A fixed `offset_seconds`
+  staggers cameras; an optional `random_offset_seconds` adds a per-capture random
+  delay after the slot without changing `slot_at` or filenames.
 - **All filenames are rendered from `slot_at`, not from the actual fetch time.** This
   makes the "expected filename" of a missed slot deterministic for fallback uploads
   and keeps names stable when fetches are slow.
@@ -273,13 +276,17 @@ Deletes cascade for snapshots/transfers/links; event references are set to NULL.
 - Cameras: list with latest-snapshot thumbnails, create, edit with preview, duplicate,
   delete, enable/disable, mute, "test now" / "capture now" (manual trigger, shows image
   + timing, excluded from stats), link editor for destinations with live template
-  preview. Cameras can be created and previewed without any destination.
+  preview. The URL editor separates protocol, host and path/parameters and keeps a
+  composed URL in sync; an unsaved camera can be tested from the form. Cameras can be
+  created and previewed without any destination.
 - Destinations: CRUD, "test connection" (connect, mkdir, write + rename + delete
   a test file), fingerprint display/reset, queue view, "retry failed".
 - Events: list with filters, clear.
 - Settings: notifications, retention, quota, fallback image upload.
 - Secret fields are write-only ("leave blank to keep"); stored state is shown only as
   "set/not set".
+- Non-obvious form fields carry accessible tooltips. Light mode uses raised, clearly
+  separated tiles; tooltips use the popover token in both themes.
 - All URLs built with `url_for` so `WCM_ROOT_PATH` (sub-path behind proxy) works.
 
 ## 11. Security
