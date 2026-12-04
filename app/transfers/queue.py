@@ -30,6 +30,19 @@ def _add(
     wake: set[int],
 ) -> None:
     now = utcnow()
+    if kind in LATEST_KINDS:
+        # Only the newest image per remote path is ever sent. Supersede unsent ones
+        # now, not only when the destination's next run claims work: interval and
+        # schedule destinations would otherwise pile up pending rows until then.
+        db.query(Transfer).filter(
+            Transfer.destination_id == destination.id,
+            Transfer.remote_path == remote_path,
+            Transfer.status == "pending",
+            Transfer.kind.in_(LATEST_KINDS),
+        ).update(
+            {Transfer.status: "superseded", Transfer.finished_at: now},
+            synchronize_session=False,
+        )
     db.add(
         Transfer(
             snapshot_id=snapshot.id,

@@ -341,7 +341,7 @@ def _claim(
                 destination_id=destination.id,
                 kind="uploads_expired",
                 message=(
-                    f"{expired} upload(s) to '{destination.name}' were given up because they "
+                    f"Destination '{destination.name}' gave up {expired} image(s) because they "
                     f"were older than {destination.max_age_hours} h"
                 ),
             )
@@ -419,7 +419,7 @@ def _record_open_failure(items: list[WorkItem], destination_id: int, error: str)
                 destination_id=destination.id,
                 kind="fallback_failed",
                 message=(
-                    f"{failed_fallbacks} fallback upload(s) to '{destination.name}' "
+                    f"Destination '{destination.name}': {failed_fallbacks} placeholder image(s) "
                     f"failed permanently after a connection error: {error}"
                 ),
             )
@@ -431,8 +431,8 @@ def _record_open_failure(items: list[WorkItem], destination_id: int, error: str)
                 destination_id=destination.id,
                 kind="uploads_expired",
                 message=(
-                    f"{expired - failed_fallbacks} upload(s) to '{destination.name}' were "
-                    f"given up after {destination.max_age_hours} h without a connection"
+                    f"Destination '{destination.name}' gave up {expired - failed_fallbacks} "
+                    f"image(s) after {destination.max_age_hours} h without a connection"
                 ),
             )
             db.add(event)
@@ -516,7 +516,7 @@ def _record_results(
                 event = Event(
                     destination_id=destination.id,
                     kind="destination_recovery",
-                    message=f"Upload destination '{destination.name}' is reachable again",
+                    message=f"Destination '{destination.name}' is reachable again",
                 )
                 db.add(event)
                 db.flush()
@@ -534,7 +534,7 @@ def _record_results(
                 destination_id=destination.id,
                 kind="fallback_failed",
                 message=(
-                    f"{failed_fallbacks} fallback upload(s) to '{destination.name}' "
+                    f"Destination '{destination.name}': {failed_fallbacks} placeholder image(s) "
                     "failed permanently"
                 ),
             )
@@ -546,7 +546,7 @@ def _record_results(
                 destination_id=destination.id,
                 kind="uploads_expired",
                 message=(
-                    f"{given_up} upload(s) to '{destination.name}' were given up after "
+                    f"Destination '{destination.name}' gave up {given_up} image(s) after "
                     f"{destination.max_attempts} attempts: {last_error or 'upload failed'}"
                 ),
             )
@@ -578,7 +578,7 @@ def _destination_failure(db, destination: Destination, now, error: str) -> int |
             destination_id=destination.id,
             kind="destination_offline",
             message=(
-                f"Upload destination '{destination.name}' is offline after "
+                f"Destination '{destination.name}' is offline after "
                 f"{destination.consecutive_failures} failed batch(es): {error}"
             ),
         )

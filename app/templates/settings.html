@@ -63,7 +63,7 @@
     <div class="preview-row">
       <img id="default_placeholder_preview" src="{{ root }}/settings/placeholder.jpg" alt="Placeholder image uploaded when a camera is offline" width="360" height="203">
       <div class="stack">
-        <p class="field-help">Uploaded in place of a camera's image while the camera is offline, if the camera is set to upload a placeholder. {% if values.has_default_fallback %}Uses your image.{% else %}Without your own image, a "No signal" image with the camera name and time is generated.{% endif %} A camera can have its own image instead.</p>
+        <p class="field-help">Uploaded in place of a camera's image while the camera is offline, if the camera is set to send a placeholder. {% if values.has_default_fallback %}Uses your image.{% else %}Without your own image, a "No signal" image with the camera name and time is generated.{% endif %} A camera can have its own image instead.</p>
         <label>Your image<input type="file" name="fallback_image" accept="image/jpeg,image/png" data-file-preview="default_placeholder_preview"><span class="field-help">JPEG or PNG, max 10 MB.</span></label>
         {% if values.has_default_fallback %}<label class="check"><input type="checkbox" name="clear_default_fallback"> Remove my image (use the generated one)</label>{% endif %}
       </div>
@@ -73,7 +73,7 @@
   <section class="card" aria-labelledby="storage_heading">
     <h2 id="storage_heading">Storage</h2>
     <div class="grid two">
-      <label>Keep images (days)<input type="number" name="snapshot_retention_days" min="0" max="3650" value="{{ values.snapshot_retention_days or 30 }}"><span class="field-help">Copies on this server only; 0 = forever. Images still waiting for upload are kept. Files on destinations are never deleted.</span></label>
+      <label>Keep images (days)<input type="number" name="snapshot_retention_days" min="0" max="3650" value="{{ values.snapshot_retention_days or 30 }}"><span class="field-help">Copies on this server only; 0 = forever. Images still waiting for a destination are kept. Files on destinations are never deleted.</span></label>
     </div>
     <details class="advanced">
       <summary>Advanced</summary>

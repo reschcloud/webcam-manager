@@ -91,7 +91,8 @@ docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
   store only `recipients` (empty = notification recipients) and never keep file-server
   credentials. They get one `latest` transfer per camera (`remote_path` =
   `camera-<id>`, first enabled set only, no fallback), so a run sends the newest image.
-- **`latest` transfers are superseded** by newer pending ones for the same remote path.
+- **`latest` transfers are superseded** by newer ones for the same remote path, already
+  when the newer one is enqueued (pending only, never `in_progress`) and again at claim.
   Archive transfers are delivered in order. One connection per destination per batch.
 - **Local files are kept** while a transfer is pending and when a transfer is
   `failed`/`expired` (manual retry), not only when `keep_local_after_upload` is set.

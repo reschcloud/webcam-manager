@@ -192,7 +192,7 @@ def test_camera_without_destination_can_be_created_and_previewed(client):
 
     edit = client.get(f"/cameras/{camera_id}/edit")
     assert edit.status_code == 200
-    assert "Not uploading – images stay on this server." in edit.text
+    assert "No destination – images stay on this server." in edit.text
     assert 'id="variant_1_test"' in edit.text
     assert "Images" in edit.text
 

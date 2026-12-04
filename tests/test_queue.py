@@ -95,6 +95,41 @@ def test_enqueue_archive_and_latest(db):
     assert transfers[1].remote_path == "/srv/cams/cam/current.jpg"
 
 
+def test_enqueue_supersedes_unsent_message_image(db):
+    """Interval/schedule message destinations keep only one pending image per camera."""
+    camera = make_camera(db)
+    dest = make_destination(db, protocol="telegram", upload_mode="schedule")
+    make_link(db, camera, dest)
+    first = make_snapshot(db, camera)
+    queue.enqueue_transfers(db, camera, first, settings())
+    db.commit()
+    second = make_snapshot(db, camera)
+    queue.enqueue_transfers(db, camera, second, settings())
+    db.commit()
+
+    rows = db.query(Transfer).order_by(Transfer.id).all()
+    assert [(t.snapshot_id, t.status) for t in rows] == [
+        (first.id, "superseded"),
+        (second.id, "pending"),
+    ]
+    assert rows[0].finished_at is not None
+
+
+def test_enqueue_keeps_in_progress_latest(db):
+    camera = make_camera(db)
+    dest = make_destination(db)
+    make_link(db, camera, dest)
+    queue.enqueue_transfers(db, camera, make_snapshot(db, camera), settings())
+    db.flush()
+    db.query(Transfer).update({Transfer.status: "in_progress"})
+    db.commit()
+    queue.enqueue_transfers(db, camera, make_snapshot(db, camera), settings())
+    db.commit()
+
+    statuses = sorted(t.status for t in db.query(Transfer).all())
+    assert statuses == ["in_progress", "in_progress", "pending", "pending"]
+
+
 def test_enqueue_without_destination_queues_nothing(db):
     camera = make_camera(db)
     snapshot = make_snapshot(db, camera)

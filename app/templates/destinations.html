@@ -10,13 +10,13 @@
 {% if destinations %}
 <div class="table-wrap list no-thumb">
   <table>
-    <caption class="sr-only">Upload destinations</caption>
+    <caption class="sr-only">Destinations</caption>
     <thead>
       <tr>
         <th scope="col">Destination</th>
         <th scope="col" class="col-status">Status</th>
         <th scope="col" class="col-optional">Queue</th>
-        <th scope="col" class="col-optional">Last upload</th>
+        <th scope="col" class="col-optional">Last sent</th>
         <th scope="col" class="col-menu"><span class="sr-only">Actions</span></th>
       </tr>
     </thead>
@@ -41,7 +41,7 @@
               <button type="submit" data-busy-label="Testing…">Test connection</button>
             </form>
             <form method="post" action="{{ root }}/destinations/{{ destination.id }}/delete"
-                  data-confirm="Delete destination '{{ destination.name }}'?{% if usage.get(destination.id) %} Used by: {{ usage[destination.id]|join(', ') }}.{% endif %} Queued uploads are removed.">
+                  data-confirm="Delete destination '{{ destination.name }}'?{% if usage.get(destination.id) %} Used by: {{ usage[destination.id]|join(', ') }}.{% endif %} Queued images are removed.">
               <input type="hidden" name="_csrf" value="{{ csrf }}">
               <input type="hidden" name="confirmed" value="">
               <button class="danger" type="submit">Delete…</button>

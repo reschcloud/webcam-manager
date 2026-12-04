@@ -164,8 +164,8 @@ Email and Telegram destinations use the mail server and the bot configured for
 notifications under **Settings**, even when notifications themselves are switched off.
 Each destination only chooses its recipients (email addresses or chat IDs); left empty,
 the notification recipients are used. They send only the **newest image of each
-camera** per run: an image that is still unsent when a newer one arrives is skipped,
-and nothing is caught up after an outage. With *On a fixed interval* (the default for a
+camera** per run: an image that is still unsent when a newer one arrives is skipped
+(the queue holds at most one waiting image per camera), and nothing is caught up after an outage. With *On a fixed interval* (the default for a
 new email/Telegram destination: every 60 minutes) that means one image per camera per
 interval; *Right after capture* sends every image. For cameras with several parameter
 sets, only the first enabled set is sent. Fallback images are not sent; outages are

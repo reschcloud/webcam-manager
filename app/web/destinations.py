@@ -449,8 +449,8 @@ async def destination_create(request: Request, db: Session = Depends(get_db)):
         sync_destination(destination.id, destination.enabled)
         flash(
             request,
-            f"Destination '{destination.name}' created. To upload images, open a camera and "
-            "tick this destination under “Where images are uploaded”.",
+            f"Destination '{destination.name}' created. To use it, open a camera and "
+            "tick this destination under “Destinations”.",
         )
         if form.get("save_and_test") is not None:
             try:
@@ -554,7 +554,7 @@ async def destination_delete(destination_id: int, request: Request, db: Session 
         title=f"Delete destination '{destination.name}'?",
         message=(
             (f"Cameras using it: {', '.join(used_by)}. " if used_by else "")
-            + "Queued uploads to this destination are removed."
+            + "Images queued for this destination are removed."
         ),
         button="Delete destination",
         cancel="/destinations",

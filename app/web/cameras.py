@@ -653,7 +653,7 @@ def _validate(
                 continue  # no files: the newest image is sent as a message
             if not item["archive_filename_template"] and not item["latest_filename"]:
                 raise FieldError(
-                    f"'{destination.name}': choose what to upload – the latest image, "
+                    f"'{destination.name}': choose what to send – the latest image, "
                     "all images, or both.",
                     f"link_{destination_id}_latest_on",
                 )
@@ -1192,8 +1192,8 @@ async def camera_delete(camera_id: int, request: Request, db: Session = Depends(
         request,
         form,
         title=f"Delete camera '{camera.name}'?",
-        message="The camera, its parameter sets, its cached snapshots and its queued "
-        "uploads are deleted.",
+        message="The camera, its parameter sets, its cached snapshots and its images "
+        "queued for destinations are deleted.",
         button="Delete camera",
         cancel="/cameras",
     )

@@ -76,10 +76,10 @@
     </div>
   </section>
 
-  <section class="card" aria-labelledby="uploads_heading">
-    <h2 id="uploads_heading">Uploads</h2>
+  <section class="card" aria-labelledby="sending_heading">
+    <h2 id="sending_heading">Sending</h2>
     <div class="grid two">
-      <label>Upload
+      <label>Send
         <select name="upload_mode" id="dest_upload_mode">
           <option value="immediate" {% if form.upload_mode == 'immediate' %}selected{% endif %}>Right after capture</option>
           <option value="interval" {% if form.upload_mode == 'interval' %}selected{% endif %}>On a fixed interval</option>

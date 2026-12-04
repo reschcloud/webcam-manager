@@ -212,18 +212,18 @@
         </div>
         <div class="grid three">
           <label>Local file<input name="variant_{{ variant.slot }}_local_filename_template" value="{{ variant.local_filename_template }}" {% if variant.enabled %}required{% endif %}></label>
-          <label>Latest image name<input name="variant_{{ variant.slot }}_latest" value="{{ variant.latest_filename }}" placeholder="As set under Upload"></label>
-          <label>All images pattern<input name="variant_{{ variant.slot }}_archive" value="{{ variant.archive_filename_template }}" placeholder="As set under Upload"></label>
+          <label>Latest image name<input name="variant_{{ variant.slot }}_latest" value="{{ variant.latest_filename }}" placeholder="As set under Destinations"></label>
+          <label>All images pattern<input name="variant_{{ variant.slot }}_archive" value="{{ variant.archive_filename_template }}" placeholder="As set under Destinations"></label>
         </div>
-        <p class="field-help">Placeholders: <code>{camera_slug}</code> <code>{variant_slug}</code> <code>{timestamp}</code> <code>{date}</code> <code>{time}</code>. The two names replace the ones under Upload for this set only.</p>
+        <p class="field-help">Placeholders: <code>{camera_slug}</code> <code>{variant_slug}</code> <code>{timestamp}</code> <code>{date}</code> <code>{time}</code>. The two names replace the ones under Destinations for this set only.</p>
       </details>
     </details>
     {% endfor %}
     <button type="button" class="btn small" id="add_variant" hidden>Add image set</button>
   </section>
 
-  <section class="card" id="destinations" aria-labelledby="upload_heading">
-    <h2 id="upload_heading">Upload</h2>
+  <section class="card" id="destinations" aria-labelledby="destinations_heading">
+    <h2 id="destinations_heading">Destinations</h2>
     {% for destination in destinations %}
       {% set link = form.links[destination.id] %}
       <div class="link-card">
@@ -274,10 +274,10 @@
         {% endif %}
       </div>
     {% else %}
-      <p class="muted">Not uploading – images stay on this server. <a href="{{ root }}/destinations/new">Add a destination</a></p>
+      <p class="muted">No destination – images stay on this server. <a href="{{ root }}/destinations/new">Add a destination</a></p>
     {% endfor %}
     {% if destinations and camera and not camera.enabled_links %}
-      <p class="muted">Not uploading – images stay on this server.</p>
+      <p class="muted">No destination – images stay on this server.</p>
     {% endif %}
   </section>
 
@@ -289,9 +289,9 @@
     <div class="grid two">
       <label>When offline
         <select name="fallback_mode">
-          <option value="off" {% if form.fallback_mode == 'off' %}selected{% endif %}>Upload nothing</option>
-          <option value="once" {% if form.fallback_mode == 'once' %}selected{% endif %}>Upload a placeholder once</option>
-          <option value="every_slot" {% if form.fallback_mode == 'every_slot' %}selected{% endif %}>Upload a placeholder each time</option>
+          <option value="off" {% if form.fallback_mode == 'off' %}selected{% endif %}>Send nothing</option>
+          <option value="once" {% if form.fallback_mode == 'once' %}selected{% endif %}>Send a placeholder once</option>
+          <option value="every_slot" {% if form.fallback_mode == 'every_slot' %}selected{% endif %}>Send a placeholder each time</option>
         </select>
       </label>
     </div>

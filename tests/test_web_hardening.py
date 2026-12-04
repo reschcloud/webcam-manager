@@ -425,4 +425,4 @@ def test_upload_choices_control_which_files_are_uploaded(client):
     data.pop(f"link_{destination_id}_latest_on")
     response = client.post("/cameras/new", data=data)
     assert response.status_code == 400
-    assert "choose what to upload" in response.text
+    assert "choose what to send" in response.text

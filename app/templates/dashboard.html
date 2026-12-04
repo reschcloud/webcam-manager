@@ -8,7 +8,7 @@
   <ol>
     <li><a href="{{ root }}/cameras/new">Add a camera</a> with its address and snapshot path.</li>
     <li>Save it. The camera page shows the first image.</li>
-    <li>Optional: <a href="{{ root }}/destinations/new">add a destination</a> to upload images.</li>
+    <li>Optional: <a href="{{ root }}/destinations/new">add a destination</a> to send images to a server, email or Telegram.</li>
   </ol>
 </section>
 {% else %}
@@ -18,7 +18,7 @@
   <p class="muted">
     {{ stats.cameras|length }} camera{{ '' if stats.cameras|length == 1 else 's' }}
     · {{ stats.destinations_total }} destination{{ '' if stats.destinations_total == 1 else 's' }}
-    · {% if stats.queue.backlog %}{{ stats.queue.backlog }} upload{{ '' if stats.queue.backlog == 1 else 's' }} queued{% else %}nothing queued{% endif %}
+    · {% if stats.queue.backlog %}{{ stats.queue.backlog }} image{{ '' if stats.queue.backlog == 1 else 's' }} queued for destinations{% else %}nothing queued for destinations{% endif %}
     · {{ stats.disk.free|bytes }} free
   </p>
 </div>

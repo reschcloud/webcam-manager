@@ -40,8 +40,8 @@ TOGGLE_LABELS = {
     "notify_camera_stale": "Image frozen",
     "notify_destination_offline": "Destination offline",
     "notify_destination_recovery": "Destination recovered",
-    "notify_fallback_failed": "Fallback upload failed",
-    "notify_uploads_expired": "Uploads given up",
+    "notify_fallback_failed": "Placeholder not delivered",
+    "notify_uploads_expired": "Destination gave up",
     "notify_disk_low": "Disk almost full",
     "notify_tls_expiring": "Certificate expires soon",
 }

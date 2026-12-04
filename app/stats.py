@@ -152,7 +152,7 @@ def dashboard(db: Session, settings: Settings) -> dict:
             _issue(
                 "warn",
                 "Failed",
-                f"{queue['failed']} upload(s)",
+                f"{queue['failed']} image(s) for destinations",
                 "Open the destination to retry them",
                 "/destinations",
             )
