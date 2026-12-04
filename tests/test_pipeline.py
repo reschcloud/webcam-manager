@@ -303,3 +303,47 @@ async def test_trigger_is_recorded(db, monkeypatch, trigger):
     await run_capture(camera.id, trigger=trigger)
     db.expire_all()
     assert db.query(Snapshot).one().trigger == trigger
+
+
+def _variant(camera, name: str, url: str) -> CameraVariant:
+    return CameraVariant(
+        camera=camera,
+        name=name,
+        url=url,
+        interval_seconds=10,
+        offset_seconds=0,
+        random_offset_seconds=0,
+        local_filename_template="{camera_slug}/{variant_slug}-{timestamp:%H%M%S%f}.jpg",
+        enabled=True,
+    )
+
+
+async def test_only_first_enabled_set_updates_preview(db, monkeypatch):
+    from app.imaging import make_placeholder
+
+    camera = make_camera(db, url="http://camera.local/default.jpg")
+    first = _variant(camera, "Main", "http://camera.local/main.jpg")
+    second = _variant(camera, "Other", "http://camera.local/other.jpg")
+    db.add_all([first, second])
+    db.commit()
+    images = {
+        "http://camera.local/main.jpg": make_placeholder("main", datetime(2026, 1, 1, 12, 0)),
+        "http://camera.local/other.jpg": make_placeholder("other", datetime(2026, 1, 1, 12, 0)),
+    }
+
+    async def fake_fetch(runtime, settings):
+        return FetchResult(ok=True, data=images[runtime.url], status_code=200, duration_ms=1)
+
+    monkeypatch.setattr("app.scheduler.fetch_snapshot", fake_fetch)
+    preview = get_settings().preview_dir / f"{camera.id}.jpg"
+
+    await run_capture(camera.id, variant_id=first.id, trigger="manual")
+    main_preview = preview.read_bytes()
+    await run_capture(camera.id, variant_id=second.id, trigger="manual")
+    assert preview.read_bytes() == main_preview
+
+    # Disabling the first set makes the next enabled one the preview source.
+    first.enabled = False
+    db.commit()
+    await run_capture(camera.id, variant_id=second.id, trigger="manual")
+    assert preview.read_bytes() != main_preview

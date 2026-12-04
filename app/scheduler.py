@@ -331,6 +331,7 @@ def _record_success(
         if variant is not None and variant.camera_id != camera.id:
             variant = None
         label = f"'{camera.name}'" + (f" [{variant.name}]" if variant else "")
+        updates_preview = _is_preview_set(camera, variant)
         relative, path = storage.write_local_snapshot(
             settings, camera, slot, prepared.data, variant
         )
@@ -352,11 +353,20 @@ def _record_success(
             db.rollback()
             path.unlink(missing_ok=True)
             raise
-    try:
-        storage.save_preview_image(settings, camera_id, prepared.data)
-    except OSError:
-        log.warning("could not store preview image for camera %s", camera_id)
+    if updates_preview:
+        try:
+            storage.save_preview_image(settings, camera_id, prepared.data)
+        except OSError:
+            log.warning("could not store preview image for camera %s", camera_id)
     return outcome
+
+
+def _is_preview_set(camera: Camera, variant: CameraVariant | None) -> bool:
+    """Only the first enabled parameter set feeds the GUI preview (like "Capture now")."""
+    first = next((item for item in camera.variants if item.enabled), None)
+    if first is None:
+        return True
+    return variant is not None and variant.id == first.id
 
 
 def _record_success_rows(

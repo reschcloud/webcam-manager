@@ -79,7 +79,8 @@ docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
 - **A camera has up to three parameter sets** (`CameraVariant`). Protocol and IP/domain
   belong to the camera; each set adds only its path/parameters, schedule and filenames.
   Legacy camera fields mirror the first enabled set. An empty variant list uses the
-  legacy camera fields as one implicit set.
+  legacy camera fields as one implicit set. Only the first enabled set updates the
+  GUI preview (`data/preview/<camera>.jpg`), matching what "Capture now" captures.
 - **Filenames come from `slot_at`, not fetch completion.** Fallback images must use the
   same rendered remote names as the missing capture. `{variant}`/`{variant_slug}` are
   available in templates.
