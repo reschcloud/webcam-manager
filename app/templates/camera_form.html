@@ -10,11 +10,17 @@
     {% endif %}
   </div>
   {% if camera %}
-  <form method="post" action="{{ root }}/cameras/{{ camera.id }}/test">
-    <input type="hidden" name="_csrf" value="{{ csrf }}">
-    <input type="hidden" name="next" value="/cameras/{{ camera.id }}/edit">
-    <button class="btn" type="submit" data-busy-label="Capturing…">Capture now</button>
-  </form>
+  <div class="head-actions">
+    <form method="post" action="{{ root }}/cameras/{{ camera.id }}/duplicate">
+      <input type="hidden" name="_csrf" value="{{ csrf }}">
+      <button class="btn" type="submit" title="Copies the saved settings as a new, disabled camera">Duplicate</button>
+    </form>
+    <form method="post" action="{{ root }}/cameras/{{ camera.id }}/test">
+      <input type="hidden" name="_csrf" value="{{ csrf }}">
+      <input type="hidden" name="next" value="/cameras/{{ camera.id }}/edit">
+      <button class="btn" type="submit" data-busy-label="Capturing…">Capture now</button>
+    </form>
+  </div>
   {% endif %}
 </div>
 
@@ -106,8 +112,12 @@
       </summary>
 
       <input type="hidden" name="variant_{{ variant.slot }}_id" value="{{ variant.id or '' }}">
-      <label class="check"><input type="checkbox" name="variant_{{ variant.slot }}_enabled"
-             id="variant_{{ variant.slot }}_enabled" {% if variant.enabled %}checked{% endif %}> Active</label>
+      <div class="variant-actions">
+        <label class="check"><input type="checkbox" name="variant_{{ variant.slot }}_enabled"
+               id="variant_{{ variant.slot }}_enabled" {% if variant.enabled %}checked{% endif %}> Active</label>
+        <button type="button" class="btn small" data-duplicate-variant="{{ variant.slot }}"
+                title="Copies this set into a free slot; save to keep it" hidden>Duplicate set</button>
+      </div>
 
       <div class="grid name-path">
         <label>Name<input name="variant_{{ variant.slot }}_name" value="{{ variant.name }}" placeholder="e.g. Large" {% if variant.enabled %}required{% endif %}></label>

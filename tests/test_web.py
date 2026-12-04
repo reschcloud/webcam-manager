@@ -793,3 +793,28 @@ def test_logout_requires_csrf(client):
 
     response = client.get("/", follow_redirects=False)
     assert response.status_code == 303
+
+
+def test_camera_page_offers_duplicate_for_camera_and_sets(client):
+    login(client)
+    token = token_from(client.get("/cameras").text)
+    assert create_camera(client, token, "copyable-cam").status_code == 303
+    with SessionLocal() as db:
+        camera_id = db.query(Camera).filter_by(name="copyable-cam").one().id
+
+    edit = client.get(f"/cameras/{camera_id}/edit")
+    assert f'action="/cameras/{camera_id}/duplicate"' in edit.text
+    assert 'data-duplicate-variant="1"' in edit.text
+
+    response = client.post(
+        f"/cameras/{camera_id}/duplicate",
+        data={"_csrf": token_from(edit.text)},
+        follow_redirects=False,
+    )
+    assert response.status_code == 303
+    with SessionLocal() as db:
+        clone = db.query(Camera).filter_by(name="copyable-cam copy").one()
+        assert clone.enabled is False
+        original = db.query(Camera).filter_by(name="copyable-cam").one()
+        assert [v.url for v in clone.variants] == [v.url for v in original.variants]
+        assert response.headers["location"].endswith(f"/cameras/{clone.id}/edit")

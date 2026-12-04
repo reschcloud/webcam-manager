@@ -935,16 +935,18 @@
     empty.forEach(function (card) {
       card.hidden = true;
     });
+    var duplicates = Array.from(document.querySelectorAll("[data-duplicate-variant]"));
     function sync() {
-      button.hidden = !empty.some(function (card) {
+      var free = empty.some(function (card) {
         return card.hidden;
       });
-    }
-    button.addEventListener("click", function () {
-      var card = empty.find(function (item) {
-        return item.hidden;
+      button.hidden = !free;
+      duplicates.forEach(function (item) {
+        var source = document.getElementById("variant_" + item.dataset.duplicateVariant + "_card");
+        item.hidden = !free || !source || source.hidden;
       });
-      if (!card) return;
+    }
+    function reveal(card) {
       card.hidden = false;
       card.open = true;
       var checkbox = card.querySelector('input[type="checkbox"][id$="_enabled"]');
@@ -952,9 +954,51 @@
         checkbox.checked = true;
         checkbox.dispatchEvent(new Event("change", { bubbles: true }));
       }
+    }
+    function nextFree() {
+      return empty.find(function (item) {
+        return item.hidden;
+      });
+    }
+    button.addEventListener("click", function () {
+      var card = nextFree();
+      if (!card) return;
+      reveal(card);
       var name = card.querySelector('input[name$="_name"]');
       if (name) name.focus();
       sync();
+    });
+    // Copy every named field of a set into the next free slot (not saved yet).
+    duplicates.forEach(function (item) {
+      item.addEventListener("click", function () {
+        var from = item.dataset.duplicateVariant;
+        var card = nextFree();
+        if (!card) return;
+        var to = /^variant_(\d+)_card$/.exec(card.id)[1];
+        var sourcePrefix = "variant_" + from + "_";
+        var source = document.getElementById(sourcePrefix + "card");
+        source.querySelectorAll("input[name], select[name], textarea[name]").forEach(function (input) {
+          var field = input.name.slice(sourcePrefix.length);
+          if (input.name.indexOf(sourcePrefix) !== 0 || field === "id") return;
+          var target = card.querySelector('[name="variant_' + to + "_" + field + '"]');
+          if (!target) return;
+          if (input.type === "checkbox") target.checked = input.checked;
+          else target.value = input.value;
+          if (field === "name") target.value = (input.value.trim() || "Set " + from) + " copy";
+          target.dispatchEvent(new Event("input", { bubbles: true }));
+          target.dispatchEvent(new Event("change", { bubbles: true }));
+        });
+        var sourceAdvanced = document.getElementById(sourcePrefix + "advanced");
+        var targetAdvanced = document.getElementById("variant_" + to + "_advanced");
+        if (sourceAdvanced && targetAdvanced) targetAdvanced.open = sourceAdvanced.open;
+        reveal(card);
+        var name = card.querySelector('input[name$="_name"]');
+        if (name) {
+          name.focus();
+          name.select();
+        }
+        sync();
+      });
     });
     sync();
   }

@@ -653,6 +653,8 @@ tbody tr:last-child td { border-bottom: 0; }
 }
 .variant-card > summary::-webkit-details-marker { display: none; }
 .variant-title { font-weight: 600; }
+.variant-actions { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.head-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 .variant-card[open] > summary { margin-bottom: 4px; }
 .variant-card > :not(summary) + :not(summary) { margin-top: 12px; }
 .grid.name-path { grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); }
