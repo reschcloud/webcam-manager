@@ -848,6 +848,73 @@
     sync();
   }
 
+  // Dashboard: refresh the content in place every N seconds while the tab is
+  // visible. Images whose URL did not change are kept, so nothing flickers and
+  // unchanged previews are not downloaded again.
+  function initAutoRefresh() {
+    var root = document.querySelector("[data-auto-refresh]");
+    if (!root || !window.fetch || !window.DOMParser) return;
+    var seconds = Math.max(10, parseInt(root.dataset.autoRefresh, 10) || 30);
+    var timer = null;
+    var busy = false;
+    var stopped = false;
+
+    function schedule() {
+      if (timer) window.clearTimeout(timer);
+      timer = stopped || document.hidden ? null : window.setTimeout(refresh, seconds * 1000);
+    }
+
+    function refresh() {
+      if (busy || stopped || document.hidden) return;
+      busy = true;
+      fetch(window.location.href, { credentials: "same-origin", cache: "no-store" })
+        .then(function (response) {
+          // Signed out or an error page: leave the page as it is.
+          if (!response.ok || response.redirected) {
+            stopped = true;
+            return null;
+          }
+          return response.text();
+        })
+        .then(function (html) {
+          if (!html) return;
+          var fresh = new DOMParser()
+            .parseFromString(html, "text/html")
+            .querySelector("[data-auto-refresh]");
+          if (!fresh) return;
+          var images = {};
+          root.querySelectorAll("img[src]").forEach(function (img) {
+            images[img.getAttribute("src")] = img;
+          });
+          fresh.querySelectorAll("img[src]").forEach(function (img) {
+            var existing = images[img.getAttribute("src")];
+            if (existing) {
+              delete images[img.getAttribute("src")];
+              img.replaceWith(existing);
+            }
+          });
+          root.replaceChildren.apply(root, Array.from(fresh.childNodes));
+        })
+        .catch(function () {
+          /* offline for a moment: try again next time */
+        })
+        .then(function () {
+          busy = false;
+          schedule();
+        });
+    }
+
+    document.addEventListener("visibilitychange", function () {
+      if (document.hidden) {
+        if (timer) window.clearTimeout(timer);
+        timer = null;
+      } else {
+        refresh();
+      }
+    });
+    schedule();
+  }
+
   // Show a chosen image right away, before the form is saved.
   function initFilePreviews() {
     document.querySelectorAll("input[type=file][data-file-preview]").forEach(function (input) {
@@ -1131,6 +1198,7 @@
     syncLinkToggles();
     syncUploadMode();
     initFilePreviews();
+    initAutoRefresh();
     liveVariantBadges();
     initAddVariant();
     initRowMenus();

@@ -1000,3 +1000,10 @@ def test_settings_upload_preview_and_camera_override(client):
         assert not storage.default_fallback_path(settings).exists()
     finally:
         storage.delete_default_fallback(settings)
+
+
+def test_dashboard_refreshes_itself(client):
+    login(client)
+    page = client.get("/")
+    assert '<div id="dashboard" data-auto-refresh="30">' in page.text
+    assert client.get("/static/app.js").text.count("function initAutoRefresh") == 1

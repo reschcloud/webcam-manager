@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% block title %}Webcam Manager{% endblock %}
 {% block content %}
+<div id="dashboard" data-auto-refresh="30">
 {% if not stats.cameras %}
 <section class="card getting-started" aria-labelledby="start_heading">
   <h1 id="start_heading">Getting started</h1>
@@ -82,4 +83,5 @@
     </table>
   </div>
 </section>
+</div>
 {% endblock %}
