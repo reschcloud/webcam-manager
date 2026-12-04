@@ -15,7 +15,10 @@ so per-file connections would be wasteful.
 Persist one `Transfer` row per snapshot, destination and kind (`archive`, `latest`,
 `fallback_archive`, `fallback_latest`). A per-destination worker:
 
-- wakes on enqueue (immediate mode, 3 s debounce) or on its interval,
+- wakes on enqueue (immediate mode, 3 s debounce), on its interval, or at the next
+  time of its cron schedule (`upload_schedule`, five fields, `WCM_TZ`; waits are capped
+  at one hour so a changed schedule or clock is picked up, and a run time that has been
+  processed is never scheduled again),
 - claims a due batch, oldest first with archive before latest,
 - opens one connection and uploads the batch,
 - records results and destination health in a short transaction.

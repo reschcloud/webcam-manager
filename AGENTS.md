@@ -82,6 +82,8 @@ docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
   Legacy camera fields mirror the first enabled set. An empty variant list uses the
   legacy camera fields as one implicit set. Only the first enabled set updates the
   GUI preview (`data/preview/<camera>.jpg`), matching what "Capture now" captures.
+- **Placeholder images**: camera image (`data/fallback/<id>.jpg`) → global image
+  (`data/fallback/default.jpg`, Settings) → generated. Cleanup must keep `default.jpg`.
 - **Filenames come from `slot_at`, not fetch completion.** Fallback images must use the
   same rendered remote names as the missing capture. `{variant}`/`{variant_slug}` are
   available in templates.
@@ -105,7 +107,8 @@ docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
   restores DB, payloads and `.env`. Do not replace this with an online DB-only copy.
   Recovery points live in `recovery/` next to `.env`, never in the container-writable
   `data/`; rollback validates every value it reads and extracts into a fresh directory.
-- **Interval-mode destinations** are normally timer-driven; a newly created worker
+- **Interval- and schedule-mode destinations** (`upload_schedule`, cron in `WCM_TZ`)
+  are normally timer-driven; a newly created worker
   gets one immediate wake-up. Use `wake_destinations(..., force=True)` for explicit
   retries.
 - **Secrets** are Fernet-encrypted with an HKDF key from `WCM_SECRET_KEY`. Changing the

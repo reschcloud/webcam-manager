@@ -4,7 +4,6 @@ import hashlib
 from dataclasses import dataclass
 from datetime import datetime
 from io import BytesIO
-from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont, UnidentifiedImageError
 
@@ -110,12 +109,3 @@ def make_placeholder(
     out = BytesIO()
     image.save(out, format="JPEG", quality=88, optimize=True)
     return out.getvalue()
-
-
-def read_fallback_image(path: Path | None) -> bytes | None:
-    if path is None:
-        return None
-    try:
-        return path.read_bytes()
-    except OSError:
-        return None

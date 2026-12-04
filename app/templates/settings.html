@@ -3,7 +3,7 @@
 {% block content %}
 <div class="page-head"><h1>Settings</h1></div>
 
-<form method="post" action="{{ root }}/settings" id="settings_form">
+<form method="post" action="{{ root }}/settings" id="settings_form" enctype="multipart/form-data">
   <input type="hidden" name="_csrf" value="{{ csrf }}">
 
   <section class="card" aria-labelledby="email_heading">
@@ -55,6 +55,18 @@
       {% for toggle, label in toggles %}
         <label class="check"><input type="checkbox" name="{{ toggle }}" {% if values[toggle] == 'true' %}checked{% endif %}> {{ label }}</label>
       {% endfor %}
+    </div>
+  </section>
+
+  <section class="card" aria-labelledby="placeholder_heading">
+    <h2 id="placeholder_heading">Placeholder image</h2>
+    <div class="preview-row">
+      <img id="default_placeholder_preview" src="{{ root }}/settings/placeholder.jpg" alt="Placeholder image uploaded when a camera is offline" width="360" height="203">
+      <div class="stack">
+        <p class="field-help">Uploaded in place of a camera's image while the camera is offline, if the camera is set to upload a placeholder. {% if values.has_default_fallback %}Uses your image.{% else %}Without your own image, a "No signal" image with the camera name and time is generated.{% endif %} A camera can have its own image instead.</p>
+        <label>Your image<input type="file" name="fallback_image" accept="image/jpeg,image/png" data-file-preview="default_placeholder_preview"><span class="field-help">JPEG or PNG, max 10 MB.</span></label>
+        {% if values.has_default_fallback %}<label class="check"><input type="checkbox" name="clear_default_fallback"> Remove my image (use the generated one)</label>{% endif %}
+      </div>
     </div>
   </section>
 

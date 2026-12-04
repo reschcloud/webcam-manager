@@ -896,3 +896,107 @@ def test_email_destination_needs_smtp_and_no_server_fields(client):
         camera_id = camera.id
     page = client.get(f"/cameras/{camera_id}/edit")
     assert "Sends the newest image of this camera every 1 h" in page.text
+
+
+def test_destination_upload_schedule_is_validated_and_shows_next_runs(client):
+    login(client)
+    token = token_from(client.get("/destinations/new").text)
+    form = {
+        "_csrf": token,
+        "name": "Cron NAS",
+        "protocol": "sftp",
+        "host": "nas.local",
+        "port": "22",
+        "username": "cam",
+        "auth_type": "password",
+        "password": "pw",
+        "base_dir": "/cams",
+        "enabled": "on",
+        "upload_mode": "schedule",
+        "upload_schedule": "0 25 * * *",
+        "max_attempts": "10",
+        "max_age_hours": "24",
+    }
+    bad = client.post("/destinations/new", data=form)
+    assert bad.status_code == 400
+    assert "Schedule:" in bad.text and "minute hour day month weekday" in bad.text
+
+    form["upload_schedule"] = "  0   8,12,18 * * * "
+    ok = client.post("/destinations/new", data=form, follow_redirects=False)
+    assert ok.status_code == 303
+    with SessionLocal() as db:
+        destination = db.query(Destination).filter_by(name="Cron NAS").one()
+        assert destination.upload_mode == "schedule"
+        assert destination.upload_schedule == "0 8,12,18 * * *"
+        destination_id = destination.id
+    page = client.get(f"/destinations/{destination_id}/edit")
+    assert "Next: " in page.text
+    assert ":00, " in page.text
+
+
+def test_favicon_is_linked_and_served_without_login(client):
+    client.cookies.clear()
+    page = client.get("/login")
+    assert 'rel="icon" href="/static/favicon.svg"' in page.text
+    icon = client.get("/static/favicon.svg")
+    assert icon.status_code == 200
+    assert icon.headers["content-type"].startswith("image/svg+xml")
+
+
+def test_settings_upload_preview_and_camera_override(client):
+    import io as _io
+
+    from PIL import Image as _Image
+
+    from app import storage
+
+    def _png(color):
+        out = _io.BytesIO()
+        _Image.new("RGB", (64, 36), color).save(out, format="PNG")
+        return out.getvalue()
+
+    settings = get_settings()
+    storage.delete_default_fallback(settings)
+    login(client)
+    generated = client.get("/settings/placeholder.jpg")
+    assert generated.status_code == 200
+    assert generated.headers["content-type"] == "image/jpeg"
+
+    page = client.get("/settings")
+    assert 'data-file-preview="default_placeholder_preview"' in page.text
+    token = token_from(page.text)
+    response = client.post(
+        "/settings",
+        data={"_csrf": token, "snapshot_retention_days": "30"},
+        files={"fallback_image": ("red.png", _png((200, 0, 0)), "image/png")},
+        follow_redirects=False,
+    )
+    assert response.status_code == 303
+    try:
+        stored = storage.default_fallback_path(settings).read_bytes()
+        assert client.get("/settings/placeholder.jpg").content == stored
+
+        create_camera(client, token_from(client.get("/cameras/new").text), "ph-cam")
+        with SessionLocal() as db:
+            camera = db.query(Camera).filter_by(name="ph-cam").one()
+            camera_id = camera.id
+        # Without its own image, the camera previews the global placeholder.
+        assert client.get(f"/cameras/{camera_id}/placeholder.jpg").content == stored
+        edit = client.get(f"/cameras/{camera_id}/edit")
+        assert f'src="/cameras/{camera_id}/placeholder.jpg"' in edit.text
+        assert "Uses the placeholder from" in edit.text
+
+        # Removing the global image goes back to the generated one.
+        response = client.post(
+            "/settings",
+            data={
+                "_csrf": token_from(client.get("/settings").text),
+                "snapshot_retention_days": "30",
+                "clear_default_fallback": "on",
+            },
+            follow_redirects=False,
+        )
+        assert response.status_code == 303
+        assert not storage.default_fallback_path(settings).exists()
+    finally:
+        storage.delete_default_fallback(settings)

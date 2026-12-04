@@ -87,6 +87,44 @@ def delete_fallback_image(settings: Settings, camera_id: int) -> None:
         pass
 
 
+# The global placeholder (Settings). Camera placeholders are named "<id>.jpg".
+DEFAULT_FALLBACK = "default.jpg"
+
+
+def default_fallback_path(settings: Settings) -> Path:
+    return settings.fallback_dir / DEFAULT_FALLBACK
+
+
+def save_default_fallback(settings: Settings, data: bytes) -> None:
+    path = default_fallback_path(settings)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f".{path.name}.{uuid.uuid4().hex}.part")
+    tmp.write_bytes(data)
+    os.replace(tmp, path)
+
+
+def delete_default_fallback(settings: Settings) -> None:
+    try:
+        default_fallback_path(settings).unlink()
+    except OSError:
+        pass
+
+
+def fallback_source(settings: Settings, camera_fallback: str | None) -> bytes | None:
+    """The uploaded placeholder for a camera: its own, else the global one.
+
+    ``None`` means: generate the "NO SIGNAL" image.
+    """
+    for name in (camera_fallback, DEFAULT_FALLBACK):
+        if not name:
+            continue
+        try:
+            return safe_join(settings.fallback_dir, name).read_bytes()
+        except (OSError, ValueError):
+            continue
+    return None
+
+
 def preview_path(settings: Settings, camera_id: int) -> Path:
     return settings.preview_dir / f"{int(camera_id)}.jpg"
 
@@ -315,7 +353,9 @@ def _cleanup_camera_images(settings: Settings, db: Session, now) -> int:
             if age <= timedelta(hours=1):
                 continue
             if path.name.endswith(".part") or (
-                path.suffix == ".jpg" and path.stem not in camera_ids
+                path.suffix == ".jpg"
+                and path.stem not in camera_ids
+                and not (directory == settings.fallback_dir and path.name == DEFAULT_FALLBACK)
             ):
                 path.unlink(missing_ok=True)
                 removed += 1

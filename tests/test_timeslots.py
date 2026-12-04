@@ -121,3 +121,27 @@ def test_localize():
     local = localize(datetime(2026, 1, 1, 12, 0), ZoneInfo("Europe/Berlin"))
     assert local.hour == 13
     assert local.tzinfo is not None
+
+
+def test_next_cron_runs_in_local_time_across_dst():
+    from datetime import UTC
+    from zoneinfo import ZoneInfo
+
+    import pytest
+
+    from app.timeslots import next_cron_runs, parse_cron
+
+    zone = ZoneInfo("Europe/Vienna")
+    # 2026-03-29 is the spring-forward day: 08:00 local is 06:00 UTC from then on.
+    after = datetime(2026, 3, 28, 7, 30, tzinfo=UTC)
+    runs = next_cron_runs("0 8 * * *", zone, after, 2)
+    assert runs == [
+        datetime(2026, 3, 29, 6, 0, tzinfo=UTC),
+        datetime(2026, 3, 30, 6, 0, tzinfo=UTC),
+    ]
+    # Inclusive: a run exactly at "after" is returned.
+    assert next_cron_runs("0 8 * * *", zone, runs[0])[0] == runs[0]
+
+    for bad in ("", "* * * *", "61 * * * *", "every hour"):
+        with pytest.raises(ValueError):
+            parse_cron(bad, zone)

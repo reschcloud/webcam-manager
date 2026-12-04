@@ -83,9 +83,12 @@
         <select name="upload_mode" id="dest_upload_mode">
           <option value="immediate" {% if form.upload_mode == 'immediate' %}selected{% endif %}>Right after capture</option>
           <option value="interval" {% if form.upload_mode == 'interval' %}selected{% endif %}>On a fixed interval</option>
+          <option value="schedule" {% if form.upload_mode == 'schedule' %}selected{% endif %}>On a schedule (cron)</option>
         </select>
       </label>
       <label id="dest-interval-wrap">Every (minutes)<input type="number" name="upload_interval_minutes" min="0.17" step="any" value="{{ form.upload_interval_seconds|minutes }}"></label>
+      <label id="dest-schedule-wrap">Schedule<input name="upload_schedule" value="{{ form.upload_schedule }}" placeholder="0 8,12,18 * * *" spellcheck="false" autocomplete="off" class="mono-input">
+        <span class="field-help">minute hour day month weekday, in {{ tz }}. <code>0 8,12,18 * * *</code> = 8:00, 12:00, 18:00 · <code>*/15 6-20 * * 1-5</code> = every 15 min, 6–20 h, Mon–Fri.{% set upcoming = form.upload_schedule|cron_next %}{% if form.upload_mode == 'schedule' and upcoming %}<br>Next: {{ upcoming }}{% endif %}</span></label>
     </div>
     <p class="field-help" data-only-protocol="email telegram">Each run sends only the newest image of each camera; older unsent images are skipped. "Right after capture" sends every image.</p>
     <details class="advanced" {% if error_field in ['max_attempts', 'max_age_hours'] %}open{% endif %}>

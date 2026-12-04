@@ -5,17 +5,17 @@ import logging
 import posixpath
 import time
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import func, select
 
 from .. import storage
 from ..config import Settings, get_settings
 from ..db import SessionLocal
-from ..imaging import make_placeholder, read_fallback_image
+from ..imaging import make_placeholder
 from ..models import Camera, Destination, Event, Snapshot, Transfer
 from ..stats import add_destination_stat
-from ..timeslots import localize
+from ..timeslots import localize, next_cron_runs
 from ..util import redact_text, slugify, utcnow
 from . import queue
 from .messaging import MessageClient
@@ -76,6 +76,11 @@ class TransferWorker:
         self.wake = asyncio.Event()
         self._stop = asyncio.Event()
         self._closing = False
+        # Schedule mode: the next due run, the expression it was computed from,
+        # and the last run already processed (cron times are inclusive).
+        self._due: datetime | None = None
+        self._due_expression = ""
+        self._last_due: datetime | None = None
 
     @property
     def closing(self) -> bool:
@@ -92,15 +97,15 @@ class TransferWorker:
         try:
             while not self._stop.is_set():
                 try:
-                    interval, immediate = await asyncio.to_thread(self._interval, settings)
+                    interval, immediate, due = await asyncio.to_thread(self._interval, settings)
                 except Exception:
                     # A transient database error must not end the worker; the
                     # destination would otherwise sit idle until the next enqueue.
                     log.exception(
                         "transfer worker %s cannot read its settings", self.destination_id
                     )
-                    interval, immediate = 30, False
-                timeout = interval if interval > 0 else 300
+                    interval, immediate, due = 30, False, None
+                timeout = interval if interval > 0 or due is not None else 300
                 woken = False
                 try:
                     await asyncio.wait_for(self.wake.wait(), timeout=timeout)
@@ -110,6 +115,11 @@ class TransferWorker:
                 self.wake.clear()
                 if self._stop.is_set():
                     break
+                if due is not None and not woken:
+                    if datetime.now(UTC) < due:
+                        continue  # a capped wait ended before the scheduled time
+                    self._last_due = due
+                    self._due = None
                 if immediate and woken:
                     # Debounce so several cameras captured in the same slot share
                     # one connection.
@@ -132,14 +142,35 @@ class TransferWorker:
                 _workers.pop(self.destination_id, None)
             log.info("transfer worker for destination %s stopped", self.destination_id)
 
-    def _interval(self, settings: Settings) -> tuple[int, bool]:
+    def _interval(self, settings: Settings) -> tuple[float, bool, datetime | None]:
+        """Seconds to wait, whether wake-ups are immediate, and the scheduled run time."""
         with SessionLocal() as db:
             destination = db.get(Destination, self.destination_id)
             if destination is None or not destination.enabled:
-                return 0, False
-            if destination.upload_mode == "interval":
-                return max(10, destination.upload_interval_seconds), False
-            return 300, True
+                return 0, False, None
+            mode = destination.upload_mode
+            expression = destination.upload_schedule
+            seconds = destination.upload_interval_seconds
+        if mode != "schedule":
+            self._due = None
+            if mode == "interval":
+                return max(10, seconds), False, None
+            return 300, True, None
+        now = datetime.now(UTC)
+        if self._due is None or self._due_expression != expression:
+            start = now
+            if self._last_due is not None and self._last_due + timedelta(seconds=1) > now:
+                start = self._last_due + timedelta(seconds=1)
+            try:
+                runs = next_cron_runs(expression, settings.zone, start)
+            except ValueError:
+                log.warning("destination %s has an invalid upload schedule", self.destination_id)
+                return 3600, False, None
+            if not runs:
+                return 3600, False, None
+            self._due, self._due_expression = runs[0], expression
+        # Cap long waits so a changed schedule or a clock change is picked up.
+        return min(3600.0, max(0.0, (self._due - now).total_seconds())), False, self._due
 
     async def process_batch(self, settings: Settings) -> int:
         global _semaphore
@@ -572,9 +603,7 @@ def _payload_for(
 
     key = (item.camera_id, item.slot_at)
     if key not in placeholders:
-        custom = None
-        if item.fallback_image:
-            custom = read_fallback_image(settings.fallback_dir / item.fallback_image)
+        custom = storage.fallback_source(settings, item.fallback_image)
         try:
             placeholders[key] = make_placeholder(
                 item.camera_name,
@@ -656,8 +685,8 @@ def wake_destinations(destination_ids: set[int] | list[int], *, force: bool = Fa
         # that exited is recreated without waiting for a restart. A freshly
         # created interval worker gets one immediate wake-up for the backlog.
         created = ensure_worker(destination_id)
-        if mode == "interval" and not force and not created:
-            # Interval destinations are otherwise processed by their timer only.
+        if mode in ("interval", "schedule") and not force and not created:
+            # Interval and schedule destinations are processed by their timer only.
             continue
         worker = _workers.get(destination_id)
         if worker is not None:

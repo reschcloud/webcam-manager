@@ -18,8 +18,11 @@ Camera state machine:
 - While offline, fallback images are uploaded according to `fallback_mode`:
   `off`, `once` (latest filename at the transition) or `every_slot` (the expected
   archive and latest filename for each missed slot).
-- Fallback files are generated from camera name and slot time, or from an uploaded
-  per-camera image. They are rendered on demand, not accumulated in the local cache.
+- Fallback files come from the camera's own uploaded image, else the global image from
+  Settings (`data/fallback/default.jpg`), else they are generated from camera name and
+  slot time. They are rendered on demand, not accumulated in the local cache. Settings
+  and the camera page preview the effective image (`/settings/placeholder.jpg`,
+  `/cameras/<id>/placeholder.jpg`).
 - Recovery is recognized immediately for the state, but the recovery event and
   notification are emitted after `recovery_threshold` successful captures.
 - Optional stale detection marks a camera when the same SHA-256 repeats

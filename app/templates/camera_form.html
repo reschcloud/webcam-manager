@@ -235,7 +235,7 @@
         </label>
         {% if destination.protocol in ['email', 'telegram'] %}
         <div id="link-fields-{{ destination.id }}" class="link-fields">
-          <p class="field-help">Sends the newest image of {% if form.variants|selectattr('enabled')|list|length > 1 %}the first image set{% else %}this camera{% endif %}{% if destination.upload_mode == 'interval' %} every {{ destination.upload_interval_seconds|every }}{% else %} after every capture{% endif %}.</p>
+          <p class="field-help">Sends the newest image of {% if form.variants|selectattr('enabled')|list|length > 1 %}the first image set{% else %}this camera{% endif %}{% if destination.upload_mode == 'interval' %} every {{ destination.upload_interval_seconds|every }}{% elif destination.upload_mode == 'schedule' %} on the schedule <code>{{ destination.upload_schedule }}</code>{% else %} after every capture{% endif %}.</p>
         </div>
         {% else %}
         <div id="link-fields-{{ destination.id }}" class="link-fields">
@@ -301,9 +301,15 @@
         <label>Offline after (failures)<input type="number" name="failure_threshold" min="1" max="100" value="{{ form.failure_threshold }}"></label>
         <label>Online after (successes)<input type="number" name="recovery_threshold" min="1" max="100" value="{{ form.recovery_threshold }}"></label>
         <label>Unchanged after (0 = off)<input type="number" name="stale_threshold" min="0" max="10000" value="{{ form.stale_threshold }}"></label>
-        <label class="full">Placeholder image<input type="file" name="fallback_image" accept="image/*"><span class="field-help">JPEG or PNG, max 10 MB.</span></label>
       </div>
-      {% if form.fallback_exists %}<label class="check"><input type="checkbox" name="clear_fallback"> Remove saved placeholder</label>{% endif %}
+      <div class="preview-row">
+        <img id="camera_placeholder_preview" src="{{ root }}{% if camera %}/cameras/{{ camera.id }}/placeholder.jpg{% else %}/settings/placeholder.jpg{% endif %}" alt="Placeholder image for this camera" width="360" height="203">
+        <div class="stack">
+          <label>Placeholder image<input type="file" name="fallback_image" accept="image/jpeg,image/png" data-file-preview="camera_placeholder_preview">
+            <span class="field-help">{% if form.fallback_exists %}This camera uses its own image.{% else %}Uses the placeholder from <a href="{{ root }}/settings">Settings</a>; upload an image to use a different one for this camera.{% endif %} JPEG or PNG, max 10 MB.</span></label>
+          {% if form.fallback_exists %}<label class="check"><input type="checkbox" name="clear_fallback"> Remove this camera's image (use the one from Settings)</label>{% endif %}
+        </div>
+      </div>
       <label class="check"><input type="checkbox" name="keep_local_after_upload" {% if form.keep_local_after_upload %}checked{% endif %}> Keep local copy after upload</label>
     </details>
   </section>

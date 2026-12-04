@@ -148,6 +148,10 @@ class Destination(Base):
 
     upload_mode: Mapped[str] = mapped_column(String(20), default="immediate", nullable=False)
     upload_interval_seconds: Mapped[int] = mapped_column(Integer, default=300, nullable=False)
+    # Crontab expression (5 fields, WCM_TZ) for upload_mode "schedule".
+    upload_schedule: Mapped[str] = mapped_column(
+        String(200), default="", server_default="", nullable=False
+    )
     max_batch_size: Mapped[int] = mapped_column(Integer, default=50, nullable=False)
     max_attempts: Mapped[int] = mapped_column(Integer, default=10, nullable=False)
     max_age_hours: Mapped[int] = mapped_column(Integer, default=24, nullable=False)

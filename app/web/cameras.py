@@ -35,6 +35,7 @@ from .common import (
     form_int,
     form_minutes,
     form_text,
+    placeholder_response,
     redirect_to,
     render,
     safe_next,
@@ -859,7 +860,7 @@ def _apply(camera: Camera, data: dict, db: Session, destinations: dict[int, Dest
         link.latest_filename = item["latest_filename"] or None
 
 
-async def _read_fallback_upload(form) -> PreparedImage | None:
+async def read_fallback_upload(form) -> PreparedImage | None:
     """Read and decode an uploaded fallback image.
 
     Runs before anything is written to the database: awaiting file I/O while a
@@ -1064,7 +1065,7 @@ async def camera_create(request: Request, db: Session = Depends(get_db)):
     try:
         data = _form_from_request(form, destinations, data)
         data, destination_map = _validate(db, data, None)
-        fallback = await _read_fallback_upload(form)
+        fallback = await read_fallback_upload(form)
         camera = Camera()
         _apply(camera, data, db, destination_map)
         db.add(camera)
@@ -1143,7 +1144,7 @@ async def camera_update(camera_id: int, request: Request, db: Session = Depends(
     try:
         data = _form_from_request(form, destinations, current)
         data, destination_map = _validate(db, data, camera_id)
-        fallback = await _read_fallback_upload(form)
+        fallback = await read_fallback_upload(form)
         _apply(camera, data, db, destination_map)
         _apply_fallback_upload(form, camera, fallback)
         db.commit()
@@ -1337,6 +1338,16 @@ def _unique_name(db: Session, base: str) -> str:
         candidate = f"{base} {suffix}"
         suffix += 1
     return candidate
+
+
+@router.get("/cameras/{camera_id}/placeholder.jpg", name="camera_placeholder")
+async def camera_placeholder(camera_id: int, db: Session = Depends(get_db)):
+    camera = db.get(Camera, camera_id)
+    if camera is None:
+        raise HTTPException(404, "Camera not found")
+    name, fallback = camera.name, camera.fallback_image
+    db.close()
+    return await placeholder_response(name, fallback)
 
 
 @router.get("/cameras/{camera_id}/latest.jpg", name="camera_latest")

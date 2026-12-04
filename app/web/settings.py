@@ -4,16 +4,18 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import HTMLResponse
 from sqlalchemy.orm import Session
 
-from .. import appsettings
+from .. import appsettings, storage
 from ..config import get_settings
 from ..crypto import encrypt
 from ..db import get_db
 from ..notify import send_test_email, send_test_telegram
+from .cameras import read_fallback_upload
 from .common import (
     flash,
     form_bool,
     form_int,
     form_text,
+    placeholder_response,
     redirect_to,
     render,
     verify_csrf,
@@ -50,6 +52,7 @@ def _values(db: Session) -> dict[str, object]:
         key: appsettings.get_setting(db, key) or "" for key in appsettings.DEFAULTS
     }
     values["has_smtp_password"] = bool(appsettings.get_setting(db, "smtp_password_enc"))
+    values["has_default_fallback"] = storage.default_fallback_path(get_settings()).exists()
     values["has_telegram_token"] = bool(appsettings.get_setting(db, "telegram_bot_token_enc"))
     return values
 
@@ -98,6 +101,11 @@ async def settings_view(request: Request, db: Session = Depends(get_db)):
     )
 
 
+@router.get("/settings/placeholder.jpg", name="settings_placeholder")
+async def settings_placeholder():
+    return await placeholder_response("Camera name", None)
+
+
 @router.post("/settings", response_class=HTMLResponse, name="settings_save")
 async def settings_save(request: Request, db: Session = Depends(get_db)):
     form = await request.form()
@@ -105,6 +113,8 @@ async def settings_save(request: Request, db: Session = Depends(get_db)):
     settings = get_settings()
     submitted = _values_from_form(db, form)
     try:
+        # Decode the upload before any database write (no await inside a write).
+        placeholder = await read_fallback_upload(form)
         smtp_enabled = form_bool(form, "smtp_enabled")
         smtp_host = form_text(form, "smtp_host")
         smtp_port = form_int(form, "smtp_port", 587)
@@ -191,6 +201,10 @@ async def settings_save(request: Request, db: Session = Depends(get_db)):
         appsettings.set_setting(db, "event_retention_days", str(event_retention))
         appsettings.set_setting(db, "stats_retention_days", str(stats_retention))
         appsettings.set_setting(db, "cache_quota_mb", str(quota))
+        if placeholder is not None:
+            storage.save_default_fallback(settings, placeholder.data)
+        elif form_bool(form, "clear_default_fallback"):
+            storage.delete_default_fallback(settings)
         db.commit()
         flash(request, "Settings saved.")
         if form.get("test_email") is not None:

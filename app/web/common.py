@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import math
 import re
 import secrets
@@ -8,7 +9,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from fastapi import HTTPException, Request
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
 
 from .. import __version__
@@ -133,6 +134,44 @@ def _destination_summary(destination) -> str:
     return f"{protocol.upper()}{mode} · {destination.host}"
 
 
+async def placeholder_response(camera_name: str, camera_fallback: str | None) -> Response:
+    """The placeholder a camera would upload now (for previews in the GUI)."""
+    from ..imaging import make_placeholder
+    from ..storage import fallback_source
+    from ..timeslots import localize
+    from ..util import utcnow
+
+    settings = get_settings()
+
+    def build() -> bytes:
+        slot = localize(utcnow(), settings.zone)
+        source = fallback_source(settings, camera_fallback)
+        try:
+            return make_placeholder(camera_name, slot, source)
+        except ValueError:
+            return make_placeholder(camera_name, slot, None)
+
+    data = await asyncio.to_thread(build)
+    return Response(data, media_type="image/jpeg")
+
+
+def _cron_next(expression: str | None, count: int = 3) -> str:
+    """The next run times of a schedule in local time, e.g. "Fri 4 Dec 12:00"."""
+    from datetime import UTC, datetime
+
+    from ..config import get_settings
+    from ..timeslots import next_cron_runs
+
+    if not expression:
+        return ""
+    zone = get_settings().zone
+    try:
+        runs = next_cron_runs(expression, zone, datetime.now(UTC), count)
+    except ValueError:
+        return ""
+    return ", ".join(run.astimezone(zone).strftime("%a %-d %b %H:%M") for run in runs)
+
+
 templates.env.filters["dt"] = _display_datetime
 templates.env.filters["bytes"] = human_bytes
 templates.env.filters["duration"] = _duration
@@ -142,6 +181,7 @@ templates.env.filters["ago"] = _ago
 templates.env.filters["host"] = _host
 templates.env.filters["web_url"] = _web_url
 templates.env.filters["destination_summary"] = _destination_summary
+templates.env.filters["cron_next"] = _cron_next
 templates.env.filters["every"] = _every
 templates.env.globals["app_version"] = __version__
 
@@ -273,6 +313,7 @@ FIELD_LABELS = {
     "max_attempts": "attempts per file",
     "max_age_hours": "give up after (hours)",
     "upload_interval_minutes": "every (minutes)",
+    "upload_schedule": "schedule",
 }
 
 

@@ -189,3 +189,32 @@ def latest_path_for(
     directory = _render_remote_dir(destination.base_dir, link.remote_dir_template, context)
     filename = _render_remote_filename(template, context, "latest filename")
     return posixpath.join(directory, filename)
+
+
+def parse_cron(expression: str, zone: ZoneInfo):
+    """A 5-field crontab expression (minute hour day month weekday) in ``zone``.
+
+    Raises ValueError for an invalid expression.
+    """
+    from apscheduler.triggers.cron import CronTrigger
+
+    expression = " ".join((expression or "").split())
+    if not expression:
+        raise ValueError("schedule is empty")
+    return CronTrigger.from_crontab(expression, timezone=zone)
+
+
+def next_cron_runs(
+    expression: str, zone: ZoneInfo, after: datetime, count: int = 1
+) -> list[datetime]:
+    """Next run times (aware, UTC) at or after ``after`` (aware)."""
+    trigger = parse_cron(expression, zone)
+    runs: list[datetime] = []
+    current = after
+    for _ in range(count):
+        fire = trigger.get_next_fire_time(None, current)
+        if fire is None:
+            break
+        runs.append(fire.astimezone(UTC))
+        current = fire + timedelta(seconds=1)
+    return runs

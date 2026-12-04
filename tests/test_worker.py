@@ -164,3 +164,41 @@ def test_local_file_kept_when_configured(db):
     assert snapshot.local_path == "cam3/keep.jpg"
 
     shutil.rmtree(settings.snapshot_dir / "cam3", ignore_errors=True)
+
+
+def test_schedule_mode_waits_for_the_next_cron_time_and_never_repeats_it(db):
+    from datetime import UTC, datetime, timedelta
+
+    from app.transfers.worker import TransferWorker
+
+    destination = Destination(
+        name="scheduled",
+        protocol="sftp",
+        host="h",
+        username="u",
+        base_dir="/x",
+        upload_mode="schedule",
+        upload_schedule="*/5 * * * *",
+    )
+    db.add(destination)
+    db.commit()
+    worker = TransferWorker(destination.id)
+    settings = get_settings()
+
+    wait, immediate, due = worker._interval(settings)
+    assert immediate is False and due is not None
+    assert due.minute % 5 == 0 and due.second == 0
+    assert 0 <= wait <= 300
+
+    # After the run at "due", the same time is never scheduled again, even if the
+    # clock still reads (almost) that time.
+    worker._last_due, worker._due = due, None
+    _, _, following = worker._interval(settings)
+    assert following == due + timedelta(minutes=5)
+
+    # A changed expression is picked up without a restart.
+    destination.upload_schedule = "0 3 * * *"
+    db.commit()
+    _, _, changed = worker._interval(settings)
+    assert changed is not None and changed != following
+    assert changed > datetime.now(UTC)

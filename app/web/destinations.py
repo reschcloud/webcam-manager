@@ -13,7 +13,7 @@ from ..db import get_db
 from ..imaging import make_placeholder
 from ..models import Camera, CameraDestination, Destination, Snapshot, Transfer
 from ..notify import load_config, split_list
-from ..timeslots import localize
+from ..timeslots import localize, parse_cron
 from ..transfers import queue
 from ..transfers.messaging import MESSAGE_PROTOCOLS, invalid_recipients
 from ..transfers.protocols import runtime_from_destination, test_remote
@@ -36,7 +36,7 @@ router = APIRouter()
 
 FILE_PROTOCOLS = {"ftps", "sftp", "scp"}
 PROTOCOLS = FILE_PROTOCOLS | MESSAGE_PROTOCOLS
-UPLOAD_MODES = {"immediate", "interval"}
+UPLOAD_MODES = {"immediate", "interval", "schedule"}
 
 
 def _default_port(protocol: str, ftps_mode: str) -> int:
@@ -66,6 +66,7 @@ def _form_new() -> dict:
         "recipients": "",
         "upload_mode": "immediate",
         "upload_interval_seconds": 300,
+        "upload_schedule": "",
         "max_batch_size": 50,
         "max_attempts": 10,
         "max_age_hours": 24,
@@ -100,6 +101,7 @@ def _form_from_destination(destination: Destination) -> dict:
         "recipients": destination.recipients or "",
         "upload_mode": destination.upload_mode,
         "upload_interval_seconds": destination.upload_interval_seconds,
+        "upload_schedule": destination.upload_schedule or "",
         "max_batch_size": destination.max_batch_size,
         "max_attempts": destination.max_attempts,
         "max_age_hours": destination.max_age_hours,
@@ -145,6 +147,7 @@ def _form_from_request(form, current: dict) -> dict:
         "upload_interval_seconds": form_minutes(
             form, "upload_interval_minutes", 300, "upload_interval_seconds"
         ),
+        "upload_schedule": " ".join(form_text(form, "upload_schedule").split()),
         "max_batch_size": form_int(form, "max_batch_size", int(current.get("max_batch_size", 50))),
         "max_attempts": form_int(form, "max_attempts", int(current.get("max_attempts", 10))),
         "max_age_hours": form_int(form, "max_age_hours", int(current.get("max_age_hours", 24))),
@@ -186,6 +189,15 @@ def _validate(db: Session, data: dict, destination_id: int | None) -> None:
             "Upload interval must be at least 0.17 minutes (10 seconds).",
             "upload_interval_minutes",
         )
+    if data["upload_mode"] == "schedule":
+        try:
+            parse_cron(data["upload_schedule"], get_settings().zone)
+        except ValueError as exc:
+            raise FieldError(
+                f"Schedule: {exc}. Use five fields: minute hour day month weekday, "
+                "e.g. 0 8,12,18 * * *.",
+                "upload_schedule",
+            ) from exc
     if not 1 <= data["max_batch_size"] <= 500:
         raise FieldError("Batch size must be between 1 and 500.", "max_batch_size")
     if not 1 <= data["max_attempts"] <= 100:
@@ -303,6 +315,7 @@ def _apply(destination: Destination, data: dict) -> None:
     destination.recipients = data["recipients"] if data["protocol"] in MESSAGE_PROTOCOLS else ""
     destination.upload_mode = data["upload_mode"]
     destination.upload_interval_seconds = data["upload_interval_seconds"]
+    destination.upload_schedule = data["upload_schedule"]
     destination.max_batch_size = data["max_batch_size"]
     destination.max_attempts = data["max_attempts"]
     destination.max_age_hours = data["max_age_hours"]

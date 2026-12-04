@@ -72,7 +72,7 @@ docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
 - Persistent upload queue with batching (one connection per destination per run),
   retries, backoff, expiry and supersede semantics for `latest` files.
 - Email and Telegram destinations that send the newest image of each camera as a
-  message, hourly or on any other interval.
+  message, hourly, on any other interval or on a cron schedule.
 - Camera outage detection with generated or custom fallback images placed under the
   expected remote filename, plus email/Telegram notifications on state transitions.
 - Upload destination monitoring, active hours, mute, recovery threshold and optional
@@ -142,12 +142,21 @@ protocols:
 - **SCP** – password or private key. Directories and atomic renames use SSH exec
   commands (`mkdir -p`, `mv`), so SCP-only servers work; disable *atomic upload* if
   the server has no shell and refuses temp files.
-
 - **Email** – sends each image as an attachment, one message per image.
 - **Telegram** – sends each image as a photo (as a document above 10 MB).
 
 The base directory is absolute. Each camera link renders a relative directory below it.
 "Test connection" writes, renames and deletes a test file in the base directory.
+
+Each destination chooses when it uploads:
+
+- **Right after capture** – a few seconds after each capture.
+- **On a fixed interval** – every N minutes.
+- **On a schedule (cron)** – at the times of a five-field crontab expression
+  (`minute hour day month weekday`) in `WCM_TZ`, e.g. `0 8,12,18 * * *` for 8:00, 12:00
+  and 18:00, or `*/15 6-20 * * 1-5` for every 15 minutes from 6 to 20 h on weekdays.
+  The destination page shows the next three times. Everything queued until then is
+  uploaded in one run; "Retry failed" still uploads at once.
 
 Email and Telegram destinations use the mail server and the bot configured for
 notifications under **Settings**, even when notifications themselves are switched off.
@@ -185,7 +194,11 @@ the destination page only after verifying a legitimate key change.
   - `once` – on the offline transition, upload only the latest filename
   - `every_slot` – for every missed slot, upload the fallback under the archive and
     latest filenames the real image would have used
-- Fallback images can be generated placeholders or an uploaded image per camera.
+- The placeholder image is set once under **Settings → Placeholder image**: your own
+  image, or (without one) a generated "No signal" image with camera name and time. A
+  camera can use its own image instead (camera page → *Advanced*). Both places show a
+  preview of the image that would be uploaded, and of a newly chosen file before
+  saving.
 - Template placeholders: `{camera}`, `{camera_slug}`, `{variant}`, `{variant_slug}`,
   `{destination}`, `{destination_slug}`, `{timestamp}` (local, supports format specs),
   `{utc}`, `{date}`, `{time}`, `{ext}`.

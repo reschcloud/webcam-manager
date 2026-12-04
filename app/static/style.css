@@ -529,6 +529,8 @@ tbody tr:last-child td { border-bottom: 0; }
   background: var(--surface-2);
 }
 
+.mono-input { font-family: var(--mono); }
+
 .row-menu { position: relative; z-index: 1; display: inline-block; }
 /* Each menu is its own stacking context; lift the open one above later rows. */
 .row-menu[open] { z-index: 30; }
@@ -653,6 +655,7 @@ tbody tr:last-child td { border-bottom: 0; }
 .preview-row { display: flex; gap: 16px; align-items: flex-start; flex-wrap: wrap; }
 .preview-row img { display: block; width: min(100%, 360px); height: auto; border-radius: var(--radius-s); }
 .preview-row .stack { flex: 1; min-width: 200px; }
+.preview-row img[data-unsaved] { outline: 2px dashed var(--accent); outline-offset: 3px; }
 
 .variant-card > summary {
   display: flex;

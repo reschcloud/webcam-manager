@@ -838,12 +838,37 @@
   function syncUploadMode() {
     var mode = document.getElementById("dest_upload_mode");
     var wrap = document.getElementById("dest-interval-wrap");
+    var schedule = document.getElementById("dest-schedule-wrap");
     if (!mode || !wrap) return;
     function sync() {
       wrap.hidden = mode.value !== "interval";
+      if (schedule) schedule.hidden = mode.value !== "schedule";
     }
     mode.addEventListener("change", sync);
     sync();
+  }
+
+  // Show a chosen image right away, before the form is saved.
+  function initFilePreviews() {
+    document.querySelectorAll("input[type=file][data-file-preview]").forEach(function (input) {
+      var image = document.getElementById(input.dataset.filePreview);
+      if (!image) return;
+      var original = image.src;
+      var objectUrl = null;
+      input.addEventListener("change", function () {
+        if (objectUrl) URL.revokeObjectURL(objectUrl);
+        objectUrl = null;
+        var file = input.files && input.files[0];
+        if (file && /^image\//.test(file.type)) {
+          objectUrl = URL.createObjectURL(file);
+          image.src = objectUrl;
+          image.dataset.unsaved = "1";
+        } else {
+          image.src = original;
+          delete image.dataset.unsaved;
+        }
+      });
+    });
   }
 
   // Disable the pressed button while a slow server action (save, test,
@@ -1105,6 +1130,7 @@
     syncDestinationAuth();
     syncLinkToggles();
     syncUploadMode();
+    initFilePreviews();
     liveVariantBadges();
     initAddVariant();
     initRowMenus();
