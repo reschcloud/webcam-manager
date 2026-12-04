@@ -335,7 +335,7 @@ def _record_success(
             settings, camera, slot, prepared.data, variant
         )
         try:
-            return _record_success_rows(
+            outcome = _record_success_rows(
                 db,
                 camera,
                 variant,
@@ -352,6 +352,11 @@ def _record_success(
             db.rollback()
             path.unlink(missing_ok=True)
             raise
+    try:
+        storage.save_preview_image(settings, camera_id, prepared.data)
+    except OSError:
+        log.warning("could not store preview image for camera %s", camera_id)
+    return outcome
 
 
 def _record_success_rows(

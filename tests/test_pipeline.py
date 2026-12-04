@@ -103,6 +103,8 @@ async def test_success_writes_snapshot_and_queue(db, monkeypatch):
     assert snapshots[0].local_path
     path = get_settings().snapshot_dir / snapshots[0].local_path
     assert path.exists()
+    preview = get_settings().preview_dir / f"{camera.id}.jpg"
+    assert preview.read_bytes() == path.read_bytes()
 
     transfers = db.query(Transfer).order_by(Transfer.kind).all()
     assert [(t.kind, t.status) for t in transfers] == [

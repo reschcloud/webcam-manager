@@ -80,10 +80,11 @@ def add_destination_stat(
 
 
 def latest_snapshot(db: Session, camera_id: int) -> Snapshot | None:
+    """Newest successful capture, whether or not its payload is still cached."""
     return db.scalars(
         select(Snapshot)
-        .where(Snapshot.camera_id == camera_id, Snapshot.local_path.is_not(None))
-        .order_by(Snapshot.slot_at.desc())
+        .where(Snapshot.camera_id == camera_id, Snapshot.status.in_(("ok", "stale")))
+        .order_by(Snapshot.captured_at.desc(), Snapshot.id.desc())
         .limit(1)
     ).first()
 

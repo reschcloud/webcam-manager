@@ -219,6 +219,29 @@ def test_camera_without_destination_can_be_created_and_previewed(client):
     assert "solo-cam" in listing.text
     assert f"/cameras/{camera_id}/latest.jpg" in listing.text
 
+    # A newer capture whose payload was removed after upload still wins: the
+    # preview copy is served instead of the older cached file.
+    with SessionLocal() as db:
+        db.add(
+            Snapshot(
+                camera_id=camera_id,
+                slot_at=datetime(2026, 1, 1, 13, 0),
+                status="ok",
+                local_path=None,
+            )
+        )
+        db.commit()
+        newest = (
+            db.query(Snapshot).filter_by(camera_id=camera_id).order_by(Snapshot.id.desc()).first()
+        )
+        assert newest is not None
+        newest_id = newest.id
+    preview_path = get_settings().preview_dir / f"{camera_id}.jpg"
+    preview_path.write_bytes(b"newest-jpeg")
+    assert client.get(f"/cameras/{camera_id}/latest.jpg").content == b"newest-jpeg"
+    for page_path in ("/", "/cameras", f"/cameras/{camera_id}/edit"):
+        assert f"/cameras/{camera_id}/latest.jpg?v={newest_id}" in client.get(page_path).text
+
 
 def test_camera_edit_can_clear_all_destinations(client):
     login(client)

@@ -87,6 +87,26 @@ def delete_fallback_image(settings: Settings, camera_id: int) -> None:
         pass
 
 
+def preview_path(settings: Settings, camera_id: int) -> Path:
+    return settings.preview_dir / f"{int(camera_id)}.jpg"
+
+
+def save_preview_image(settings: Settings, camera_id: int, data: bytes) -> None:
+    """Keep the newest image per camera for the GUI, independent of upload cleanup."""
+    path = preview_path(settings, camera_id)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f".{path.name}.{uuid.uuid4().hex}.part")
+    tmp.write_bytes(data)
+    os.replace(tmp, path)
+
+
+def delete_preview_image(settings: Settings, camera_id: int) -> None:
+    try:
+        preview_path(settings, camera_id).unlink()
+    except OSError:
+        pass
+
+
 def local_file_path(settings: Settings, relative: str | None) -> Path | None:
     if not relative:
         return None

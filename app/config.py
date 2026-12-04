@@ -90,6 +90,10 @@ class Settings(BaseSettings):
         return self.data_dir / "fallback"
 
     @property
+    def preview_dir(self) -> Path:
+        return self.data_dir / "preview"
+
+    @property
     def backup_dir(self) -> Path:
         return self.data_dir / "backups"
 
@@ -151,6 +155,7 @@ class Settings(BaseSettings):
             self.snapshot_dir,
             self.tmp_dir,
             self.fallback_dir,
+            self.preview_dir,
             self.backup_dir,
         ):
             path.mkdir(parents=True, exist_ok=True)

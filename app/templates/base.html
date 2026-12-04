@@ -13,8 +13,9 @@
 <a class="skip-link" href="#main">Skip to content</a>
 {% if user %}
 <header class="topbar">
-  <a class="brand" href="{{ root }}/" {% if path == '/' %}aria-current="page"{% endif %}>Webcam Manager</a>
+  <a class="brand" href="{{ root }}/">Webcam Manager</a>
   <nav aria-label="Main">
+    <a href="{{ root }}/" class="{{ 'active' if path == '/' else '' }}" {% if path == '/' %}aria-current="page"{% endif %}>Dashboard</a>
     {% for href, label in [('/cameras', 'Cameras'), ('/destinations', 'Destinations'), ('/events', 'Events'), ('/settings', 'Settings')] %}
       <a href="{{ root }}{{ href }}" class="{{ 'active' if path.startswith(href) else '' }}" {% if path.startswith(href) %}aria-current="page"{% endif %}>{{ label }}</a>
     {% endfor %}

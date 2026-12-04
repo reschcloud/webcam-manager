@@ -17,7 +17,7 @@ from ..config import get_settings
 from ..crypto import encrypt
 from ..db import get_db
 from ..imaging import PreparedImage, prepare_image
-from ..models import Camera, CameraDestination, CameraVariant, Destination
+from ..models import Camera, CameraDestination, CameraVariant, Destination, Snapshot
 from ..scheduler import (
     image_limit,
     reschedule_camera,
@@ -1204,6 +1204,7 @@ async def camera_delete(camera_id: int, request: Request, db: Session = Depends(
     for relative in paths:
         storage.delete_local_file(settings, relative)
     storage.delete_fallback_image(settings, camera.id)
+    storage.delete_preview_image(settings, camera.id)
     flash(request, f"Camera '{name}' deleted.", "warn")
     return redirect_to(request, "/cameras")
 
@@ -1341,7 +1342,16 @@ async def camera_latest(camera_id: int, db: Session = Depends(get_db)):
     snapshot = latest_snapshot(db, camera_id)
     if snapshot is None:
         raise HTTPException(404, "No snapshot available")
-    path = storage.local_file_path(settings, snapshot.local_path)
+    # The preview copy survives upload cleanup; older installs fall back to the payload.
+    path = storage.preview_path(settings, camera_id)
+    if not path.exists():
+        cached = db.scalars(
+            select(Snapshot.local_path)
+            .where(Snapshot.camera_id == camera_id, Snapshot.local_path.is_not(None))
+            .order_by(Snapshot.captured_at.desc(), Snapshot.id.desc())
+            .limit(1)
+        ).first()
+        path = storage.local_file_path(settings, cached)
     if path is None or not path.exists():
         raise HTTPException(404, "Snapshot file is unavailable")
     return FileResponse(path, media_type="image/jpeg")

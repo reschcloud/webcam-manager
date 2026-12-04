@@ -24,6 +24,10 @@ not be deleted.
 - Aggregate camera and destination statistics per hour in separate tables,
   upserted in the same short transaction as the raw snapshot/transfer result. The
   dashboard reads rollups only.
+- Every successful capture also overwrites `data/preview/<camera_id>.jpg`. The GUI
+  (dashboard, camera list, camera page) always shows the newest successful capture
+  from this copy, so previews stay current even when the payload is deleted after
+  upload. The copy is removed with the camera.
 
 ## Consequences
 
