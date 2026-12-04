@@ -5,6 +5,8 @@ HTTP(S) webcams on a schedule, keeps a local cache, uploads them to one or more
 servers over FTPS, SFTP or SCP, and monitors camera and upload availability.
 Everything is configured and monitored in a password-protected web GUI.
 
+![Webcam Manager dashboard with camera previews, status and recent events](docs/screenshots/dashboard.png)
+
 ## Quick start
 
 Requirements: Docker with Compose v2, `git`, `openssl`, `curl`.
