@@ -11,6 +11,10 @@
   </div>
   {% if camera %}
   <div class="head-actions">
+    {% if camera.url|web_url %}
+    <a class="btn" href="{{ camera.url|web_url }}" target="_blank" rel="noopener noreferrer"
+       title="Open the camera's web interface ({{ camera.url|host }})">Open camera</a>
+    {% endif %}
     <form method="post" action="{{ root }}/cameras/{{ camera.id }}/duplicate">
       <input type="hidden" name="_csrf" value="{{ csrf }}">
       <button class="btn" type="submit" title="Copies the saved settings as a new, disabled camera">Duplicate</button>

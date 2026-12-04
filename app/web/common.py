@@ -103,6 +103,26 @@ def _minutes(seconds: int | None) -> str:
     return f"{value:g}"
 
 
+def _web_url(url: str | None) -> str:
+    """The camera's web interface (scheme://host[:port]/), never userinfo, path or query.
+
+    The snapshot path or query can carry tokens, so only the origin is linked.
+    """
+    if not url:
+        return ""
+    parts = urlsplit(url)
+    host = parts.hostname or ""
+    if parts.scheme not in ("http", "https") or not host:
+        return ""
+    if ":" in host:
+        host = f"[{host}]"  # IPv6 literal
+    try:
+        port = parts.port
+    except ValueError:
+        port = None
+    return f"{parts.scheme}://{host}" + (f":{port}" if port else "") + "/"
+
+
 templates.env.filters["dt"] = _display_datetime
 templates.env.filters["bytes"] = human_bytes
 templates.env.filters["duration"] = _duration
@@ -110,6 +130,7 @@ templates.env.filters["minutes"] = _minutes
 templates.env.filters["dt_short"] = _short_datetime
 templates.env.filters["ago"] = _ago
 templates.env.filters["host"] = _host
+templates.env.filters["web_url"] = _web_url
 templates.env.filters["every"] = _every
 templates.env.globals["app_version"] = __version__
 

@@ -45,6 +45,9 @@
         <td class="col-optional nowrap"><time title="{{ camera.last_success_at|dt }}">{{ camera.last_success_at|ago }}</time></td>
         <td class="col-menu">
           {% call row_menu(camera.name) %}
+            {% if camera.url|web_url %}
+            <a href="{{ camera.url|web_url }}" target="_blank" rel="noopener noreferrer">Open camera</a>
+            {% endif %}
             <form method="post" action="{{ root }}/cameras/{{ camera.id }}/test">
               <input type="hidden" name="_csrf" value="{{ csrf }}">
               <input type="hidden" name="next" value="/cameras/{{ camera.id }}/edit">

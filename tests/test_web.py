@@ -217,6 +217,8 @@ def test_camera_without_destination_can_be_created_and_previewed(client):
 
     listing = client.get("/cameras")
     assert "solo-cam" in listing.text
+    assert 'href="http://127.0.0.1:9/" target="_blank" rel="noopener noreferrer"' in listing.text
+    assert 'href="http://127.0.0.1:9/"' in client.get(f"/cameras/{camera_id}/edit").text
     assert f"/cameras/{camera_id}/latest.jpg" in listing.text
 
     # A newer capture whose payload was removed after upload still wins: the
@@ -818,3 +820,13 @@ def test_camera_page_offers_duplicate_for_camera_and_sets(client):
         original = db.query(Camera).filter_by(name="copyable-cam").one()
         assert [v.url for v in clone.variants] == [v.url for v in original.variants]
         assert response.headers["location"].endswith(f"/cameras/{clone.id}/edit")
+
+
+def test_camera_web_url_links_only_the_origin():
+    from app.web.common import _web_url
+
+    assert _web_url("http://user:pw@cam.local:8080/snap.jpg?token=x") == "http://cam.local:8080/"
+    assert _web_url("https://cam.local/cgi-bin/api.cgi?password=x") == "https://cam.local/"
+    assert _web_url("http://[fe80::1]:81/snap.jpg") == "http://[fe80::1]:81/"
+    assert _web_url("rtsp://cam.local/stream") == ""
+    assert _web_url("") == ""

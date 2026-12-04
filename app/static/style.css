@@ -530,6 +530,8 @@ tbody tr:last-child td { border-bottom: 0; }
 }
 
 .row-menu { position: relative; z-index: 1; display: inline-block; }
+/* Each menu is its own stacking context; lift the open one above later rows. */
+.row-menu[open] { z-index: 30; }
 .row-menu > summary { list-style: none; }
 .row-menu > summary::-webkit-details-marker { display: none; }
 .icon-btn {
@@ -559,13 +561,22 @@ tbody tr:last-child td { border-bottom: 0; }
   box-shadow: var(--shadow);
 }
 .row-menu-panel form { display: block; }
-.row-menu-panel button {
+.row-menu-panel button,
+.row-menu-panel a {
   width: 100%;
   min-height: 36px;
   justify-content: flex-start;
   font-weight: 400;
 }
-.row-menu-panel button:hover { background: var(--surface-2); }
+.row-menu-panel a {
+  display: flex;
+  align-items: center;
+  padding: 0 14px;
+  border-radius: var(--radius-s);
+  color: var(--text);
+}
+.row-menu-panel button:hover,
+.row-menu-panel a:hover { background: var(--surface-2); color: var(--text); }
 .row-menu-panel button.danger { color: var(--error-text); }
 .row-menu-panel button.danger:hover { background: var(--error-soft); }
 
