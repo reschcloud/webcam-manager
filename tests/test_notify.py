@@ -68,3 +68,21 @@ def test_ssl_uses_verified_context(monkeypatch):
     instance = FakeSMTP.instances[0]
     assert instance.context is not None
     assert instance.context.verify_mode.name == "CERT_REQUIRED"
+
+
+async def test_settings_tests_work_with_notifications_switched_off(db, monkeypatch):
+    from app import appsettings, notify
+
+    appsettings.set_setting(db, "smtp_enabled", "false")
+    appsettings.set_setting(db, "telegram_enabled", "false")
+    db.commit()
+    sent: list[str] = []
+    monkeypatch.setattr(notify, "send_email", lambda config, subject, body: sent.append("email"))
+    monkeypatch.setattr(
+        notify, "send_telegram", lambda config, subject, body: sent.append("telegram")
+    )
+
+    await notify.send_test_email()
+    await notify.send_test_telegram()
+
+    assert sent == ["email", "telegram"]

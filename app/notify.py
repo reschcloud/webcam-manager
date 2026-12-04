@@ -362,10 +362,9 @@ def _settings() -> Settings:
 
 
 async def send_test_email() -> None:
+    # Tests the server even when notifications are off: email destinations use it too.
     with SessionLocal() as db:
         config = load_config(db, _settings())
-    if not config.smtp_enabled:
-        raise ValueError("SMTP notifications are disabled")
     await asyncio.to_thread(
         _with_retries,
         lambda: send_email(
@@ -377,10 +376,9 @@ async def send_test_email() -> None:
 
 
 async def send_test_telegram() -> None:
+    # Tests the bot even when notifications are off: Telegram destinations use it too.
     with SessionLocal() as db:
         config = load_config(db, _settings())
-    if not config.telegram_enabled:
-        raise ValueError("Telegram notifications are disabled")
     await asyncio.to_thread(
         _with_retries,
         lambda: send_telegram(
