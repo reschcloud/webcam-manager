@@ -135,6 +135,35 @@ def expire_due(db: Session, destination: Destination, now) -> int:
     return count
 
 
+def expire_disabled(db: Session, now) -> int:
+    """Give up queued work of disabled destinations once it is older than their max age.
+
+    Workers only run for enabled destinations, so without this their backlog would
+    stay pending forever and keep its snapshots and payload files from cleanup.
+    """
+    count = 0
+    destinations = db.scalars(
+        select(Destination).where(Destination.enabled.is_(False), Destination.max_age_hours > 0)
+    ).all()
+    for destination in destinations:
+        cutoff = now - timedelta(hours=destination.max_age_hours)
+        rows = db.query(Transfer).filter(
+            Transfer.destination_id == destination.id,
+            Transfer.status.in_(("pending", "in_progress")),
+            Transfer.age_anchor < cutoff,
+        )
+        count += rows.update(
+            {
+                Transfer.status: "expired",
+                Transfer.finished_at: now,
+                Transfer.claimed_at: None,
+                Transfer.error: "expired while the destination was disabled",
+            },
+            synchronize_session=False,
+        )
+    return count
+
+
 def claim_batch(db: Session, destination: Destination, now) -> list[int]:
     expire_due(db, destination, now)
     mark_superseded(db, destination.id)

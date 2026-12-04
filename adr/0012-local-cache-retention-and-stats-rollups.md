@@ -20,11 +20,15 @@ not be deleted.
   (configurable, `0` disables). Optional total cache quota evicts the oldest
   unreferenced snapshots.
 - Orphaned files older than one day and stale `.part` files older than one hour are
-  removed by the daily cleanup job.
+  removed by the daily cleanup job, in `data/preview/` and `data/fallback/` as well
+  (including images of deleted cameras).
+- Queued uploads of a disabled destination expire after its `max_age_hours`; workers
+  only run for enabled destinations, so they would otherwise pin their snapshots.
+- After cleanup the WAL is checkpointed and truncated (`journal_size_limit` 64 MB).
 - Aggregate camera and destination statistics per hour in separate tables,
   upserted in the same short transaction as the raw snapshot/transfer result. The
   dashboard reads rollups only.
-- Every successful capture also overwrites `data/preview/<camera_id>.jpg`. The GUI
+- Every capture of the first enabled parameter set overwrites `data/preview/<camera_id>.jpg`. The GUI
   (dashboard, camera list, camera page) always shows the newest successful capture
   from this copy, so previews stay current even when the payload is deleted after
   upload. The copy is removed with the camera.

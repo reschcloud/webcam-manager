@@ -33,6 +33,8 @@ TOGGLES = {
     "uploads_expired": "notify_uploads_expired",
     "disk_low": "notify_disk_low",
     "disk_recovery": "notify_disk_low",
+    "tls_expiring": "notify_tls_expiring",
+    "tls_renewed": "notify_tls_expiring",
 }
 
 
@@ -157,6 +159,8 @@ def _subject(event: Event) -> str:
         "uploads_expired": "Uploads given up",
         "disk_low": "Data disk almost full",
         "disk_recovery": "Data disk has free space again",
+        "tls_expiring": "TLS certificate expires soon",
+        "tls_renewed": "TLS certificate renewed",
         "notification_failed": "Notification delivery failed",
         "error": "Webcam Manager error",
     }

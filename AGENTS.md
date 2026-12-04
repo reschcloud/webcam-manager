@@ -130,5 +130,8 @@ docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
   After changing dependencies in `pyproject.toml`, regenerate it with
   `uv pip compile pyproject.toml --universal --python-version 3.12 --generate-hashes
   --exclude-newer <date two weeks ago> --no-header -o requirements.lock`.
+- **Long-running growth is bounded**: retention cleanup (daily 03:15) also expires
+  backlog of disabled destinations and removes preview/fallback leftovers; updates keep
+  `WCM_KEEP_RECOVERY_POINTS` recovery points and prune unused release images.
 - **ADRs** are the place for cross-cutting decisions; update the relevant ADR or add a
   new one instead of only changing code.

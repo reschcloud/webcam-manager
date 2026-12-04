@@ -168,6 +168,13 @@ def cleanup(settings: Settings, db: Session, chunk_size: int = CLEANUP_CHUNK) ->
     quota_mb = appsettings.get_int(db, "cache_quota_mb", 0)
     db.commit()
 
+    from .transfers.queue import expire_disabled
+
+    expired = expire_disabled(db, now)
+    db.commit()
+    if expired:
+        log.info("expired %s queued upload(s) of disabled destinations", expired)
+
     if snapshot_days > 0:
         cutoff = now - timedelta(days=snapshot_days)
 
@@ -281,12 +288,38 @@ def cleanup(settings: Settings, db: Session, chunk_size: int = CLEANUP_CHUNK) ->
                 removed_files += 1
 
     _remove_empty_dirs(settings.snapshot_dir)
+    removed_files += _cleanup_camera_images(settings, db, now)
 
     return {
         "files": removed_files,
         "snapshots": removed_rows,
         "events": removed_events,
     }
+
+
+def _cleanup_camera_images(settings: Settings, db: Session, now) -> int:
+    """Remove interrupted writes and images of cameras that no longer exist."""
+    camera_ids = {str(camera_id) for camera_id in db.scalars(select(Camera.id)).all()}
+    db.commit()
+    removed = 0
+    for directory in (settings.preview_dir, settings.fallback_dir):
+        if not directory.is_dir():
+            continue
+        for path in directory.iterdir():
+            if not path.is_file():
+                continue
+            try:
+                age = now - _naive_mtime(path)
+            except OSError:
+                continue
+            if age <= timedelta(hours=1):
+                continue
+            if path.name.endswith(".part") or (
+                path.suffix == ".jpg" and path.stem not in camera_ids
+            ):
+                path.unlink(missing_ok=True)
+                removed += 1
+    return removed
 
 
 def _remove_empty_dirs(root: Path) -> None:

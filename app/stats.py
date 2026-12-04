@@ -6,7 +6,7 @@ from datetime import datetime, timedelta
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from . import storage
+from . import storage, tlscheck
 from .config import Settings
 from .models import (
     Camera,
@@ -167,6 +167,18 @@ def dashboard(db: Session, settings: Settings) -> dict:
                 f"{human_bytes(disk['free'])} free",
                 "Lower the snapshot retention",
                 "/settings",
+            )
+        )
+    expiry = tlscheck.served_expiry()
+    if expiry is not None and tlscheck.expires_soon(now):
+        expired = expiry <= now
+        issues.append(
+            _issue(
+                "error" if expired else "warn",
+                "Certificate",
+                "TLS certificate expired" if expired else "TLS certificate expires soon",
+                f"Valid until {expiry:%Y-%m-%d}; renew it and restart the container",
+                "/",
             )
         )
     issues.sort(key=lambda item: 0 if item["tone"] == "error" else 1)

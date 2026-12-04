@@ -29,6 +29,8 @@ def _sqlite_pragmas(dbapi_connection, _connection_record) -> None:
     cursor.execute("PRAGMA journal_mode=WAL")
     cursor.execute("PRAGMA busy_timeout=30000")
     cursor.execute("PRAGMA synchronous=NORMAL")
+    # Shrink the WAL file back after checkpoints instead of keeping its peak size.
+    cursor.execute("PRAGMA journal_size_limit=67108864")
     cursor.close()
 
 
@@ -37,6 +39,13 @@ SessionLocal = sessionmaker(bind=engine, expire_on_commit=False, autoflush=False
 
 class Base(DeclarativeBase):
     pass
+
+
+def compact_wal() -> None:
+    """Fold the WAL into the database and truncate it (daily, after cleanup)."""
+    with engine.connect() as connection:
+        connection.exec_driver_sql("PRAGMA wal_checkpoint(TRUNCATE)")
+        connection.exec_driver_sql("PRAGMA optimize")
 
 
 def get_db() -> Iterator[Session]:

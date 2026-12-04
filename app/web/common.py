@@ -149,6 +149,8 @@ EVENT_LABELS = {
     "notification_failed": ("Notification failed", "warn"),
     "disk_low": ("Disk almost full", "error"),
     "disk_recovery": ("Disk space recovered", "ok"),
+    "tls_expiring": ("Certificate expires soon", "warn"),
+    "tls_renewed": ("Certificate renewed", "ok"),
     "error": ("Error", "error"),
 }
 

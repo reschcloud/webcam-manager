@@ -32,12 +32,11 @@ if [ "${WCM_TLS_MODE:-self-signed}" = "self-signed" ]; then
     if [ ! -s "$CRT" ] || [ ! -s "$KEY" ]; then
         echo "Generating self-signed certificate at $CRT"
         bash /app/scripts/gen-certs.sh "$(dirname "$CRT")" "${WCM_CERT_HOST:-localhost}" "$CRT" "$KEY"
-    elif ! openssl x509 -checkend 0 -noout -in "$CRT" >/dev/null 2>&1; then
-        echo "Self-signed certificate expired; regenerating $CRT"
+    elif ! openssl x509 -checkend 2592000 -noout -in "$CRT" >/dev/null 2>&1; then
+        # Renew 30 days ahead: the app warns from then on, and a restart is the fix.
+        echo "Self-signed certificate expires within 30 days; regenerating $CRT"
         rm -f -- "$CRT" "$KEY"
         FORCE=1 bash /app/scripts/gen-certs.sh "$(dirname "$CRT")" "${WCM_CERT_HOST:-localhost}" "$CRT" "$KEY"
-    elif ! openssl x509 -checkend 2592000 -noout -in "$CRT" >/dev/null 2>&1; then
-        echo "warning: the TLS certificate expires within 30 days: $CRT" >&2
     fi
     chown -h "$PUID:$PGID" "$CRT" "$KEY" 2>/dev/null || true
     chmod 600 "$KEY" 2>/dev/null || true

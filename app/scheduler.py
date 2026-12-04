@@ -10,10 +10,10 @@ from apscheduler.triggers.cron import CronTrigger
 from apscheduler.triggers.interval import IntervalTrigger
 from sqlalchemy import select
 
-from . import appsettings, storage
+from . import appsettings, storage, tlscheck
 from .camera import CameraRuntime, fetch_snapshot, runtime_from_camera
 from .config import Settings, get_settings
-from .db import SessionLocal
+from .db import SessionLocal, compact_wal
 from .imaging import prepare_image
 from .models import Camera, CameraVariant, Event, Snapshot
 from .notify import dispatch, retry_pending_notifications
@@ -569,6 +569,10 @@ def run_cleanup() -> None:
     settings = get_settings()
     with SessionLocal() as db:
         result = storage.cleanup(settings, db)
+    try:
+        compact_wal()
+    except Exception:
+        log.warning("could not checkpoint the SQLite WAL", exc_info=True)
     log.info(
         "cleanup removed %s snapshots, %s files, %s events",
         result["snapshots"],
@@ -621,6 +625,10 @@ async def run_disk_check() -> None:
     dispatch(await asyncio.to_thread(check_disk_space))
 
 
+async def run_tls_check() -> None:
+    dispatch(await asyncio.to_thread(tlscheck.check_tls_certificate, get_settings()))
+
+
 async def start_scheduler(settings: Settings) -> None:
     if not settings.scheduler_enabled:
         log.info("scheduler disabled by configuration")
@@ -652,6 +660,15 @@ async def start_scheduler(settings: Settings) -> None:
         max_instances=1,
         coalesce=True,
         next_run_time=datetime.now(UTC) + timedelta(seconds=30),
+    )
+    scheduler.add_job(
+        run_tls_check,
+        IntervalTrigger(hours=12),
+        id="tls-check",
+        replace_existing=True,
+        max_instances=1,
+        coalesce=True,
+        next_run_time=datetime.now(UTC) + timedelta(seconds=60),
     )
     log.info("scheduler started with %s camera(s)", len(cameras))
 

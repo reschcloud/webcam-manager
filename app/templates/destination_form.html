@@ -94,7 +94,7 @@
       <label class="check"><input type="checkbox" name="atomic_upload" {% if form.atomic_upload %}checked{% endif %}> Upload to a temporary file, then rename</label>
       <div class="grid two">
         <label>Attempts per file<input type="number" name="max_attempts" min="1" max="100" value="{{ form.max_attempts }}"><span class="field-help">Unreachable servers don't use up attempts.</span></label>
-        <label>Give up after (hours)<input type="number" name="max_age_hours" min="0" max="8760" value="{{ form.max_age_hours }}"><span class="field-help">0 = never.</span></label>
+        <label>Give up after (hours)<input type="number" name="max_age_hours" min="0" max="8760" value="{{ form.max_age_hours }}"><span class="field-help">0 = never. Unsent images are then kept until they are delivered, even if the server stays offline.</span></label>
       </div>
     </details>
   </section>

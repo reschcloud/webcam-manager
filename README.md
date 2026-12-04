@@ -215,7 +215,10 @@ run and delivers a batch. For a fixed `latest` filename, only the newest queued
 version is uploaded after an outage. Retries back off 30 s, 2 min, 10 min, 30 min, then
 hourly; transfers expire after the configured maximum age. Local files are kept while a
 transfer is pending and also when a transfer failed, so "re-queue failed transfers"
-can retry it; retention eventually removes them.
+can retry it; retention eventually removes them. Work queued for a destination that
+is then disabled expires after the destination's maximum age as well, so its files
+are not kept forever. With "Give up after" set to `0`, unsent files are kept until they
+are delivered.
 
 ### Notifications
 
@@ -229,8 +232,14 @@ test buttons to verify delivery.
 
 ## TLS and reverse proxy
 
-Self-signed HTTPS is the default. For production, terminate TLS at a reverse proxy and
-optionally bind the container to localhost:
+Self-signed HTTPS is the default. The container renews the self-signed certificate at
+startup once it expires within 30 days. Certificates are read only at startup, also in
+`custom` mode: after renewing a custom certificate, restart the container. Webcam
+Manager warns on the dashboard and by notification 30 days before the served
+certificate expires.
+
+For production, terminate TLS at a reverse proxy and optionally bind the container to
+localhost:
 
 ```dotenv
 # .env
@@ -329,8 +338,11 @@ Recovery points are written to `recovery/update-<timestamp>/` next to `.env` (mo
 `0700`), outside the container-writable `data/` volume, so a compromised container
 cannot plant a "backup" that a later rollback would execute on the host. Older
 recovery points under `data/backups/` are still accepted, but strictly validated and
-without restoring their `.env` copy. Remove old `recovery/` entries when they are no
-longer needed.
+without restoring their `.env` copy. After a successful update only the newest three
+recovery points are kept (`WCM_KEEP_RECOVERY_POINTS`); older and rolled-back ones are
+removed, together with release images that neither the running installation nor a
+remaining recovery point uses. Older recovery points under `data/backups/` are left
+alone; remove them by hand.
 
 ### Container images and local builds
 

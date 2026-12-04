@@ -37,6 +37,7 @@ FORCE=0
 SERVICE_STOPPED=0
 IMAGE_REPO="${WCM_IMAGE_REPO:-ghcr.io/reschcloud/webcam-manager}"
 LOCAL_IMAGE="webcam-manager:local"
+KEEP_RECOVERY="${WCM_KEEP_RECOVERY_POINTS:-3}"
 
 usage() {
     cat <<'EOF'
@@ -72,6 +73,9 @@ Environment:
   WCM_TZ               Proposed timezone for a new .env
   WCM_CERT_HOST        Certificate hostname for a new .env (default: localhost)
   WCM_PUBLISH_PORT     Port printed after install (default: 8443)
+  WCM_KEEP_RECOVERY_POINTS
+                       Recovery points kept after a successful update (default: 3);
+                       older ones and their images are removed
 
 Examples:
   ./scripts/install.sh                    # install, or update if already installed
@@ -122,6 +126,7 @@ while [ $# -gt 0 ]; do
 done
 
 [ $# -eq 0 ] || die "unexpected argument: $1 (try --help)"
+[[ "$KEEP_RECOVERY" =~ ^[1-9][0-9]*$ ]] || die "WCM_KEEP_RECOVERY_POINTS must be a positive number"
 
 command -v docker >/dev/null 2>&1 || die "docker is required"
 docker compose version >/dev/null 2>&1 || die "docker compose v2 is required"
@@ -556,6 +561,53 @@ run_rollback() {
     fi
 }
 
+# Every update archives all of data/ (database and payloads), so recovery points
+# must not pile up. Keep the newest few for --rollback; rolled-back ones are no
+# longer used by --rollback at all.
+prune_recovery_points() {
+    [ -d "$RECOVERY_DIR" ] && [ ! -L "$RECOVERY_DIR" ] || return 0
+    local dir points=() count i
+    while IFS= read -r dir; do
+        info "Removing rolled-back recovery point $dir"
+        rm -rf -- "$dir"
+    done < <(find "$RECOVERY_DIR" -maxdepth 1 -mindepth 1 -type d -name 'update-*.rolled-back')
+    while IFS= read -r dir; do
+        points+=("$dir")
+    done < <(find "$RECOVERY_DIR" -maxdepth 1 -mindepth 1 -type d -name 'update-*' \
+        ! -name '*.rolled-back' | sort)
+    count=${#points[@]}
+    for ((i = 0; i < count - KEEP_RECOVERY; i++)); do
+        info "Removing old recovery point ${points[i]}"
+        rm -rf -- "${points[i]}"
+    done
+}
+
+# Remove release images that neither the running installation nor a remaining
+# recovery point refers to. Images of other repositories are never touched.
+prune_old_images() {
+    local keep=() image dir ref wanted
+    keep+=("$(env_value WCM_IMAGE)")
+    if [ -d "$RECOVERY_DIR" ] && [ ! -L "$RECOVERY_DIR" ]; then
+        for dir in "$RECOVERY_DIR"/update-*; do
+            [ -d "$dir" ] || continue
+            case "$dir" in *.rolled-back) continue ;; esac
+            image="$(read_line "$dir/image.txt")"
+            [ -z "$image" ] || keep+=("$image")
+        done
+    fi
+    while IFS= read -r ref; do
+        case "$ref" in *"<none>"*) continue ;; esac
+        wanted=0
+        for image in "${keep[@]}"; do
+            [ "$ref" = "$image" ] && wanted=1 && break
+        done
+        [ "$wanted" -eq 1 ] && continue
+        if docker image rm "$ref" >/dev/null 2>&1; then
+            info "Removed old image $ref"
+        fi
+    done < <(docker image ls "$IMAGE_REPO" --format '{{.Repository}}:{{.Tag}}' 2>/dev/null || true)
+}
+
 run_update() {
     require_git
     command -v tar >/dev/null 2>&1 || die "tar is required for --update"
@@ -635,6 +687,8 @@ Refusing to downgrade; pass --ref to choose a version explicitly."
     if wait_healthy; then
         info "Update complete."
         info "Recovery point: $backup_dir"
+        prune_recovery_points
+        prune_old_images
     else
         echo
         echo "Update failed. Roll back with:" >&2

@@ -16,7 +16,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.sessions import SessionMiddleware
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from . import __version__, appsettings
+from . import __version__, appsettings, tlscheck
 from .config import get_settings
 from .crypto import session_secret
 from .db import SessionLocal, get_db, run_migrations
@@ -149,6 +149,7 @@ async def lifespan(app: FastAPI):
             )
         log.warning("%s (allowed by WCM_ALLOW_INSECURE_DEFAULTS)", message)
     settings.ensure_dirs()
+    tlscheck.remember_served_certificate(settings)
     run_migrations(settings)
     with SessionLocal() as db:
         appsettings.seed_defaults(db)

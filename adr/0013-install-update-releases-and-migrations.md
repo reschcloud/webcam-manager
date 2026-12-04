@@ -22,6 +22,10 @@ a failed update must not destroy configuration or queue state.
   verifies health.
 - `--rollback` restores the previous commit, database, payloads and `.env` from the
   latest update backup.
+- After a successful update only the newest `WCM_KEEP_RECOVERY_POINTS` (default 3)
+  recovery points are kept; rolled-back ones are removed. Release images of this
+  repository that neither `.env` nor a remaining recovery point names are removed.
+  Each recovery point holds all of `data/`, so unbounded growth would fill the disk.
 - `scripts/update.sh` is a deprecated compatibility wrapper for
   `scripts/install.sh --update`.
 - All operational scripts support `--help` and reject unknown options.

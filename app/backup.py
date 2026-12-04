@@ -59,8 +59,11 @@ def main() -> None:
     backup_sqlite(settings.db_path, target)
     print(target)
     if args.with_payloads:
-        count = backup_payloads(settings, target.parent / "payloads")
-        print(f"{count} payload file(s) copied to {target.parent / 'payloads'}")
+        # One payload directory per backup, so repeated runs do not pile up files
+        # in a shared directory that is never cleaned.
+        payload_dir = target.with_name(f"{target.stem}-payloads")
+        count = backup_payloads(settings, payload_dir)
+        print(f"{count} payload file(s) copied to {payload_dir}")
 
 
 if __name__ == "__main__":

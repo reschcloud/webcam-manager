@@ -30,6 +30,7 @@ TOGGLES = (
     "notify_fallback_failed",
     "notify_uploads_expired",
     "notify_disk_low",
+    "notify_tls_expiring",
 )
 TOGGLE_LABELS = {
     "notify_camera_offline": "Camera offline",
@@ -40,6 +41,7 @@ TOGGLE_LABELS = {
     "notify_fallback_failed": "Fallback upload failed",
     "notify_uploads_expired": "Uploads given up",
     "notify_disk_low": "Disk almost full",
+    "notify_tls_expiring": "Certificate expires soon",
 }
 
 
