@@ -19,7 +19,7 @@ from .models import Camera, CameraVariant, Event, Snapshot
 from .notify import dispatch, retry_pending_notifications
 from .stats import add_camera_stat
 from .timeslots import aligned_to_local_day, is_active, slot_for
-from .transfers.queue import enqueue_transfers
+from .transfers.queue import enqueue_transfers, is_primary_set
 from .transfers.worker import wake_destinations
 from .util import redact_text, utcnow
 
@@ -331,7 +331,7 @@ def _record_success(
         if variant is not None and variant.camera_id != camera.id:
             variant = None
         label = f"'{camera.name}'" + (f" [{variant.name}]" if variant else "")
-        updates_preview = _is_preview_set(camera, variant)
+        updates_preview = is_primary_set(camera, variant)
         relative, path = storage.write_local_snapshot(
             settings, camera, slot, prepared.data, variant
         )
@@ -359,14 +359,6 @@ def _record_success(
         except OSError:
             log.warning("could not store preview image for camera %s", camera_id)
     return outcome
-
-
-def _is_preview_set(camera: Camera, variant: CameraVariant | None) -> bool:
-    """Only the first enabled parameter set feeds the GUI preview (like "Capture now")."""
-    first = next((item for item in camera.variants if item.enabled), None)
-    if first is None:
-        return True
-    return variant is not None and variant.id == first.id
 
 
 def _record_success_rows(

@@ -117,8 +117,31 @@
       return ftpsMode && ftpsMode.value === "implicit" ? 990 : 21;
     }
 
+    var form = document.getElementById("destination_form");
+    var uploadMode = document.getElementById("dest_upload_mode");
+    var minutes = form ? form.querySelector("input[name=upload_interval_minutes]") : null;
+    if (uploadMode) {
+      uploadMode.addEventListener("change", function (event) {
+        if (event.isTrusted) uploadMode.dataset.touched = "1";
+      });
+    }
+
+    function isMessage() {
+      return protocol.value === "email" || protocol.value === "telegram";
+    }
+
     function sync() {
       if (ftpsWrap) ftpsWrap.hidden = protocol.value !== "ftps";
+      document.querySelectorAll("[data-recipients]").forEach(function (field) {
+        field.disabled = field.dataset.recipients !== protocol.value;
+      });
+      // A new email/Telegram destination sends hourly unless chosen otherwise,
+      // so a camera capturing every minute does not flood the inbox.
+      if (form && form.dataset.new && isMessage() && uploadMode && !uploadMode.dataset.touched) {
+        uploadMode.value = "interval";
+        if (minutes) minutes.value = "60";
+        uploadMode.dispatchEvent(new Event("change"));
+      }
       document.querySelectorAll("[data-only-protocol]").forEach(function (block) {
         var wanted = block.dataset.onlyProtocol.split(" ");
         block.hidden = wanted.indexOf(protocol.value) === -1;

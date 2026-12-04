@@ -53,6 +53,7 @@ docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
 - `app/transfers/queue.py` – persistent queue claim/backoff/supersede.
 - `app/transfers/worker.py` – one worker per destination, batching, state/notifications.
 - `app/transfers/protocols.py` – FTPS/SFTP/SCP clients, host-key policy, test upload.
+- `app/transfers/messaging.py` – email/Telegram destinations (images sent as messages).
 - `app/web/` + `app/templates/` – server-rendered GUI; `app/static/app.js` only.
 - `app/migrations/` – Alembic; schema changes require a new revision.
 
@@ -84,6 +85,10 @@ docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
 - **Filenames come from `slot_at`, not fetch completion.** Fallback images must use the
   same rendered remote names as the missing capture. `{variant}`/`{variant_slug}` are
   available in templates.
+- **Email/Telegram destinations** reuse the notification SMTP server and bot; they
+  store only `recipients` (empty = notification recipients) and never keep file-server
+  credentials. They get one `latest` transfer per camera (`remote_path` =
+  `camera-<id>`, first enabled set only, no fallback), so a run sends the newest image.
 - **`latest` transfers are superseded** by newer pending ones for the same remote path.
   Archive transfers are delivered in order. One connection per destination per batch.
 - **Local files are kept** while a transfer is pending and when a transfer is

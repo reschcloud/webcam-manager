@@ -54,13 +54,16 @@ class DestinationRuntime:
     max_attempts: int
     max_age_hours: int
     failure_threshold: int
+    recipients: str = ""
 
 
 def runtime_from_destination(destination, settings: Settings) -> DestinationRuntime:
     password = None
     private_key = None
     passphrase = None
-    if destination.auth_type == "password":
+    if destination.protocol in ("email", "telegram"):
+        pass  # server access comes from the notification settings
+    elif destination.auth_type == "password":
         password = decrypt(settings, destination.password_enc)
     else:
         private_key = decrypt(settings, destination.private_key_enc)
@@ -89,6 +92,7 @@ def runtime_from_destination(destination, settings: Settings) -> DestinationRunt
         max_attempts=int(destination.max_attempts),
         max_age_hours=int(destination.max_age_hours),
         failure_threshold=int(destination.failure_threshold),
+        recipients=destination.recipients or "",
     )
 
 
@@ -460,6 +464,10 @@ class ScpClient(RemoteClient):
 
 
 def open_remote_client(runtime: DestinationRuntime, timeout: int = 30) -> RemoteClient:
+    if runtime.protocol in ("email", "telegram"):
+        from .messaging import open_message_client
+
+        return open_message_client(runtime, get_settings(), timeout)
     if runtime.protocol == "ftps":
         return FtpsClient(runtime, timeout)
     if runtime.protocol == "sftp":
@@ -471,6 +479,17 @@ def open_remote_client(runtime: DestinationRuntime, timeout: int = 30) -> Remote
 
 def test_remote(runtime: DestinationRuntime, payload: bytes, timeout: int = 20) -> str | None:
     client = open_remote_client(runtime, timeout)
+    if runtime.protocol in ("email", "telegram"):
+        from .messaging import MessageClient
+
+        assert isinstance(client, MessageClient)
+        try:
+            client.send_image(
+                payload, f"Connection test from Webcam Manager ({runtime.name})", "test.jpg"
+            )
+            return None
+        finally:
+            client.close()
     remote_path = posixpath.join(
         runtime.base_dir.rstrip("/") or "/", f".wcm-test-{uuid.uuid4().hex}.jpg"
     )

@@ -16,8 +16,9 @@ from ..imaging import make_placeholder, read_fallback_image
 from ..models import Camera, Destination, Event, Snapshot, Transfer
 from ..stats import add_destination_stat
 from ..timeslots import localize
-from ..util import redact_text, utcnow
+from ..util import redact_text, slugify, utcnow
 from . import queue
+from .messaging import MessageClient
 from .protocols import (
     DestinationRuntime,
     PermanentUploadError,
@@ -196,11 +197,15 @@ class TransferWorker:
             started = time.perf_counter()
             try:
                 data = await asyncio.to_thread(_payload_for, item, settings, placeholders)
-                directory = posixpath.dirname(item.remote_path) or "/"
-                await asyncio.to_thread(client.ensure_dir, directory)
-                await asyncio.to_thread(
-                    client.upload, data, item.remote_path, runtime.atomic_upload
-                )
+                if isinstance(client, MessageClient):
+                    caption, filename = _message_label(item, settings)
+                    await asyncio.to_thread(client.send_image, data, caption, filename)
+                else:
+                    directory = posixpath.dirname(item.remote_path) or "/"
+                    await asyncio.to_thread(client.ensure_dir, directory)
+                    await asyncio.to_thread(
+                        client.upload, data, item.remote_path, runtime.atomic_upload
+                    )
                 results.append(
                     ItemResult(
                         transfer_id=item.transfer_id,
@@ -248,6 +253,13 @@ class TransferWorker:
         event_ids.extend(recorded)
         await asyncio.to_thread(_delete_uploaded_payloads, settings, snapshot_ids)
         return len(items)
+
+
+def _message_label(item: WorkItem, settings: Settings) -> tuple[str, str]:
+    """Caption and attachment name of an image sent by email or Telegram."""
+    local = localize(item.slot_at, settings.zone)
+    caption = f"{item.camera_name} · {local:%Y-%m-%d %H:%M}"
+    return caption, f"{slugify(item.camera_name)}_{local:%Y%m%d-%H%M%S}.jpg"
 
 
 async def _remove_leftovers(client, destination_id: int) -> None:

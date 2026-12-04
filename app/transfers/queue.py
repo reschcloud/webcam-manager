@@ -10,6 +10,7 @@ from .. import timeslots
 from ..config import Settings
 from ..models import Camera, Destination, Snapshot, Transfer
 from ..util import utcnow
+from .messaging import MESSAGE_PROTOCOLS
 from .protocols import PermanentUploadError
 
 log = logging.getLogger(__name__)
@@ -43,6 +44,22 @@ def _add(
     wake.add(destination.id)
 
 
+def is_primary_set(camera: Camera, variant) -> bool:
+    """The first enabled parameter set: it feeds the preview and message destinations.
+
+    "Capture now" captures the same set. A camera without enabled sets is its own set.
+    """
+    first = next((item for item in camera.variants if item.enabled), None)
+    if first is None:
+        return True
+    return variant is not None and variant.id == first.id
+
+
+def message_key(camera: Camera) -> str:
+    """Queue key of a message destination: one pending image per camera."""
+    return f"camera-{camera.id}"
+
+
 def enqueue_transfers(
     db: Session,
     camera: Camera,
@@ -59,6 +76,13 @@ def enqueue_transfers(
     for link in camera.destination_links:
         destination = link.destination
         if not link.enabled or not destination.enabled:
+            continue
+        if destination.protocol in MESSAGE_PROTOCOLS:
+            # Only the newest image of the first set is sent: queued as "latest",
+            # so a newer capture supersedes an unsent one. No fallback images;
+            # outages are reported by notifications.
+            if not fallback and is_primary_set(camera, variant):
+                _add(db, snapshot, destination, "latest", message_key(camera), wake)
             continue
         try:
             archive = timeslots.archive_path_for(

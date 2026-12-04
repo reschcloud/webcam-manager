@@ -123,6 +123,16 @@ def _web_url(url: str | None) -> str:
     return f"{parts.scheme}://{host}" + (f":{port}" if port else "") + "/"
 
 
+def _destination_summary(destination) -> str:
+    protocol = destination.protocol
+    if protocol in ("email", "telegram"):
+        label = "Email" if protocol == "email" else "Telegram"
+        target = destination.recipients or "notification recipients"
+        return f"{label} · {target}"
+    mode = f" {destination.ftps_mode}" if protocol == "ftps" else ""
+    return f"{protocol.upper()}{mode} · {destination.host}"
+
+
 templates.env.filters["dt"] = _display_datetime
 templates.env.filters["bytes"] = human_bytes
 templates.env.filters["duration"] = _duration
@@ -131,6 +141,7 @@ templates.env.filters["dt_short"] = _short_datetime
 templates.env.filters["ago"] = _ago
 templates.env.filters["host"] = _host
 templates.env.filters["web_url"] = _web_url
+templates.env.filters["destination_summary"] = _destination_summary
 templates.env.filters["every"] = _every
 templates.env.globals["app_version"] = __version__
 

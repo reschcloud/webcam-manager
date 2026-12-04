@@ -16,53 +16,64 @@
   <div class="flash warn">Last error: {{ destination.last_error }}</div>
 {% endif %}
 
-<form method="post" id="destination_form"
+<form method="post" id="destination_form" {% if not form.id %}data-new="1"{% endif %}
       {% if error_field %}data-error-field="{{ error_field }}"{% endif %}
       action="{{ root }}/destinations/{% if form.id %}{{ form.id }}/edit{% else %}new{% endif %}">
   <input type="hidden" name="_csrf" value="{{ csrf }}">
 
   <section class="card" aria-labelledby="server_heading">
     <div class="section-head">
-      <h2 id="server_heading">Server</h2>
+      <h2 id="server_heading">Destination</h2>
       <label class="check"><input type="checkbox" class="switch" role="switch" name="enabled" {% if form.enabled %}checked{% endif %}> Enabled</label>
     </div>
     <div class="grid two">
       <label>Name<input name="name" value="{{ form.name }}" required maxlength="120" {% if not destination and not error %}autofocus{% endif %}></label>
-      <label>Remote folder<input name="base_dir" value="{{ form.base_dir }}" required placeholder="e.g. /webcams"></label>
-    </div>
-    <div class="grid three">
-      <label>Protocol
+      <label>Type
         <select name="protocol" id="dest_protocol">
-          {% for value in ['ftps','sftp','scp'] %}
-            <option value="{{ value }}" {% if form.protocol == value %}selected{% endif %}>{{ value|upper }}</option>
+          {% for value, label in [('ftps','FTPS'),('sftp','SFTP'),('scp','SCP'),('email','Email'),('telegram','Telegram')] %}
+            <option value="{{ value }}" {% if form.protocol == value %}selected{% endif %}>{{ label }}</option>
           {% endfor %}
         </select>
       </label>
-      <label>Port<input type="number" name="port" id="dest_port" min="1" max="65535" value="{{ form.port }}" required></label>
-      <label id="dest-ftps-mode-wrap">Encryption
-        <select name="ftps_mode" id="dest_ftps_mode">
-          <option value="explicit" {% if form.ftps_mode == 'explicit' %}selected{% endif %}>Explicit TLS</option>
-          <option value="implicit" {% if form.ftps_mode == 'implicit' %}selected{% endif %}>Implicit TLS</option>
-        </select>
-      </label>
     </div>
-    <div class="grid two">
-      <label>Host<input name="host" value="{{ form.host }}" required></label>
-      <label>Username<input name="username" value="{{ form.username }}" autocomplete="off"></label>
-      <label data-only-protocol="sftp scp">Authentication
-        <select name="auth_type" id="dest_auth_type">
-          <option value="password" {% if form.auth_type == 'password' %}selected{% endif %}>Password</option>
-          <option value="key" {% if form.auth_type == 'key' %}selected{% endif %}>SSH key</option>
-        </select>
-      </label>
-      <label id="dest-password">Password<input type="password" name="password" autocomplete="new-password">{% if form.has_password %}<span class="field-help">Saved. Leave empty to keep it.</span>{% endif %}</label>
+
+    <div class="stack" data-only-protocol="email telegram">
+      <label data-only-protocol="email">Recipients<textarea name="recipients" rows="2" spellcheck="false" placeholder="{{ message_defaults.email or 'name@example.com' }}" {% if form.protocol != 'email' %}disabled{% endif %} data-recipients="email">{{ form.recipients if form.protocol == 'email' else '' }}</textarea>
+        <span class="field-help">Email addresses, separated by commas. Empty = the recipients for notifications{% if message_defaults.email %} ({{ message_defaults.email }}){% endif %}.</span></label>
+      <label data-only-protocol="telegram">Chat IDs<textarea name="recipients" rows="2" spellcheck="false" placeholder="{{ message_defaults.telegram or '123456789' }}" {% if form.protocol != 'telegram' %}disabled{% endif %} data-recipients="telegram">{{ form.recipients if form.protocol == 'telegram' else '' }}</textarea>
+        <span class="field-help">Separated by commas. Empty = the chat IDs for notifications{% if message_defaults.telegram %} ({{ message_defaults.telegram }}){% endif %}.</span></label>
+      <p class="field-help">Sends the newest image of each camera as a message. The mail server and the Telegram bot are set up under <a href="{{ root }}/settings">Settings</a>{% if form.protocol == 'email' and not message_defaults.smtp_ready or form.protocol == 'telegram' and not message_defaults.telegram_ready %} – <span class="error-text">not configured yet</span>{% endif %}.</p>
     </div>
-    <div id="dest-key" class="grid two">
-      <label class="full">Private key<textarea name="private_key" rows="5" spellcheck="false"></textarea><span class="field-help">{% if form.has_private_key %}Saved. Leave empty to keep it.{% else %}OpenSSH format.{% endif %}</span></label>
-      <label>Passphrase (optional)<input type="password" name="key_passphrase" autocomplete="new-password"></label>
+
+    <div class="stack" data-only-protocol="ftps sftp scp">
+      <div class="grid three">
+        <label>Host<input name="host" value="{{ form.host }}"></label>
+        <label>Port<input type="number" name="port" id="dest_port" min="1" max="65535" value="{{ form.port }}"></label>
+        <label id="dest-ftps-mode-wrap">Encryption
+          <select name="ftps_mode" id="dest_ftps_mode">
+            <option value="explicit" {% if form.ftps_mode == 'explicit' %}selected{% endif %}>Explicit TLS</option>
+            <option value="implicit" {% if form.ftps_mode == 'implicit' %}selected{% endif %}>Implicit TLS</option>
+          </select>
+        </label>
+      </div>
+      <div class="grid two">
+        <label>Remote folder<input name="base_dir" value="{{ form.base_dir }}" placeholder="e.g. /webcams"></label>
+        <label>Username<input name="username" value="{{ form.username }}" autocomplete="off"></label>
+        <label data-only-protocol="sftp scp">Authentication
+          <select name="auth_type" id="dest_auth_type">
+            <option value="password" {% if form.auth_type == 'password' %}selected{% endif %}>Password</option>
+            <option value="key" {% if form.auth_type == 'key' %}selected{% endif %}>SSH key</option>
+          </select>
+        </label>
+        <label id="dest-password">Password<input type="password" name="password" autocomplete="new-password">{% if form.has_password %}<span class="field-help">Saved. Leave empty to keep it.</span>{% endif %}</label>
+      </div>
+      <div id="dest-key" class="grid two">
+        <label class="full">Private key<textarea name="private_key" rows="5" spellcheck="false"></textarea><span class="field-help">{% if form.has_private_key %}Saved. Leave empty to keep it.{% else %}OpenSSH format.{% endif %}</span></label>
+        <label>Passphrase (optional)<input type="password" name="key_passphrase" autocomplete="new-password"></label>
+      </div>
+      {% if form.has_password %}<label class="check"><input type="checkbox" name="clear_password"> Remove saved password</label>{% endif %}
+      {% if form.has_private_key %}<label class="check"><input type="checkbox" name="clear_key"> Remove saved key</label>{% endif %}
     </div>
-    {% if form.has_password %}<label class="check"><input type="checkbox" name="clear_password"> Remove saved password</label>{% endif %}
-    {% if form.has_private_key %}<label class="check"><input type="checkbox" name="clear_key"> Remove saved key</label>{% endif %}
   </section>
 
   <section class="card" aria-labelledby="uploads_heading">
@@ -76,6 +87,7 @@
       </label>
       <label id="dest-interval-wrap">Every (minutes)<input type="number" name="upload_interval_minutes" min="0.17" step="any" value="{{ form.upload_interval_seconds|minutes }}"></label>
     </div>
+    <p class="field-help" data-only-protocol="email telegram">Each run sends only the newest image of each camera; older unsent images are skipped. "Right after capture" sends every image.</p>
     <details class="advanced" {% if error_field in ['max_attempts', 'max_age_hours'] %}open{% endif %}>
       <summary>Advanced</summary>
       <label class="check" data-only-protocol="ftps"><input type="checkbox" name="verify_tls" {% if form.verify_tls %}checked{% endif %}>
@@ -91,7 +103,7 @@
         </p>
         {% endif %}
       </div>
-      <label class="check"><input type="checkbox" name="atomic_upload" {% if form.atomic_upload %}checked{% endif %}> Upload to a temporary file, then rename</label>
+      <label class="check" data-only-protocol="ftps sftp scp"><input type="checkbox" name="atomic_upload" {% if form.atomic_upload %}checked{% endif %}> Upload to a temporary file, then rename</label>
       <div class="grid two">
         <label>Attempts per file<input type="number" name="max_attempts" min="1" max="100" value="{{ form.max_attempts }}"><span class="field-help">Unreachable servers don't use up attempts.</span></label>
         <label>Give up after (hours)<input type="number" name="max_age_hours" min="0" max="8760" value="{{ form.max_age_hours }}"><span class="field-help">0 = never. Unsent images are then kept until they are delivered, even if the server stays offline.</span></label>

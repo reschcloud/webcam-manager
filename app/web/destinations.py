@@ -12,8 +12,10 @@ from ..crypto import encrypt
 from ..db import get_db
 from ..imaging import make_placeholder
 from ..models import Camera, CameraDestination, Destination, Snapshot, Transfer
+from ..notify import load_config, split_list
 from ..timeslots import localize
 from ..transfers import queue
+from ..transfers.messaging import MESSAGE_PROTOCOLS, invalid_recipients
 from ..transfers.protocols import runtime_from_destination, test_remote
 from ..transfers.worker import sync_destination, wake_destinations
 from ..util import utcnow
@@ -32,7 +34,8 @@ from .common import (
 
 router = APIRouter()
 
-PROTOCOLS = {"ftps", "sftp", "scp"}
+FILE_PROTOCOLS = {"ftps", "sftp", "scp"}
+PROTOCOLS = FILE_PROTOCOLS | MESSAGE_PROTOCOLS
 UPLOAD_MODES = {"immediate", "interval"}
 
 
@@ -60,6 +63,7 @@ def _form_new() -> dict:
         "verify_tls": True,
         "strict_host_key": True,
         "atomic_upload": True,
+        "recipients": "",
         "upload_mode": "immediate",
         "upload_interval_seconds": 300,
         "max_batch_size": 50,
@@ -93,6 +97,7 @@ def _form_from_destination(destination: Destination) -> dict:
         "verify_tls": destination.verify_tls,
         "strict_host_key": destination.strict_host_key,
         "atomic_upload": destination.atomic_upload,
+        "recipients": destination.recipients or "",
         "upload_mode": destination.upload_mode,
         "upload_interval_seconds": destination.upload_interval_seconds,
         "max_batch_size": destination.max_batch_size,
@@ -135,6 +140,7 @@ def _form_from_request(form, current: dict) -> dict:
         "verify_tls": form_bool(form, "verify_tls"),
         "strict_host_key": form_bool(form, "strict_host_key"),
         "atomic_upload": form_bool(form, "atomic_upload"),
+        "recipients": ", ".join(split_list(str(form.get("recipients", "")))),
         "upload_mode": form_text(form, "upload_mode", "immediate"),
         "upload_interval_seconds": form_minutes(
             form, "upload_interval_minutes", 300, "upload_interval_seconds"
@@ -169,6 +175,58 @@ def _validate(db: Session, data: dict, destination_id: int | None) -> None:
         raise FieldError("A destination with this name already exists.", "name")
     if data["protocol"] not in PROTOCOLS:
         raise FieldError("Unknown protocol.", "protocol")
+    if data["protocol"] in MESSAGE_PROTOCOLS:
+        _validate_message(db, data)
+    else:
+        _validate_file_server(db, data, destination_id)
+    if data["upload_mode"] not in UPLOAD_MODES:
+        raise FieldError("Unknown upload mode.", "upload_mode")
+    if data["upload_mode"] == "interval" and data["upload_interval_seconds"] < 10:
+        raise FieldError(
+            "Upload interval must be at least 0.17 minutes (10 seconds).",
+            "upload_interval_minutes",
+        )
+    if not 1 <= data["max_batch_size"] <= 500:
+        raise FieldError("Batch size must be between 1 and 500.", "max_batch_size")
+    if not 1 <= data["max_attempts"] <= 100:
+        raise FieldError("Attempts per file must be between 1 and 100.", "max_attempts")
+    if not 0 <= data["max_age_hours"] <= 8760:
+        raise FieldError("Give up after must be between 0 and 8760 hours.", "max_age_hours")
+    if not 1 <= data["failure_threshold"] <= 100:
+        raise FieldError("Failure threshold must be between 1 and 100.", "failure_threshold")
+
+
+def _message_defaults(db: Session) -> dict:
+    """What an email/Telegram destination falls back to (shown in the form)."""
+    config = load_config(db, get_settings())
+    return {
+        "email": ", ".join(config.smtp_to),
+        "telegram": ", ".join(config.telegram_chat_ids),
+        "smtp_ready": bool(config.smtp_host),
+        "telegram_ready": bool(config.telegram_token),
+    }
+
+
+def _validate_message(db: Session, data: dict) -> None:
+    recipients = split_list(data["recipients"])
+    bad = invalid_recipients(data["protocol"], recipients)
+    if bad:
+        what = "email address" if data["protocol"] == "email" else "chat ID"
+        raise FieldError(f"Not a valid {what}: {', '.join(bad[:3])}", "recipients")
+    defaults = _message_defaults(db)
+    if data["protocol"] == "email":
+        if not defaults["smtp_ready"]:
+            raise FieldError("Set up the mail server under Settings first.", "protocol")
+        if not recipients and not defaults["email"]:
+            raise FieldError("Enter at least one recipient.", "recipients")
+    else:
+        if not defaults["telegram_ready"]:
+            raise FieldError("Set up the Telegram bot under Settings first.", "protocol")
+        if not recipients and not defaults["telegram"]:
+            raise FieldError("Enter at least one chat ID.", "recipients")
+
+
+def _validate_file_server(db: Session, data: dict, destination_id: int | None) -> None:
     if data["protocol"] == "ftps" and data["ftps_mode"] not in {"explicit", "implicit"}:
         raise FieldError("Unknown FTPS mode.", "ftps_mode")
     if not data["host"]:
@@ -186,21 +244,6 @@ def _validate(db: Session, data: dict, destination_id: int | None) -> None:
         raise FieldError("Remote folder must start with /.", "base_dir")
     if ".." in data["base_dir"].replace("\\", "/").split("/"):
         raise FieldError("Remote folder must not contain '..'.", "base_dir")
-    if data["upload_mode"] not in UPLOAD_MODES:
-        raise FieldError("Unknown upload mode.", "upload_mode")
-    if data["upload_mode"] == "interval" and data["upload_interval_seconds"] < 10:
-        raise FieldError(
-            "Upload interval must be at least 0.17 minutes (10 seconds).",
-            "upload_interval_minutes",
-        )
-    if not 1 <= data["max_batch_size"] <= 500:
-        raise FieldError("Batch size must be between 1 and 500.", "max_batch_size")
-    if not 1 <= data["max_attempts"] <= 100:
-        raise FieldError("Attempts per file must be between 1 and 100.", "max_attempts")
-    if not 0 <= data["max_age_hours"] <= 8760:
-        raise FieldError("Give up after must be between 0 and 8760 hours.", "max_age_hours")
-    if not 1 <= data["failure_threshold"] <= 100:
-        raise FieldError("Failure threshold must be between 1 and 100.", "failure_threshold")
     _check_secret_target(db, data, destination_id)
 
 
@@ -257,6 +300,7 @@ def _apply(destination: Destination, data: dict) -> None:
     destination.verify_tls = data["verify_tls"]
     destination.strict_host_key = data["strict_host_key"]
     destination.atomic_upload = data["atomic_upload"]
+    destination.recipients = data["recipients"] if data["protocol"] in MESSAGE_PROTOCOLS else ""
     destination.upload_mode = data["upload_mode"]
     destination.upload_interval_seconds = data["upload_interval_seconds"]
     destination.max_batch_size = data["max_batch_size"]
@@ -265,6 +309,14 @@ def _apply(destination: Destination, data: dict) -> None:
     destination.failure_threshold = data["failure_threshold"]
     destination.enabled = data["enabled"]
 
+    if data["protocol"] in MESSAGE_PROTOCOLS:
+        # Message destinations use the notification settings; never keep file
+        # server credentials (or a pinned key) on them.
+        destination.password_enc = None
+        destination.private_key_enc = None
+        destination.key_passphrase_enc = None
+        destination.host_key_fingerprint = None
+        return
     if data["password"]:
         destination.password_enc = encrypt(settings, data["password"])
     elif data["clear_password"]:
@@ -310,6 +362,8 @@ async def _run_destination_test(destination: Destination, db: Session) -> str:
         )
         db.commit()
         db.refresh(destination)
+    if destination.protocol in MESSAGE_PROTOCOLS:
+        return f"Test image sent via '{destination.name}'."
     extra = f" Pinned host key: {fingerprint}." if fingerprint else ""
     return f"Connection to '{destination.name}' succeeded.{extra}"
 
@@ -357,8 +411,14 @@ def _camera_usage(db: Session) -> dict[int, list[str]]:
 
 
 @router.get("/destinations/new", response_class=HTMLResponse, name="destination_new")
-async def destination_new(request: Request):
-    return render(request, "destination_form.html", form=_form_new(), destination=None)
+async def destination_new(request: Request, db: Session = Depends(get_db)):
+    return render(
+        request,
+        "destination_form.html",
+        message_defaults=_message_defaults(db),
+        form=_form_new(),
+        destination=None,
+    )
 
 
 @router.post("/destinations/new", response_class=HTMLResponse, name="destination_create")
@@ -391,6 +451,7 @@ async def destination_create(request: Request, db: Session = Depends(get_db)):
         return render(
             request,
             "destination_form.html",
+            message_defaults=_message_defaults(db),
             form=data,
             destination=None,
             error=_error_text(exc, data),
@@ -409,6 +470,7 @@ async def destination_edit(destination_id: int, request: Request, db: Session = 
     return render(
         request,
         "destination_form.html",
+        message_defaults=_message_defaults(db),
         form=_form_from_destination(destination),
         destination=destination,
         transfers=_recent_transfers(db, destination.id),
@@ -447,6 +509,7 @@ async def destination_update(destination_id: int, request: Request, db: Session 
         return render(
             request,
             "destination_form.html",
+            message_defaults=_message_defaults(db),
             form=data,
             destination=destination,
             transfers=_recent_transfers(db, destination_id),

@@ -25,6 +25,7 @@ from ..scheduler import (
     unschedule_camera,
 )
 from ..stats import latest_snapshot
+from ..transfers.messaging import MESSAGE_PROTOCOLS
 from ..util import redact_text, utcnow
 from .common import (
     FieldError,
@@ -647,6 +648,8 @@ def _validate(
             destination = destinations.get(destination_id)
             if destination is None:
                 raise ValueError("Unknown destination in link list.")
+            if destination.protocol in MESSAGE_PROTOCOLS:
+                continue  # no files: the newest image is sent as a message
             if not item["archive_filename_template"] and not item["latest_filename"]:
                 raise FieldError(
                     f"'{destination.name}': choose what to upload – the latest image, "
@@ -733,7 +736,7 @@ def _link_previews(
         if not item["enabled"]:
             continue
         destination = destinations.get(destination_id)
-        if destination is None:
+        if destination is None or destination.protocol in MESSAGE_PROTOCOLS:
             continue
         rows: list[dict] = []
         for variant in enabled_variants:

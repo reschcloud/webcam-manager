@@ -830,3 +830,69 @@ def test_camera_web_url_links_only_the_origin():
     assert _web_url("http://[fe80::1]:81/snap.jpg") == "http://[fe80::1]:81/"
     assert _web_url("rtsp://cam.local/stream") == ""
     assert _web_url("") == ""
+
+
+def _destination_form(token: str, **overrides) -> dict:
+    data = {
+        "_csrf": token,
+        "name": "Mail",
+        "protocol": "email",
+        "recipients": "",
+        "enabled": "on",
+        "upload_mode": "interval",
+        "upload_interval_minutes": "60",
+        "max_attempts": "10",
+        "max_age_hours": "24",
+    }
+    data.update(overrides)
+    return data
+
+
+def test_email_destination_needs_smtp_and_no_server_fields(client):
+    from app import appsettings
+
+    login(client)
+    token = token_from(client.get("/destinations/new").text)
+    response = client.post("/destinations/new", data=_destination_form(token))
+    assert response.status_code == 400
+    assert "Set up the mail server under Settings first." in response.text
+
+    with SessionLocal() as db:
+        appsettings.set_setting(db, "smtp_host", "smtp.example.com")
+        appsettings.set_setting(db, "smtp_to", "ops@example.com")
+        db.commit()
+
+    bad = client.post(
+        "/destinations/new", data=_destination_form(token, recipients="not-an-address")
+    )
+    assert bad.status_code == 400
+    assert "Not a valid email address: not-an-address" in bad.text
+
+    ok = client.post(
+        "/destinations/new",
+        data=_destination_form(token, recipients="a@example.com; b@example.com"),
+        follow_redirects=False,
+    )
+    assert ok.status_code == 303
+    with SessionLocal() as db:
+        destination = db.query(Destination).filter_by(name="Mail").one()
+        assert destination.protocol == "email"
+        assert destination.recipients == "a@example.com, b@example.com"
+        assert destination.password_enc is None
+        destination_id = destination.id
+
+    listing = client.get("/destinations")
+    assert "Email · a@example.com, b@example.com" in listing.text
+    edit = client.get(f"/destinations/{destination_id}/edit")
+    assert edit.status_code == 200
+    assert 'data-recipients="email">a@example.com, b@example.com</textarea>' in edit.text
+
+    # A camera links to it without any file name settings.
+    response = create_camera(client, token, "mail-cam", **{f"link_{destination_id}_enabled": "on"})
+    assert response.status_code == 303
+    with SessionLocal() as db:
+        camera = db.query(Camera).filter_by(name="mail-cam").one()
+        assert [link.destination_id for link in camera.enabled_links] == [destination_id]
+        camera_id = camera.id
+    page = client.get(f"/cameras/{camera_id}/edit")
+    assert "Sends the newest image of this camera every 1 h" in page.text

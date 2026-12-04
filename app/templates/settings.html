@@ -11,6 +11,7 @@
       <h2 id="email_heading">Email</h2>
       <label class="check"><input type="checkbox" class="switch" role="switch" name="smtp_enabled" {% if values.smtp_enabled == 'true' %}checked{% endif %}> Send email</label>
     </div>
+    <p class="field-help">For notifications. Email destinations send images through this server as well, even when the switch is off.</p>
     <div class="grid three">
       <label>SMTP server<input name="smtp_host" value="{{ values.smtp_host }}"></label>
       <label>Port<input type="number" name="smtp_port" min="1" max="65535" value="{{ values.smtp_port or 587 }}"></label>
@@ -37,6 +38,7 @@
       <h2 id="telegram_heading">Telegram</h2>
       <label class="check"><input type="checkbox" class="switch" role="switch" name="telegram_enabled" {% if values.telegram_enabled == 'true' %}checked{% endif %}> Send messages</label>
     </div>
+    <p class="field-help">For notifications. Telegram destinations send images through this bot as well, even when the switch is off.</p>
     <div class="grid two">
       <label>Bot token<input type="password" name="telegram_bot_token" autocomplete="off"><span class="field-help">{% if values.has_telegram_token %}Saved. Leave empty to keep it.{% else %}From @BotFather.{% endif %}</span></label>
       <label>Chat IDs<input name="telegram_chat_ids" value="{{ values.telegram_chat_ids }}"><span class="field-help">Separate multiple IDs with commas.</span></label>

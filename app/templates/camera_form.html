@@ -231,8 +231,13 @@
           <input type="checkbox" name="link_{{ destination.id }}_enabled"
                  data-link-toggle="link-fields-{{ destination.id }}"
                  {% if link.enabled %}checked{% endif %}>
-          <span>{{ destination.name }}<span class="link-meta">{{ destination.protocol|upper }} · {{ destination.host }}</span></span>
+          <span>{{ destination.name }}<span class="link-meta">{{ destination|destination_summary }}</span></span>
         </label>
+        {% if destination.protocol in ['email', 'telegram'] %}
+        <div id="link-fields-{{ destination.id }}" class="link-fields">
+          <p class="field-help">Sends the newest image of {% if form.variants|selectattr('enabled')|list|length > 1 %}the first image set{% else %}this camera{% endif %}{% if destination.upload_mode == 'interval' %} every {{ destination.upload_interval_seconds|every }}{% else %} after every capture{% endif %}.</p>
+        </div>
+        {% else %}
         <div id="link-fields-{{ destination.id }}" class="link-fields">
           {% set rows = link_previews.get(destination.id, []) %}
           <input type="hidden" name="link_{{ destination.id }}_modes" value="1">
@@ -266,6 +271,7 @@
             </div>
           </div>
         </div>
+        {% endif %}
       </div>
     {% else %}
       <p class="muted">Not uploading – images stay on this server. <a href="{{ root }}/destinations/new">Add a destination</a></p>

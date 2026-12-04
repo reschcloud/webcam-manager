@@ -142,6 +142,9 @@ class Destination(Base):
     strict_host_key: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     host_key_fingerprint: Mapped[str | None] = mapped_column(String(200))
     atomic_upload: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    # Email addresses or Telegram chat IDs for message destinations; empty means
+    # the recipients configured for notifications.
+    recipients: Mapped[str] = mapped_column(Text, default="", server_default="", nullable=False)
 
     upload_mode: Mapped[str] = mapped_column(String(20), default="immediate", nullable=False)
     upload_interval_seconds: Mapped[int] = mapped_column(Integer, default=300, nullable=False)

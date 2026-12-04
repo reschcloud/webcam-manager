@@ -71,6 +71,8 @@ docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
   "latest" file (e.g. `current.jpg`) written atomically.
 - Persistent upload queue with batching (one connection per destination per run),
   retries, backoff, expiry and supersede semantics for `latest` files.
+- Email and Telegram destinations that send the newest image of each camera as a
+  message, hourly or on any other interval.
 - Camera outage detection with generated or custom fallback images placed under the
   expected remote filename, plus email/Telegram notifications on state transitions.
 - Upload destination monitoring, active hours, mute, recovery threshold and optional
@@ -141,8 +143,22 @@ protocols:
   commands (`mkdir -p`, `mv`), so SCP-only servers work; disable *atomic upload* if
   the server has no shell and refuses temp files.
 
+- **Email** – sends each image as an attachment, one message per image.
+- **Telegram** – sends each image as a photo (as a document above 10 MB).
+
 The base directory is absolute. Each camera link renders a relative directory below it.
 "Test connection" writes, renames and deletes a test file in the base directory.
+
+Email and Telegram destinations use the mail server and the bot configured for
+notifications under **Settings**, even when notifications themselves are switched off.
+Each destination only chooses its recipients (email addresses or chat IDs); left empty,
+the notification recipients are used. They send only the **newest image of each
+camera** per run: an image that is still unsent when a newer one arrives is skipped,
+and nothing is caught up after an outage. With *On a fixed interval* (the default for a
+new email/Telegram destination: every 60 minutes) that means one image per camera per
+interval; *Right after capture* sends every image. For cameras with several parameter
+sets, only the first enabled set is sent. Fallback images are not sent; outages are
+reported by notifications. "Save and test" sends a test image.
 
 SSH host keys are strict by default: if the server exists in the configured
 `known_hosts` (`WCM_KNOWN_HOSTS`), that key is enforced. A host that is not present is
@@ -384,7 +400,7 @@ app writes a consistent SQLite backup to `data/backups/pre-migration-*.sqlite3`.
 ### Network egress
 
 The container can reach any host configured as a camera or upload destination, plus
-SMTP/Telegram. In sensitive networks, restrict egress at the container/firewall level
+SMTP/Telegram (for notifications and email/Telegram destinations). In sensitive networks, restrict egress at the container/firewall level
 to the required camera, NAS/SSH and notification endpoints, and keep management or
 cloud metadata ranges out of reach. This limits the impact of a compromised admin
 session.

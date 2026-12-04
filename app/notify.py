@@ -53,7 +53,7 @@ class NotificationConfig:
     telegram_chat_ids: list[str]
 
 
-def _split(value: str | None) -> list[str]:
+def split_list(value: str | None) -> list[str]:
     if not value:
         return []
     return [
@@ -81,11 +81,11 @@ def load_config(db: Session, settings: Settings) -> NotificationConfig:
         smtp_user=appsettings.get_setting(db, "smtp_user") or "",
         smtp_password=smtp_password,
         smtp_from=appsettings.get_setting(db, "smtp_from") or "",
-        smtp_to=_split(appsettings.get_setting(db, "smtp_to")),
+        smtp_to=split_list(appsettings.get_setting(db, "smtp_to")),
         smtp_mode=appsettings.get_setting(db, "smtp_mode") or "starttls",
         telegram_enabled=appsettings.get_bool(db, "telegram_enabled"),
         telegram_token=telegram_token,
-        telegram_chat_ids=_split(appsettings.get_setting(db, "telegram_chat_ids")),
+        telegram_chat_ids=split_list(appsettings.get_setting(db, "telegram_chat_ids")),
     )
 
 
@@ -101,28 +101,42 @@ def _with_retries(func, attempts: int = 3):
     raise last_error  # type: ignore[misc]
 
 
-def send_email(config: NotificationConfig, subject: str, body: str) -> None:
-    if not config.smtp_host or not config.smtp_to:
-        raise ValueError("SMTP host and recipients are required")
-    sender = config.smtp_from or config.smtp_user
-    message = EmailMessage()
-    message["Subject"] = subject
-    message["From"] = sender
-    message["To"] = ", ".join(config.smtp_to)
-    message.set_content(body)
-
+def open_smtp(config: NotificationConfig, timeout: int = 20) -> smtplib.SMTP:
+    """Connected and logged-in SMTP session (shared by notifications and email destinations)."""
+    if not config.smtp_host:
+        raise ValueError("SMTP host is required")
     context = ssl.create_default_context()
     if config.smtp_mode == "ssl":
         server: smtplib.SMTP = smtplib.SMTP_SSL(
-            config.smtp_host, config.smtp_port, timeout=20, context=context
+            config.smtp_host, config.smtp_port, timeout=timeout, context=context
         )
     else:
-        server = smtplib.SMTP(config.smtp_host, config.smtp_port, timeout=20)
-    with server:
+        server = smtplib.SMTP(config.smtp_host, config.smtp_port, timeout=timeout)
+    try:
         if config.smtp_mode == "starttls":
             server.starttls(context=context)
         if config.smtp_user:
             server.login(config.smtp_user, config.smtp_password or "")
+    except BaseException:
+        server.close()
+        raise
+    return server
+
+
+def smtp_sender(config: NotificationConfig) -> str:
+    return config.smtp_from or config.smtp_user
+
+
+def send_email(config: NotificationConfig, subject: str, body: str) -> None:
+    if not config.smtp_host or not config.smtp_to:
+        raise ValueError("SMTP host and recipients are required")
+    message = EmailMessage()
+    message["Subject"] = subject
+    message["From"] = smtp_sender(config)
+    message["To"] = ", ".join(config.smtp_to)
+    message.set_content(body)
+
+    with open_smtp(config) as server:
         server.send_message(message)
 
 
