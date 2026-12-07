@@ -736,8 +736,8 @@ tbody tr:last-child td { border-bottom: 0; }
 /* Each destination type keeps its own colour (ADR 0015 exception). */
 .dest-icon.dest-ftps { color: #e9a23b; }
 .dest-icon.dest-sftp { color: #14a89a; }
-.dest-icon.dest-scp { color: #8b7cf6; }
-.dest-icon.dest-email { color: #e5534b; }
+.dest-icon.dest-scp { color: #8f9bb3; }
+.dest-icon.dest-email { color: #c75fd1; }
 .dest-icon.dest-telegram { color: #26a5e4; }
 .remote-preview {
   display: grid;

@@ -78,8 +78,8 @@ Reuse the visual tokens and rules from `microvms-acap`:
   value".
 - All outlined buttons have one height (`--control`); `.small` only narrows the
   padding. Chips (quick picks) stay pill-shaped toggles.
-- Destination type icons have their own color (FTPS amber, SFTP teal, SCP violet,
-  email red, Telegram blue). This is the only exception to "color only for status";
+- Destination type icons have their own color (FTPS amber, SFTP teal, SCP slate,
+  email magenta, Telegram blue). This is the only exception to "color only for status";
   the icon is always next to a text label.
 - On phones the top navigation scrolls sideways and keeps the current page visible;
   page-head actions take the full width.
