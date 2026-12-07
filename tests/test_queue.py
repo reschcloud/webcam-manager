@@ -7,6 +7,7 @@ from zoneinfo import ZoneInfo
 from app.crypto import encrypt_with_keys
 from app.models import Camera, CameraDestination, Destination, Snapshot, Transfer
 from app.transfers import queue
+from app.util import utcnow
 
 
 def settings():
@@ -17,7 +18,6 @@ def make_camera(db, **overrides):
     values = dict(
         name="cam",
         url="http://camera/snap.jpg",
-        local_filename_template="{camera_slug}/{timestamp:%Y%m%d-%H%M%S}.jpg",
         enabled=True,
     )
     values.update(overrides)
@@ -95,24 +95,24 @@ def test_enqueue_archive_and_latest(db):
     assert transfers[1].remote_path == "/srv/cams/cam/current.jpg"
 
 
-def test_enqueue_supersedes_unsent_message_image(db):
-    """Interval/schedule message destinations keep only one pending image per camera."""
+def test_message_destination_on_interval_queues_at_run_time(db):
+    """Captures queue nothing; each run queues the newest image once per camera."""
     camera = make_camera(db)
     dest = make_destination(db, protocol="telegram", upload_mode="schedule")
     make_link(db, camera, dest)
     first = make_snapshot(db, camera)
     queue.enqueue_transfers(db, camera, first, settings())
-    db.commit()
     second = make_snapshot(db, camera)
     queue.enqueue_transfers(db, camera, second, settings())
     db.commit()
+    assert db.query(Transfer).count() == 0
 
-    rows = db.query(Transfer).order_by(Transfer.id).all()
-    assert [(t.snapshot_id, t.status) for t in rows] == [
-        (first.id, "superseded"),
-        (second.id, "pending"),
-    ]
-    assert rows[0].finished_at is not None
+    assert queue.start_message_run(db, dest, utcnow()) == {camera.id}
+    db.commit()
+    rows = db.query(Transfer).all()
+    assert [(t.snapshot_id, t.kind, t.status) for t in rows] == [(second.id, "message", "pending")]
+    # The image is still pending: a second run does not queue it again.
+    assert queue.start_message_run(db, dest, utcnow()) == set()
 
 
 def test_enqueue_keeps_in_progress_latest(db):

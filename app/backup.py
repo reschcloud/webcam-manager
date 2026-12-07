@@ -12,7 +12,7 @@ from .db import SessionLocal, backup_sqlite
 
 
 def backup_payloads(settings, target_dir: Path) -> int:
-    """Copy every local snapshot referenced by the database into the backup."""
+    """Copy each local image that the database refers to into the backup."""
     from .models import Snapshot
     from .storage import local_file_path
 
@@ -59,8 +59,8 @@ def main() -> None:
     backup_sqlite(settings.db_path, target)
     print(target)
     if args.with_payloads:
-        # One payload directory per backup, so repeated runs do not pile up files
-        # in a shared directory that is never cleaned.
+        # Each backup has its own image folder. Thus, many backups do not fill a shared folder
+        # that nothing cleans.
         payload_dir = target.with_name(f"{target.stem}-payloads")
         count = backup_payloads(settings, payload_dir)
         print(f"{count} payload file(s) copied to {payload_dir}")

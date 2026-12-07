@@ -26,7 +26,7 @@
       {% set q = queue.get(destination.id, {'pending': 0, 'failed': 0}) %}
       <tr>
         <td class="col-main">
-          <a class="row-link" href="{{ root }}/destinations/{{ destination.id }}/edit">{{ destination.name }}</a>
+          <a class="row-link with-icon" href="{{ root }}/destinations/{{ destination.id }}/edit">{{ destination_icon(destination.protocol) }}{{ destination.name }}</a>
           <div class="meta">{{ destination|destination_summary }}</div>
         </td>
         <td class="col-status"><span class="badge {{ state.tone }}">{{ state.label|capitalize }}</span></td>
@@ -54,6 +54,6 @@
   </table>
 </div>
 {% else %}
-<p class="muted">No destinations. Images stay on this server until you <a href="{{ root }}/destinations/new">add one</a>.</p>
+<p class="muted">No destinations. The images stay on this server. <a href="{{ root }}/destinations/new">Add a destination</a></p>
 {% endif %}
 {% endblock %}

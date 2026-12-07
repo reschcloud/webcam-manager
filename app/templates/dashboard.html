@@ -6,9 +6,9 @@
 <section class="card getting-started" aria-labelledby="start_heading">
   <h1 id="start_heading">Getting started</h1>
   <ol>
-    <li><a href="{{ root }}/cameras/new">Add a camera</a> with its address and snapshot path.</li>
-    <li>Save it. The camera page shows the first image.</li>
-    <li>Optional: <a href="{{ root }}/destinations/new">add a destination</a> to send images to a server, email or Telegram.</li>
+    <li><a href="{{ root }}/cameras/new">Add a camera</a>. Type its address and the path of its image.</li>
+    <li>Save the camera. The camera page shows the first image.</li>
+    <li>Optional: <a href="{{ root }}/destinations/new">Add a destination</a>. A destination sends the images to a server, to email or to Telegram.</li>
   </ol>
 </section>
 {% else %}
@@ -45,7 +45,7 @@
         {% if row.latest %}
           <img class="cam-img" src="{{ root }}/cameras/{{ camera.id }}/latest.jpg?v={{ row.latest.id }}" alt="" loading="lazy">
         {% else %}
-          <div class="cam-img empty">No image yet</div>
+          <div class="cam-img empty">No image</div>
         {% endif %}
         <div class="cam-head">
           <span class="cam-name">{{ camera.name }}</span>

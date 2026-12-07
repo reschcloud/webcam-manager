@@ -18,7 +18,7 @@ def redact_log_text(value: str) -> str:
 
 
 class SensitiveDataFilter(logging.Filter):
-    """Redact URLs, query values and bot tokens from HTTP library log records."""
+    """Hide URLs, query values and bot tokens in the log records of the HTTP libraries."""
 
     def filter(self, record: logging.LogRecord) -> bool:
         try:
@@ -37,7 +37,7 @@ def configure_logging(level: str) -> None:
         level=getattr(logging, level.upper(), logging.INFO),
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
     )
-    # HTTPX logs full request URLs at INFO, including query tokens and the
+    # At INFO level, HTTPX logs the full request URLs. These contain query tokens and the
     # Telegram bot token in the path.
     for name in ("httpx", "httpcore"):
         logging.getLogger(name).setLevel(logging.WARNING)

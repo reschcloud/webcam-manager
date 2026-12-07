@@ -38,7 +38,6 @@ def make_camera(db, name="cam", **overrides):
         interval_seconds=60,
         timeout_seconds=5,
         failure_threshold=1,
-        local_filename_template="{camera_slug}/{timestamp:%Y%m%d-%H%M%S}.jpg",
     )
     values.update(overrides)
     camera = Camera(**values)
@@ -209,6 +208,7 @@ def test_connection_failure_refunds_attempts_until_max_age(db):
             remote_path=transfer.remote_path,
             local_path=None,
             camera_id=camera.id,
+            variant_id=None,
             camera_name=camera.name,
             slot_at=utcnow(),
             fallback_image=None,

@@ -98,7 +98,7 @@ async def fetch_snapshot(
     settings: Settings,
     transport: httpx.AsyncBaseTransport | None = None,
 ) -> FetchResult:
-    """Fetch one image; the timeout bounds the whole request, not each read."""
+    """Get one image. The timeout applies to the full request, not to each read."""
     started = time.perf_counter()
     limit = max(1, runtime.timeout_seconds)
     try:
@@ -107,7 +107,7 @@ async def fetch_snapshot(
     except TimeoutError:
         return FetchResult(
             False,
-            error=f"camera did not deliver an image within {limit}s",
+            error=f"the camera did not send an image in {limit} s",
             duration_ms=_elapsed(started),
         )
 
@@ -227,7 +227,7 @@ async def _fetch(
 
 
 def describe_fetch_error(exc: Exception) -> str:
-    """Readable error text for the UI and notifications."""
+    """Error text for the GUI and for notifications."""
     detail = str(exc).strip()
     if isinstance(exc, httpx.ConnectTimeout):
         message = "connection timed out (camera unreachable?)"

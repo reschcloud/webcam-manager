@@ -23,7 +23,6 @@ def make_camera(db, name="cam"):
         url="http://camera/snap.jpg",
         enabled=True,
         interval_seconds=10,
-        local_filename_template="{camera_slug}/{timestamp:%Y%m%d-%H%M%S}.jpg",
     )
     db.add(camera)
     db.flush()

@@ -102,7 +102,7 @@ def fingerprint_key(key: paramiko.PKey) -> str:
 
 
 class PinnedHostKeyPolicy(paramiko.MissingHostKeyPolicy):
-    """Trust on first use: accept and record a key, then require an exact match."""
+    """Trust on first use: accept and record a key. After that, accept only the same key."""
 
     def __init__(self, expected: str | None) -> None:
         self.expected = expected
@@ -121,7 +121,7 @@ class RemoteClient:
     fingerprint: str | None = None
 
     def __init__(self) -> None:
-        # Temporary files whose removal failed; the worker retries them later.
+        # Temporary files that the client could not remove. The worker tries again later.
         self.leftovers: list[str] = []
 
     def ensure_dir(self, path: str) -> None:
@@ -138,9 +138,9 @@ class RemoteClient:
 
 
 class _ReusingFTP_TLS(ftplib.FTP_TLS):
-    """FTP_TLS that reuses the control TLS session for data connections.
+    """FTP_TLS that uses the TLS session of the control connection again for data connections.
 
-    Many vsftpd/ProFTPD configurations require this (require_ssl_reuse=YES).
+    Many vsftpd and ProFTPD configurations need this (require_ssl_reuse=YES).
     """
 
     def ntransfercmd(self, cmd, rest=None):
@@ -155,7 +155,7 @@ class _ReusingFTP_TLS(ftplib.FTP_TLS):
 
 
 class _ImplicitFTP_TLS(_ReusingFTP_TLS):
-    """Implicit FTPS: TLS is established immediately after the TCP connect."""
+    """Implicit FTPS: TLS starts immediately after the TCP connection."""
 
     def connect(self, host="", port=0, timeout=-999, source_address=None):
         if host:
@@ -231,8 +231,8 @@ class FtpsClient(RemoteClient):
                 try:
                     self._ftp.rename(temp, filename)
                 except ftplib.error_perm as exc:
-                    # Never delete the existing target on a rename failure: a
-                    # second failure would remove the last good remote image.
+                    # Do not delete the existing file if the rename fails. A second failure
+                    # would remove the last good image on the server.
                     raise UploadError(
                         "FTPS server refused to replace the existing file; "
                         "use non-atomic upload for this destination"
@@ -280,7 +280,9 @@ def _known_host(client: paramiko.SSHClient, hostname: str, port: int) -> bool:
 def _install_host_key_policy(
     client: paramiko.SSHClient, runtime: DestinationRuntime
 ) -> PinnedHostKeyPolicy | None:
-    """Strict mode honors known_hosts, but still pins an unknown host on first use."""
+    """Strict mode uses known_hosts. It also keeps the key of an unknown host from the first
+    connection.
+    """
     if runtime.strict_host_key:
         known_hosts = get_settings().known_hosts
         if known_hosts and known_hosts.exists():
@@ -412,8 +414,8 @@ class ScpClient(RemoteClient):
         _stdin, stdout, stderr = self._ssh.exec_command(command, timeout=self._timeout)
         channel = stdout.channel
         channel.settimeout(self._timeout)
-        # recv_exit_status() waits without a timeout; a remote command hanging
-        # on a stuck filesystem would block the worker thread forever.
+        # recv_exit_status() waits without a timeout. A remote command that stops on a defective
+        # file system would block the worker thread.
         if not channel.status_event.wait(self._timeout):
             channel.close()
             raise UploadError(f"remote command timed out after {self._timeout}s")

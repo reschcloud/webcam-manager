@@ -70,7 +70,6 @@ def create_camera(client: TestClient, token: str, name: str, **extra) -> httpx.R
         "failure_threshold": "1",
         "recovery_threshold": "2",
         "stale_threshold": "0",
-        "local_filename_template": "{camera_slug}/{timestamp:%Y%m%d-%H%M%S}.jpg",
         "fallback_mode": "every_slot",
         "_csrf": token,
     }
@@ -147,7 +146,6 @@ def test_login_and_crud_flow(client):
             "failure_threshold": "1",
             "recovery_threshold": "2",
             "stale_threshold": "0",
-            "local_filename_template": "{camera_slug}/{timestamp:%Y%m%d-%H%M%S}.jpg",
             "fallback_mode": "every_slot",
             f"link_{destination_id}_enabled": "on",
             f"link_{destination_id}_remote": "{camera_slug}",
@@ -192,7 +190,7 @@ def test_camera_without_destination_can_be_created_and_previewed(client):
 
     edit = client.get(f"/cameras/{camera_id}/edit")
     assert edit.status_code == 200
-    assert "No destination – images stay on this server." in edit.text
+    assert "No destination. The images stay on this server." in edit.text
     assert 'id="variant_1_test"' in edit.text
     assert "Images" in edit.text
 
@@ -272,7 +270,6 @@ def test_camera_edit_can_clear_all_destinations(client):
             "failure_threshold": "1",
             "recovery_threshold": "2",
             "stale_threshold": "0",
-            "local_filename_template": "{camera_slug}/{timestamp:%Y%m%d-%H%M%S}.jpg",
             "fallback_mode": "every_slot",
             "_csrf": token,
         },
@@ -304,7 +301,7 @@ def test_invalid_numeric_form_returns_400(client):
         follow_redirects=False,
     )
     assert response.status_code == 400
-    assert b"Request timeout (seconds) must be a whole number." in response.content
+    assert b"Request timeout (seconds) must be an integer." in response.content
 
 
 def test_invalid_settings_preserves_submitted_values(client):
@@ -358,7 +355,7 @@ def test_csrf_required_on_mutation(client):
         follow_redirects=False,
     )
     assert response.status_code == 400
-    assert b"FTPS supports password authentication only" in response.content
+    assert b"FTPS uses only password authentication" in response.content
 
 
 def test_root_path_rendering(client):
@@ -404,7 +401,7 @@ def test_camera_form_supports_three_parameter_sets(client):
         assert f'name="variant_{slot}_name"' in page.text
         assert f'name="variant_{slot}_path"' in page.text
         assert f'name="variant_{slot}_interval_minutes"' in page.text
-        assert f'name="variant_{slot}_local_filename_template"' in page.text
+        assert "local_filename_template" not in page.text
 
     for slot in (2, 3):
         marker = f'name="variant_{slot}_name"'
@@ -579,7 +576,7 @@ def test_camera_url_with_userinfo_is_rejected(client):
         url="http://user:secret@camera.local/snap.jpg",
     )
     assert response.status_code == 400
-    assert "credentials" in response.text
+    assert "do not put a user name or password in the URL" in response.text
     assert "user:secret@" not in response.text
 
 
@@ -619,12 +616,10 @@ def test_camera_supports_multiple_parameter_sets(client):
         variant_1_name="Small",
         variant_1_url="http://camera.local/small.jpg",
         variant_1_interval_minutes="1",
-        variant_1_local_filename_template="{camera_slug}/{variant_slug}-{timestamp:%H%M%S}.jpg",
         variant_2_enabled="on",
         variant_2_name="Large",
         variant_2_url="http://camera.local/large.jpg",
         variant_2_interval_minutes="5",
-        variant_2_local_filename_template="{camera_slug}/{variant_slug}-{timestamp:%H%M%S}.jpg",
     )
     assert response.status_code == 303
 
@@ -638,9 +633,42 @@ def test_camera_supports_multiple_parameter_sets(client):
         assert [variant.interval_seconds for variant in camera.variants] == [60, 300]
         assert camera.url == "http://camera.local/small.jpg"
         assert camera.interval_seconds == 60
-        assert camera.local_filename_template == (
-            "{camera_slug}/{variant_slug}-{timestamp:%H%M%S}.jpg"
+
+
+def test_message_link_saves_the_selected_parameter_set(client):
+    login(client)
+    with SessionLocal() as db:
+        destination = Destination(
+            name="set-chat", protocol="telegram", host="", port=0, base_dir="/", recipients="1"
         )
+        db.add(destination)
+        db.commit()
+        destination_id = destination.id
+    token = token_from(client.get("/cameras").text)
+    response = create_camera(
+        client,
+        token,
+        "set-cam",
+        variant_1_enabled="on",
+        variant_1_name="Small",
+        variant_1_url="http://camera.local/small.jpg",
+        variant_1_interval_minutes="1",
+        variant_2_enabled="on",
+        variant_2_name="Large",
+        variant_2_url="http://camera.local/large.jpg",
+        variant_2_interval_minutes="5",
+        **{f"link_{destination_id}_enabled": "on", f"link_{destination_id}_message_set": "2"},
+    )
+    assert response.status_code == 303
+    with SessionLocal() as db:
+        camera = db.query(Camera).filter_by(name="set-cam").one()
+        link = camera.destination_links[0]
+        assert link.message_variant is not None
+        assert link.message_variant.name == "Large"
+        camera_id = camera.id
+    page = client.get(f"/cameras/{camera_id}/edit")
+    assert f'name="link_{destination_id}_message_set"' in page.text
+    assert 'value="2" selected' in page.text
 
 
 def test_camera_uses_one_base_address_for_all_parameter_sets(client):
@@ -657,12 +685,10 @@ def test_camera_uses_one_base_address_for_all_parameter_sets(client):
         variant_1_name="Small",
         variant_1_path="/axis-cgi/jpg/image.cgi?resolution=1280x720",
         variant_1_interval_minutes="1",
-        variant_1_local_filename_template="{camera_slug}/{variant_slug}.jpg",
         variant_2_enabled="on",
         variant_2_name="Large",
         variant_2_path="/axis-cgi/jpg/image.cgi?resolution=1920x1080",
         variant_2_interval_minutes="5",
-        variant_2_local_filename_template="{camera_slug}/{variant_slug}.jpg",
     )
     assert response.status_code == 303
 
@@ -706,12 +732,10 @@ def test_link_preview_renders_each_parameter_set(client):
             "variant_1_name": "Small",
             "variant_1_url": "http://camera.local/small.jpg",
             "variant_1_interval_minutes": "1",
-            "variant_1_local_filename_template": "{camera_slug}/{variant_slug}.jpg",
             "variant_2_enabled": "on",
             "variant_2_name": "Large",
             "variant_2_url": "http://camera.local/large.jpg",
             "variant_2_interval_minutes": "5",
-            "variant_2_local_filename_template": "{camera_slug}/{variant_slug}.jpg",
             f"link_{destination_id}_enabled": "on",
             f"link_{destination_id}_remote": "{camera_slug}",
             f"link_{destination_id}_archive": "{variant_slug}.jpg",
@@ -855,7 +879,7 @@ def test_email_destination_needs_smtp_and_no_server_fields(client):
     token = token_from(client.get("/destinations/new").text)
     response = client.post("/destinations/new", data=_destination_form(token))
     assert response.status_code == 400
-    assert "Set up the mail server under Settings first." in response.text
+    assert "First, set up the mail server in Settings." in response.text
 
     with SessionLocal() as db:
         appsettings.set_setting(db, "smtp_host", "smtp.example.com")
@@ -866,7 +890,7 @@ def test_email_destination_needs_smtp_and_no_server_fields(client):
         "/destinations/new", data=_destination_form(token, recipients="not-an-address")
     )
     assert bad.status_code == 400
-    assert "Not a valid email address: not-an-address" in bad.text
+    assert "This is not a correct email address: not-an-address" in bad.text
 
     ok = client.post(
         "/destinations/new",
@@ -883,6 +907,8 @@ def test_email_destination_needs_smtp_and_no_server_fields(client):
 
     listing = client.get("/destinations")
     assert "Email · a@example.com, b@example.com" in listing.text
+    # The destination type has an MDI icon.
+    assert 'class="mdi dest-icon"' in listing.text
     edit = client.get(f"/destinations/{destination_id}/edit")
     assert edit.status_code == 200
     assert 'data-recipients="email">a@example.com, b@example.com</textarea>' in edit.text
@@ -895,7 +921,9 @@ def test_email_destination_needs_smtp_and_no_server_fields(client):
         assert [link.destination_id for link in camera.enabled_links] == [destination_id]
         camera_id = camera.id
     page = client.get(f"/cameras/{camera_id}/edit")
-    assert "Sends the newest image of this camera every 1 h" in page.text
+    assert (
+        "Sends one image of this camera every 1 h: the newest image at the send time." in page.text
+    )
 
 
 def test_destination_upload_schedule_is_validated_and_shows_next_runs(client):

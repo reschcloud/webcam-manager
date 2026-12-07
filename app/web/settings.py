@@ -37,11 +37,11 @@ TOGGLES = (
 TOGGLE_LABELS = {
     "notify_camera_offline": "Camera offline",
     "notify_camera_recovery": "Camera recovered",
-    "notify_camera_stale": "Image frozen",
+    "notify_camera_stale": "Image unchanged",
     "notify_destination_offline": "Destination offline",
     "notify_destination_recovery": "Destination recovered",
-    "notify_fallback_failed": "Placeholder not delivered",
-    "notify_uploads_expired": "Destination gave up",
+    "notify_fallback_failed": "Placeholder not sent",
+    "notify_uploads_expired": "Images not sent",
     "notify_disk_low": "Disk almost full",
     "notify_tls_expiring": "Certificate expires soon",
 }
@@ -58,7 +58,7 @@ def _values(db: Session) -> dict[str, object]:
 
 
 def _values_from_form(db: Session, form) -> dict[str, object]:
-    """Keep submitted non-secret values when validation fails."""
+    """Keep the values that the user sent (not the secrets) when the validation fails."""
     base = _values(db)
     values = dict(base)
     for key in (
@@ -113,7 +113,7 @@ async def settings_save(request: Request, db: Session = Depends(get_db)):
     settings = get_settings()
     submitted = _values_from_form(db, form)
     try:
-        # Decode the upload before any database write (no await inside a write).
+        # Decode the upload before the database write (no await during a write).
         placeholder = await read_fallback_upload(form)
         smtp_enabled = form_bool(form, "smtp_enabled")
         smtp_host = form_text(form, "smtp_host")
@@ -138,7 +138,7 @@ async def settings_save(request: Request, db: Session = Depends(get_db)):
             and not form.get("smtp_password")
             and not form_bool(form, "clear_smtp_password")
         ):
-            # The stored password must not silently follow a new mail server.
+            # The saved password must not follow a new mail server.
             raise ValueError(
                 "The SMTP server changed: enter the SMTP password again (or remove the stored one)."
             )
@@ -206,19 +206,19 @@ async def settings_save(request: Request, db: Session = Depends(get_db)):
         elif form_bool(form, "clear_default_fallback"):
             storage.delete_default_fallback(settings)
         db.commit()
-        flash(request, "Settings saved.")
+        flash(request, "The settings are saved.")
         if form.get("test_email") is not None:
             try:
                 await send_test_email()
-                flash(request, "Test email sent.")
+                flash(request, "The test email is sent.")
             except Exception as exc:
-                flash(request, f"Test email failed: {exc}", "error")
+                flash(request, f"The test email failed: {exc}", "error")
         if form.get("test_telegram") is not None:
             try:
                 await send_test_telegram()
-                flash(request, "Test Telegram message sent.")
+                flash(request, "The test Telegram message is sent.")
             except Exception as exc:
-                flash(request, f"Test Telegram message failed: {exc}", "error")
+                flash(request, f"The test Telegram message failed: {exc}", "error")
         return redirect_to(request, "/settings")
     except ValueError as exc:
         return render(

@@ -135,8 +135,8 @@
       document.querySelectorAll("[data-recipients]").forEach(function (field) {
         field.disabled = field.dataset.recipients !== protocol.value;
       });
-      // A new email/Telegram destination sends hourly unless chosen otherwise,
-      // so a camera capturing every minute does not flood the inbox.
+      // A new email or Telegram destination sends one time each hour, if the user does not
+      // change it. Thus, a camera with a capture each minute does not fill the inbox.
       if (form && form.dataset.new && isMessage() && uploadMode && !uploadMode.dataset.touched) {
         uploadMode.value = "interval";
         if (minutes) minutes.value = "60";
@@ -227,7 +227,7 @@
 
   function updateCameraBaseSummary() {
     for (var slot = 1; slot <= 3; slot += 1) updateVariantSummary(slot);
-    // The certificate option only matters for HTTPS cameras.
+    // The certificate option is only for HTTPS cameras.
     var verify = document.getElementById("verify_tls_row");
     if (verify) verify.hidden = formBaseScheme() !== "https";
   }
@@ -367,7 +367,7 @@
   function initVariantEnabled(slot) {
     var checkbox = document.getElementById("variant_" + slot + "_enabled");
     if (!checkbox) return;
-    var fields = ["name", "interval_minutes", "local_filename_template"];
+    var fields = ["name", "interval_minutes"];
     function sync() {
       fields.forEach(function (field) {
         var input = document.querySelector(
@@ -780,7 +780,7 @@
     if (!form) return;
     var state = document.getElementById("dirty_state");
     var dirty = false;
-    // After a failed save the form holds unsaved input.
+    // After a failed save, the form contains data that is not saved.
     if (form.dataset.dirty === "1") {
       dirty = true;
       if (state) state.textContent = "Unsaved changes";
@@ -827,8 +827,8 @@
           event.stopImmediatePropagation();
           return;
         }
-        // Tell the server the user already confirmed; without JavaScript it
-        // shows its own confirmation page instead.
+        // Tell the server that the user confirmed. Without JavaScript, the server shows its own
+        // confirmation page.
         var confirmed = form.querySelector('input[name="confirmed"]');
         if (confirmed) confirmed.value = "1";
       });
@@ -839,18 +839,20 @@
     var mode = document.getElementById("dest_upload_mode");
     var wrap = document.getElementById("dest-interval-wrap");
     var schedule = document.getElementById("dest-schedule-wrap");
+    var image = document.getElementById("dest-message-image-wrap");
     if (!mode || !wrap) return;
     function sync() {
       wrap.hidden = mode.value !== "interval";
       if (schedule) schedule.hidden = mode.value !== "schedule";
+      if (image) image.hidden = mode.value === "immediate";
     }
     mode.addEventListener("change", sync);
     sync();
   }
 
-  // Dashboard: refresh the content in place every N seconds while the tab is
-  // visible. Images whose URL did not change are kept, so nothing flickers and
-  // unchanged previews are not downloaded again.
+  // Dashboard: load the content again each N seconds while the tab is visible. Images with the
+  // same URL stay. Thus, nothing flickers and the browser does not download the same previews
+  // again.
   function initAutoRefresh() {
     var root = document.querySelector("[data-auto-refresh]");
     if (!root || !window.fetch || !window.DOMParser) return;
@@ -869,7 +871,7 @@
       busy = true;
       fetch(window.location.href, { credentials: "same-origin", cache: "no-store" })
         .then(function (response) {
-          // Signed out or an error page: leave the page as it is.
+          // Signed out, or an error page: do not change the page.
           if (!response.ok || response.redirected) {
             stopped = true;
             return null;
@@ -915,7 +917,7 @@
     schedule();
   }
 
-  // Show a chosen image right away, before the form is saved.
+  // Show a selected image immediately, before the form is saved.
   function initFilePreviews() {
     document.querySelectorAll("input[type=file][data-file-preview]").forEach(function (input) {
       var image = document.getElementById(input.dataset.filePreview);
@@ -938,8 +940,8 @@
     });
   }
 
-  // Disable the pressed button while a slow server action (save, test,
-  // capture) runs, and ignore repeated submits of the same form.
+  // Disable the button while a slow server action (save, test, capture) runs. Ignore more
+  // submits of the same form.
   function busyButtons() {
     document.querySelectorAll("form").forEach(function (form) {
       form.addEventListener("submit", function (event) {
@@ -959,7 +961,7 @@
         }, 0);
       });
     });
-    // Restore state when the page comes back from the back/forward cache.
+    // Restore the state when the page comes back from the back/forward cache.
     window.addEventListener("pageshow", function () {
       document.querySelectorAll("form[data-submitting]").forEach(function (form) {
         delete form.dataset.submitting;
@@ -972,7 +974,7 @@
     });
   }
 
-  // Highlight the field a server-side validation error refers to.
+  // Mark the field of a validation error from the server.
   function markErrorField() {
     var form = document.querySelector("form[data-error-field]");
     if (!form) return false;
@@ -1042,7 +1044,7 @@
     }
   }
 
-  // Empty parameter-set slots stay hidden until "Add image set" is pressed.
+  // Empty parameter-set slots stay hidden until the user clicks "Add image set".
   function initAddVariant() {
     var button = document.getElementById("add_variant");
     if (!button) return;
@@ -1083,7 +1085,7 @@
       if (name) name.focus();
       sync();
     });
-    // Copy every named field of a set into the next free slot (not saved yet).
+    // Copy each named field of a set into the next empty slot (not saved).
     duplicates.forEach(function (item) {
       item.addEventListener("click", function () {
         var from = item.dataset.duplicateVariant;
@@ -1118,7 +1120,7 @@
     sync();
   }
 
-  // One open row menu at a time; Escape or a click outside closes it.
+  // Only one row menu can be open. Escape or a click outside closes it.
   function initRowMenus() {
     var menus = Array.from(document.querySelectorAll("details.row-menu"));
     if (!menus.length) return;
@@ -1146,7 +1148,7 @@
     });
   }
 
-  // A checkbox that reveals its settings and fills a sensible default name.
+  // A checkbox that shows its settings and fills in a default name.
   function initToggleFields() {
     document.querySelectorAll("input[data-toggle-field]").forEach(function (checkbox) {
       var target = document.getElementById(checkbox.dataset.toggleField);

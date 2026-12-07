@@ -2,6 +2,7 @@
 
 - Status: accepted
 - Date: 2026-12-04
+- Changed by: [0028](0028-message-destinations-send-at-run-time.md) (send at run time)
 
 ## Context
 

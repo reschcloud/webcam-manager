@@ -23,7 +23,9 @@ MIN_KEY_LENGTH = 32
 
 
 def _read_new_key(args) -> str:
-    """Prefer stdin/env/prompt: a command-line key leaks into ps and shell history."""
+    """Read the key from stdin, the environment or a prompt. A key on the command line is visible in
+    ps and in the shell history.
+    """
     if args.new_key:
         print(
             "warning: --new-key is visible in the process list and shell history; "
@@ -49,7 +51,7 @@ def _rotate_key() -> None:
     args = parser.parse_args()
     settings = get_settings()
     new_key = _read_new_key(args)
-    # Same rule as startup: a shorter key would make the app refuse to start.
+    # The same rule as at startup: the app does not start with a shorter key.
     if len(new_key) < MIN_KEY_LENGTH:
         raise SystemExit(f"The new key must be at least {MIN_KEY_LENGTH} characters.")
     with SessionLocal() as db:

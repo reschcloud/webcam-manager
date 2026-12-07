@@ -36,7 +36,7 @@ async def events_view(
     db: Session = Depends(get_db),
 ):
     page = max(1, page)
-    # One "source" select in the UI: camera:<id> or destination:<id>.
+    # The GUI has one "source" list: camera:<id> or destination:<id>.
     if source.startswith("camera:"):
         camera_id = source.split(":", 1)[1]
     elif source.startswith("destination:"):
@@ -112,8 +112,8 @@ async def events_clear(request: Request, db: Session = Depends(get_db)):
     confirm = confirmation_page(
         request,
         form,
-        title="Clear all events?",
-        message="The complete event history is deleted. This cannot be undone.",
+        title="Delete all events?",
+        message="The server deletes all events. You cannot undo this.",
         button="Clear events",
         cancel="/events",
     )
@@ -121,5 +121,5 @@ async def events_clear(request: Request, db: Session = Depends(get_db)):
         return confirm
     db.execute(delete(Event))
     db.commit()
-    flash(request, "Event history cleared.", "warn")
+    flash(request, "All events are deleted.", "warn")
     return redirect_to(request, "/events")

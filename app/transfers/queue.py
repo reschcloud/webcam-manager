@@ -8,17 +8,21 @@ from sqlalchemy.orm import Session
 
 from .. import timeslots
 from ..config import Settings
-from ..models import Camera, Destination, Snapshot, Transfer
+from ..models import Camera, CameraDestination, Destination, Snapshot, Transfer
 from ..util import utcnow
 from .messaging import MESSAGE_PROTOCOLS
 from .protocols import PermanentUploadError
 
 log = logging.getLogger(__name__)
 
-LATEST_KINDS = ("latest", "fallback_latest")
+# "message": an image for an email or Telegram destination. The worker sends the newest image of
+# the camera (the preview file), not the image of the row.
+MESSAGE_KIND = "message"
+LATEST_KINDS = ("latest", "fallback_latest", MESSAGE_KIND)
 ARCHIVE_KINDS = ("archive", "fallback_archive")
 SUCCESS_KINDS = ("archive", "latest")
 FALLBACK_KINDS = ("fallback_archive", "fallback_latest")
+MESSAGE_IMAGES = ("latest", "next")
 
 
 def _add(
@@ -31,9 +35,9 @@ def _add(
 ) -> None:
     now = utcnow()
     if kind in LATEST_KINDS:
-        # Only the newest image per remote path is ever sent. Supersede unsent ones
-        # now, not only when the destination's next run claims work: interval and
-        # schedule destinations would otherwise pile up pending rows until then.
+        # The destination sends only the newest image for each remote path. Mark the unsent
+        # images as superseded now. Do not wait for the next run of the destination. Interval
+        # and schedule destinations would otherwise collect pending rows.
         db.query(Transfer).filter(
             Transfer.destination_id == destination.id,
             Transfer.remote_path == remote_path,
@@ -58,9 +62,9 @@ def _add(
 
 
 def is_primary_set(camera: Camera, variant) -> bool:
-    """The first enabled parameter set: it feeds the preview and message destinations.
+    """The first active parameter set. It gives the preview and the images for message destinations.
 
-    "Capture now" captures the same set. A camera without enabled sets is its own set.
+    "Capture now" captures the same set. A camera without active sets is its own set.
     """
     first = next((item for item in camera.variants if item.enabled), None)
     if first is None:
@@ -68,9 +72,109 @@ def is_primary_set(camera: Camera, variant) -> bool:
     return variant is not None and variant.id == first.id
 
 
-def message_key(camera: Camera) -> str:
-    """Queue key of a message destination: one pending image per camera."""
-    return f"camera-{camera.id}"
+def message_set(camera: Camera, link: CameraDestination):
+    """The parameter set that a message destination sends for this camera.
+
+    The set selected on the link, if it is active. Else the first active set. None if the
+    camera has no active set (then the camera is its own set).
+    """
+    active = [item for item in camera.variants if item.enabled]
+    for item in active:
+        if item.id == link.message_variant_id:
+            return item
+    return active[0] if active else None
+
+
+def _is_message_set(camera: Camera, link: CameraDestination, variant) -> bool:
+    chosen = message_set(camera, link)
+    if chosen is None:
+        return True
+    return variant is not None and variant.id == chosen.id
+
+
+def message_key(camera_id: int) -> str:
+    """Queue key of a message destination: one pending image for each camera."""
+    return f"camera-{camera_id}"
+
+
+def _message_due(db: Session, destination: Destination, camera: Camera, snapshot) -> bool:
+    """Return True if a capture of the selected set goes to an email or Telegram destination now.
+
+    "Right after capture" sends each capture. On an interval or a schedule, the run puts the images
+    into the queue (see ``start_message_run``). A capture goes into the queue only if the
+    destination waits for the first image after its run time.
+    """
+    if destination.upload_mode == "immediate":
+        return True
+    since = destination.message_wait_since
+    if destination.message_image != "next" or since is None:
+        return False
+    if snapshot.captured_at < since:
+        return False
+    sent = db.scalar(
+        select(Transfer.id)
+        .where(
+            Transfer.destination_id == destination.id,
+            Transfer.remote_path == message_key(camera.id),
+            Transfer.created_at >= since,
+        )
+        .limit(1)
+    )
+    return sent is None
+
+
+def start_message_run(db: Session, destination: Destination, now) -> set[int]:
+    """Start a scheduled run of an email or Telegram destination.
+
+    "latest" puts the newest image of each linked camera into the queue. The destination does not
+    send an image two times. "next" puts nothing into the queue now. The first capture of each
+    camera after ``now`` goes into the queue when it arrives. Returns the IDs of the cameras that
+    got an image.
+    """
+    if destination.upload_mode == "immediate":
+        return set()
+    if destination.message_image == "next":
+        destination.message_wait_since = now
+        return set()
+    destination.message_wait_since = None
+    queued: set[int] = set()
+    links = db.scalars(
+        select(CameraDestination).where(
+            CameraDestination.destination_id == destination.id,
+            CameraDestination.enabled.is_(True),
+        )
+    ).all()
+    for link in links:
+        camera = db.get(Camera, link.camera_id)
+        if camera is None or not camera.enabled:
+            continue
+        chosen = message_set(camera, link)
+        query = select(Snapshot).where(
+            Snapshot.camera_id == camera.id, Snapshot.status.in_(("ok", "stale"))
+        )
+        if chosen is not None:
+            query = query.where(Snapshot.variant_id == chosen.id)
+        snapshot = db.scalars(
+            query.order_by(Snapshot.captured_at.desc(), Snapshot.id.desc()).limit(1)
+        ).first()
+        if snapshot is None:
+            continue
+        key = message_key(camera.id)
+        already = db.scalar(
+            select(Transfer.id)
+            .where(
+                Transfer.destination_id == destination.id,
+                Transfer.remote_path == key,
+                Transfer.snapshot_id == snapshot.id,
+                Transfer.status.in_(("ok", "pending", "in_progress")),
+            )
+            .limit(1)
+        )
+        if already is not None:
+            continue
+        _add(db, snapshot, destination, MESSAGE_KIND, key, set())
+        queued.add(camera.id)
+    return queued
 
 
 def enqueue_transfers(
@@ -84,18 +188,21 @@ def enqueue_transfers(
     transitioned: bool = False,
     variant=None,
 ) -> set[int]:
-    """Queue archive/latest (or fallback) uploads for every enabled link."""
+    """Put archive and latest uploads (or placeholders) into the queue for each active link."""
     wake: set[int] = set()
     for link in camera.destination_links:
         destination = link.destination
         if not link.enabled or not destination.enabled:
             continue
         if destination.protocol in MESSAGE_PROTOCOLS:
-            # Only the newest image of the first set is sent: queued as "latest",
-            # so a newer capture supersedes an unsent one. No fallback images;
-            # outages are reported by notifications.
-            if not fallback and is_primary_set(camera, variant):
-                _add(db, snapshot, destination, "latest", message_key(camera), wake)
+            # Send only images of the selected set. Do not send placeholder images. The
+            # notifications report the outage.
+            if (
+                not fallback
+                and _is_message_set(camera, link, variant)
+                and _message_due(db, destination, camera, snapshot)
+            ):
+                _add(db, snapshot, destination, MESSAGE_KIND, message_key(camera.id), wake)
             continue
         try:
             archive = timeslots.archive_path_for(
@@ -150,7 +257,7 @@ def mark_superseded(db: Session, destination_id: int) -> int:
 
 
 def expire_due(db: Session, destination: Destination, now) -> int:
-    """Expire pending work before it is dispatched, not only after a failure."""
+    """Expire pending transfers before the worker sends them, not only after a failure."""
     if destination.max_age_hours <= 0:
         return 0
     cutoff = now - timedelta(hours=destination.max_age_hours)
@@ -173,10 +280,10 @@ def expire_due(db: Session, destination: Destination, now) -> int:
 
 
 def expire_disabled(db: Session, now) -> int:
-    """Give up queued work of disabled destinations once it is older than their max age.
+    """Expire the queue of a disabled destination when it is older than its maximum age.
 
-    Workers only run for enabled destinations, so without this their backlog would
-    stay pending forever and keep its snapshots and payload files from cleanup.
+    Workers run only for enabled destinations. Without this function, the queue of a disabled
+    destination stays pending. The cleanup then cannot remove its images and files.
     """
     count = 0
     destinations = db.scalars(
@@ -204,7 +311,7 @@ def expire_disabled(db: Session, now) -> int:
 def claim_batch(db: Session, destination: Destination, now) -> list[int]:
     expire_due(db, destination, now)
     mark_superseded(db, destination.id)
-    # autoflush is disabled: make supersession visible to the claim query.
+    # autoflush is off. Flush so that the claim query sees the superseded rows.
     db.flush()
 
     conditions = [
@@ -213,9 +320,9 @@ def claim_batch(db: Session, destination: Destination, now) -> list[int]:
         or_(Transfer.next_attempt_at.is_(None), Transfer.next_attempt_at <= now),
     ]
 
-    # Preserve archive FIFO across retries: while an older archive is in
-    # backoff, do not let a newer archive overtake it. Latest items may still
-    # proceed because they represent the current state of the camera.
+    # Keep the archive order (FIFO) during retries. While an older archive waits for its retry,
+    # a newer archive must not go first. Latest files can go first because they show the current
+    # state of the camera.
     blocking = db.scalars(
         select(Transfer)
         .where(
@@ -276,10 +383,10 @@ def reschedule_transfer(db: Session, transfer: Transfer, destination: Destinatio
 
 
 def defer_transfer(transfer: Transfer, destination: Destination, now, failures: int) -> None:
-    """Return a claimed transfer that could not be attempted (connection failed).
+    """Return a claimed transfer that the worker could not try (the connection failed).
 
-    The claim's attempt is refunded, so an outage only gives up on uploads via
-    ``max_age_hours``; the delay follows the destination's failure streak.
+    The attempt of the claim does not count. Thus, an outage stops the retries only through
+    ``max_age_hours``. The delay follows the number of failures of the destination.
     """
     transfer.claimed_at = None
     transfer.attempts = max(0, transfer.attempts - 1)
@@ -307,7 +414,7 @@ def reset_in_progress(db: Session) -> None:
 
 
 def recover_stale_claims(db: Session, destination_id: int, now, timeout_seconds: int) -> int:
-    """Return claims to the queue if a worker died after committing the claim."""
+    """Put claims back into the queue if a worker stopped after it committed the claim."""
     cutoff = now - timedelta(seconds=max(60, timeout_seconds))
     rows = db.query(Transfer).filter(
         Transfer.destination_id == destination_id,
@@ -361,7 +468,7 @@ def retry_failed_for_destination(db: Session, destination_id: int) -> int:
 
         transfer.status = "pending"
         transfer.attempts = 0
-        # Keep created_at for FIFO ordering; give the retry a fresh age window.
+        # Keep created_at for the FIFO order. Give the retry a new age window.
         transfer.age_anchor = now
         transfer.next_attempt_at = now
         transfer.claimed_at = None
@@ -382,10 +489,12 @@ __all__ = [
     "ARCHIVE_KINDS",
     "FALLBACK_KINDS",
     "LATEST_KINDS",
+    "MESSAGE_KIND",
     "claim_batch",
     "enqueue_transfers",
     "mark_superseded",
     "queue_counts",
+    "start_message_run",
     "reset_in_progress",
     "reschedule_transfer",
     "retry_failed_for_destination",

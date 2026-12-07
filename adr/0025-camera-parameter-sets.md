@@ -2,6 +2,7 @@
 
 - Status: accepted
 - Date: 2026-12-03
+- Changed by: [0028](0028-message-destinations-send-at-run-time.md) (fixed local file names)
 
 ## Context
 
@@ -14,7 +15,7 @@ cameras for the same device, duplicating credentials and destination links.
 
 - A camera owns up to **three parameter sets** (`CameraVariant`). Protocol and IP/domain
   are configured once on the camera; a set holds only its path/parameters, interval,
-  offset, random spread, active hours, local filename template and optional
+  offset, random spread, active hours and optional
   archive/latest filename overrides. The stored variant URL is composed from the camera
   origin and the set path.
 - Authentication, timeout, request headers and destination links stay camera-level.

@@ -67,6 +67,7 @@ def _form_new() -> dict:
         "upload_mode": "immediate",
         "upload_interval_seconds": 300,
         "upload_schedule": "",
+        "message_image": "latest",
         "max_batch_size": 50,
         "max_attempts": 10,
         "max_age_hours": 24,
@@ -102,6 +103,7 @@ def _form_from_destination(destination: Destination) -> dict:
         "upload_mode": destination.upload_mode,
         "upload_interval_seconds": destination.upload_interval_seconds,
         "upload_schedule": destination.upload_schedule or "",
+        "message_image": destination.message_image,
         "max_batch_size": destination.max_batch_size,
         "max_attempts": destination.max_attempts,
         "max_age_hours": destination.max_age_hours,
@@ -135,7 +137,7 @@ def _form_from_request(form, current: dict) -> dict:
         "private_key": str(form.get("private_key", "")),
         "key_passphrase": str(form.get("key_passphrase", "")),
         "base_dir": form_text(form, "base_dir", "/"),
-        # Not shown in the UI any more: keep the stored value when absent.
+        # The GUI does not show this field. If it is not in the form, keep the saved value.
         "passive": form_bool(form, "passive")
         if "passive" in form
         else current.get("passive", True),
@@ -148,6 +150,7 @@ def _form_from_request(form, current: dict) -> dict:
             form, "upload_interval_minutes", 300, "upload_interval_seconds"
         ),
         "upload_schedule": " ".join(form_text(form, "upload_schedule").split()),
+        "message_image": form_text(form, "message_image", current.get("message_image", "latest")),
         "max_batch_size": form_int(form, "max_batch_size", int(current.get("max_batch_size", 50))),
         "max_attempts": form_int(form, "max_attempts", int(current.get("max_attempts", 10))),
         "max_age_hours": form_int(form, "max_age_hours", int(current.get("max_age_hours", 24))),
@@ -167,7 +170,7 @@ def _form_from_request(form, current: dict) -> dict:
 
 def _validate(db: Session, data: dict, destination_id: int | None) -> None:
     if not data["name"]:
-        raise FieldError("Name is required.", "name")
+        raise FieldError("Type a name.", "name")
     clash = db.scalar(
         select(Destination).where(
             Destination.name == data["name"],
@@ -175,18 +178,20 @@ def _validate(db: Session, data: dict, destination_id: int | None) -> None:
         )
     )
     if clash is not None:
-        raise FieldError("A destination with this name already exists.", "name")
+        raise FieldError("A destination with this name exists. Type a different name.", "name")
     if data["protocol"] not in PROTOCOLS:
-        raise FieldError("Unknown protocol.", "protocol")
+        raise FieldError("Select a type from the list.", "protocol")
     if data["protocol"] in MESSAGE_PROTOCOLS:
         _validate_message(db, data)
     else:
         _validate_file_server(db, data, destination_id)
+    if data["message_image"] not in queue.MESSAGE_IMAGES:
+        raise FieldError("Select an image from the list.", "message_image")
     if data["upload_mode"] not in UPLOAD_MODES:
-        raise FieldError("Unknown upload mode.", "upload_mode")
+        raise FieldError("Select a send time from the list.", "upload_mode")
     if data["upload_mode"] == "interval" and data["upload_interval_seconds"] < 10:
         raise FieldError(
-            "Upload interval must be at least 0.17 minutes (10 seconds).",
+            "The interval must be 0.17 minutes (10 seconds) or more.",
             "upload_interval_minutes",
         )
     if data["upload_mode"] == "schedule":
@@ -194,22 +199,22 @@ def _validate(db: Session, data: dict, destination_id: int | None) -> None:
             parse_cron(data["upload_schedule"], get_settings().zone)
         except ValueError as exc:
             raise FieldError(
-                f"Schedule: {exc}. Use five fields: minute hour day month weekday, "
-                "e.g. 0 8,12,18 * * *.",
+                f"Schedule: {exc}. Use five fields: minute hour day month weekday. "
+                "Example: 0 8,12,18 * * *.",
                 "upload_schedule",
             ) from exc
     if not 1 <= data["max_batch_size"] <= 500:
-        raise FieldError("Batch size must be between 1 and 500.", "max_batch_size")
+        raise FieldError("The batch size must be 1 to 500.", "max_batch_size")
     if not 1 <= data["max_attempts"] <= 100:
-        raise FieldError("Attempts per file must be between 1 and 100.", "max_attempts")
+        raise FieldError("Attempts per file must be 1 to 100.", "max_attempts")
     if not 0 <= data["max_age_hours"] <= 8760:
-        raise FieldError("Give up after must be between 0 and 8760 hours.", "max_age_hours")
+        raise FieldError("Give up after must be 0 to 8760 hours.", "max_age_hours")
     if not 1 <= data["failure_threshold"] <= 100:
-        raise FieldError("Failure threshold must be between 1 and 100.", "failure_threshold")
+        raise FieldError("The failure threshold must be 1 to 100.", "failure_threshold")
 
 
 def _message_defaults(db: Session) -> dict:
-    """What an email/Telegram destination falls back to (shown in the form)."""
+    """The default recipients of email and Telegram destinations (the form shows them)."""
     config = load_config(db, get_settings())
     return {
         "email": ", ".join(config.smtp_to),
@@ -224,46 +229,46 @@ def _validate_message(db: Session, data: dict) -> None:
     bad = invalid_recipients(data["protocol"], recipients)
     if bad:
         what = "email address" if data["protocol"] == "email" else "chat ID"
-        raise FieldError(f"Not a valid {what}: {', '.join(bad[:3])}", "recipients")
+        raise FieldError(f"This is not a correct {what}: {', '.join(bad[:3])}", "recipients")
     defaults = _message_defaults(db)
     if data["protocol"] == "email":
         if not defaults["smtp_ready"]:
-            raise FieldError("Set up the mail server under Settings first.", "protocol")
+            raise FieldError("First, set up the mail server in Settings.", "protocol")
         if not recipients and not defaults["email"]:
-            raise FieldError("Enter at least one recipient.", "recipients")
+            raise FieldError("Type one or more recipients.", "recipients")
     else:
         if not defaults["telegram_ready"]:
-            raise FieldError("Set up the Telegram bot under Settings first.", "protocol")
+            raise FieldError("First, set up the Telegram bot in Settings.", "protocol")
         if not recipients and not defaults["telegram"]:
-            raise FieldError("Enter at least one chat ID.", "recipients")
+            raise FieldError("Type one or more chat IDs.", "recipients")
 
 
 def _validate_file_server(db: Session, data: dict, destination_id: int | None) -> None:
     if data["protocol"] == "ftps" and data["ftps_mode"] not in {"explicit", "implicit"}:
-        raise FieldError("Unknown FTPS mode.", "ftps_mode")
+        raise FieldError("Select an encryption from the list.", "ftps_mode")
     if not data["host"]:
-        raise FieldError("Host is required.", "host")
+        raise FieldError("Type a host.", "host")
     if not 1 <= data["port"] <= 65535:
-        raise FieldError("Port must be between 1 and 65535.", "port")
+        raise FieldError("The port must be 1 to 65535.", "port")
     if data["auth_type"] not in {"password", "key"}:
-        raise FieldError("Unknown authentication type.", "auth_type")
+        raise FieldError("Select an authentication from the list.", "auth_type")
     if data["protocol"] == "ftps" and data["auth_type"] != "password":
-        raise FieldError("FTPS supports password authentication only.", "auth_type")
+        raise FieldError("FTPS uses only password authentication.", "auth_type")
     if data["protocol"] in {"sftp", "scp"} and data["auth_type"] == "key":
         if not data["private_key"] and not data["has_private_key"]:
-            raise FieldError("A private key is required for key authentication.", "private_key")
+            raise FieldError("Paste a private key. Key authentication needs it.", "private_key")
     if not data["base_dir"].startswith("/"):
-        raise FieldError("Remote folder must start with /.", "base_dir")
+        raise FieldError("The remote folder must start with /.", "base_dir")
     if ".." in data["base_dir"].replace("\\", "/").split("/"):
-        raise FieldError("Remote folder must not contain '..'.", "base_dir")
+        raise FieldError("The remote folder must not contain '..'.", "base_dir")
     _check_secret_target(db, data, destination_id)
 
 
 def _check_secret_target(db: Session, data: dict, destination_id: int | None) -> None:
-    """Stored credentials must not silently follow a changed server.
+    """Saved credentials must not follow a changed server.
 
-    Otherwise a (stolen) session could point the destination at another host
-    and receive the stored password or key with the next upload or test.
+    Else a (stolen) session can set the destination to a different host. That host then gets the
+    saved password or key at the next upload or test.
     """
     if destination_id is None:
         return
@@ -281,8 +286,8 @@ def _check_secret_target(db: Session, data: dict, destination_id: int | None) ->
         and not data["clear_password"]
     ):
         raise FieldError(
-            "The server, port or protocol changed: enter the password again "
-            "(or remove the stored one).",
+            "The server, the port or the type changed. Type the password again, "
+            "or remove the saved password.",
             "password",
         )
     if (
@@ -292,8 +297,8 @@ def _check_secret_target(db: Session, data: dict, destination_id: int | None) ->
         and not data["clear_key"]
     ):
         raise FieldError(
-            "The server, port or protocol changed: paste the private key again "
-            "(or remove the stored one).",
+            "The server, the port or the type changed. Paste the private key again, "
+            "or remove the saved key.",
             "private_key",
         )
 
@@ -316,6 +321,10 @@ def _apply(destination: Destination, data: dict) -> None:
     destination.upload_mode = data["upload_mode"]
     destination.upload_interval_seconds = data["upload_interval_seconds"]
     destination.upload_schedule = data["upload_schedule"]
+    if destination.message_image != data["message_image"] or data["upload_mode"] == "immediate":
+        # A changed choice starts fresh with the next run.
+        destination.message_wait_since = None
+    destination.message_image = data["message_image"]
     destination.max_batch_size = data["max_batch_size"]
     destination.max_attempts = data["max_attempts"]
     destination.max_age_hours = data["max_age_hours"]
@@ -323,8 +332,8 @@ def _apply(destination: Destination, data: dict) -> None:
     destination.enabled = data["enabled"]
 
     if data["protocol"] in MESSAGE_PROTOCOLS:
-        # Message destinations use the notification settings; never keep file
-        # server credentials (or a pinned key) on them.
+        # Message destinations use the notification settings. Never keep file server credentials
+        # (or a kept host key) on them.
         destination.password_enc = None
         destination.private_key_enc = None
         destination.key_passphrase_enc = None
@@ -351,7 +360,8 @@ def _recent_transfers(db: Session, destination_id: int, limit: int = 20):
         select(Transfer, Snapshot, Camera)
         .join(Snapshot, Transfer.snapshot_id == Snapshot.id)
         .join(Camera, Snapshot.camera_id == Camera.id)
-        .where(Transfer.destination_id == destination_id)
+        # A replaced image was never sent: do not show it.
+        .where(Transfer.destination_id == destination_id, Transfer.status != "superseded")
         .order_by(Transfer.created_at.desc())
         .limit(limit)
     ).all()
@@ -362,12 +372,12 @@ async def _run_destination_test(destination: Destination, db: Session) -> str:
     runtime = runtime_from_destination(destination, settings)
     payload = make_placeholder("connection test", localize(utcnow(), settings.zone))
     destination_id = destination.id
-    # No transaction is open while the network test runs.
+    # No transaction is open during the network test.
     db.commit()
     fingerprint = await asyncio.to_thread(test_remote, runtime, payload)
     if fingerprint and fingerprint != destination.host_key_fingerprint:
-        # Only pin when nothing is pinned yet; never overwrite a key that an
-        # upload worker pinned concurrently.
+        # Keep the key only if no key is kept. Never replace a key that an upload worker kept at
+        # the same time.
         db.execute(
             update(Destination)
             .where(Destination.id == destination_id, Destination.host_key_fingerprint.is_(None))
@@ -410,7 +420,7 @@ def _queue_by_destination(db: Session) -> dict[int, dict[str, int]]:
 
 
 def _camera_usage(db: Session) -> dict[int, list[str]]:
-    """Camera names per destination (enabled links only)."""
+    """Camera names for each destination (only active links)."""
     usage: dict[int, list[str]] = {}
     rows = db.execute(
         select(CameraDestination.destination_id, Camera.name)
@@ -449,14 +459,14 @@ async def destination_create(request: Request, db: Session = Depends(get_db)):
         sync_destination(destination.id, destination.enabled)
         flash(
             request,
-            f"Destination '{destination.name}' created. To use it, open a camera and "
-            "tick this destination under “Destinations”.",
+            f"Destination '{destination.name}' is created. To use it, open a camera. "
+            "Then select this destination in “Destinations”.",
         )
         if form.get("save_and_test") is not None:
             try:
                 flash(request, await _run_destination_test(destination, db))
             except Exception as exc:
-                flash(request, f"Connection test failed: {exc}", "error")
+                flash(request, f"The connection test failed: {exc}", "error")
             return redirect_to(request, f"/destinations/{destination.id}/edit")
         return redirect_to(request, "/destinations")
     except ValueError as exc:
@@ -508,12 +518,12 @@ async def destination_update(destination_id: int, request: Request, db: Session 
         _apply(destination, data)
         db.commit()
         sync_destination(destination.id, destination.enabled)
-        flash(request, f"Destination '{destination.name}' updated.")
+        flash(request, f"Destination '{destination.name}' is saved.")
         if form.get("save_and_test") is not None:
             try:
                 flash(request, await _run_destination_test(destination, db))
             except Exception as exc:
-                flash(request, f"Connection test failed: {exc}", "error")
+                flash(request, f"The connection test failed: {exc}", "error")
             return redirect_to(request, f"/destinations/{destination.id}/edit")
         return redirect_to(request, "/destinations")
     except ValueError as exc:
@@ -553,8 +563,8 @@ async def destination_delete(destination_id: int, request: Request, db: Session 
         form,
         title=f"Delete destination '{destination.name}'?",
         message=(
-            (f"Cameras using it: {', '.join(used_by)}. " if used_by else "")
-            + "Images queued for this destination are removed."
+            (f"These cameras use it: {', '.join(used_by)}. " if used_by else "")
+            + "The server removes the images in the queue for this destination."
         ),
         button="Delete destination",
         cancel="/destinations",
@@ -565,7 +575,7 @@ async def destination_delete(destination_id: int, request: Request, db: Session 
     sync_destination(destination.id, False)
     db.delete(destination)
     db.commit()
-    flash(request, f"Destination '{name}' deleted.", "warn")
+    flash(request, f"Destination '{name}' is deleted.", "warn")
     return redirect_to(request, "/destinations")
 
 
@@ -579,7 +589,7 @@ async def destination_test(destination_id: int, request: Request, db: Session = 
     try:
         flash(request, await _run_destination_test(destination, db))
     except Exception as exc:
-        flash(request, f"Connection test failed: {exc}", "error")
+        flash(request, f"The connection test failed: {exc}", "error")
     return redirect_to(request, f"/destinations/{destination.id}/edit")
 
 
@@ -595,9 +605,9 @@ async def destination_reset_host_key(
     confirm = confirmation_page(
         request,
         form,
-        title="Reset the pinned SSH host key?",
-        message="Only do this if the server's key legitimately changed. "
-        "The next connection pins whatever key the server presents.",
+        title="Reset the kept SSH host key?",
+        message="Do this only if you know that the key of the server changed. "
+        "At the next connection, the server keeps the key that it gets.",
         button="Reset host key",
         cancel=f"/destinations/{destination.id}/edit",
         danger=False,
@@ -606,7 +616,7 @@ async def destination_reset_host_key(
         return confirm
     destination.host_key_fingerprint = None
     db.commit()
-    flash(request, "Pinned SSH host key cleared. The next connection will pin a new key.", "warn")
+    flash(request, "The kept SSH host key is removed. The next connection keeps a new key.", "warn")
     return redirect_to(request, f"/destinations/{destination.id}/edit")
 
 
@@ -622,5 +632,5 @@ async def destination_retry_failed(
     count = queue.retry_failed_for_destination(db, destination.id)
     db.commit()
     wake_destinations({destination.id}, force=True)
-    flash(request, f"Re-queued {count} failed transfer(s).")
+    flash(request, f"{count} failed image(s) are in the queue again.")
     return redirect_to(request, f"/destinations/{destination.id}/edit")

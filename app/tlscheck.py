@@ -1,8 +1,8 @@
-"""Warn before the served TLS certificate expires.
+"""Give a warning before the TLS certificate in use expires.
 
-Uvicorn reads the certificate once at startup, so the expiry that matters is the
-one of the certificate loaded then, not of the file on disk: a renewed custom
-certificate is only served after a restart.
+Uvicorn reads the certificate only at startup. Thus, the important expiry is that of the certificate
+from the startup, not of the file on the disk. The server uses a renewed custom certificate only
+after a restart.
 """
 
 from __future__ import annotations
@@ -28,13 +28,13 @@ _served_expiry: datetime | None = None
 
 
 def certificate_expiry(path: Path) -> datetime:
-    """Naive UTC end of validity of the first certificate in a PEM file."""
+    """End of validity (naive UTC) of the first certificate in a PEM file."""
     certificate = x509.load_pem_x509_certificate(path.read_bytes())
     return certificate.not_valid_after_utc.astimezone(UTC).replace(tzinfo=None)
 
 
 def remember_served_certificate(settings: Settings) -> None:
-    """Record the expiry of the certificate Uvicorn loaded (call at startup)."""
+    """Record the expiry of the certificate that Uvicorn loaded (call it at startup)."""
     global _served_expiry
     _served_expiry = None
     if settings.tls_mode == "off" or settings.ssl_certfile is None:
@@ -57,15 +57,17 @@ def expires_soon(now: datetime | None = None) -> bool:
 
 def _advice(settings: Settings) -> str:
     if settings.tls_mode == "self-signed":
-        return "Restart the container to generate a new self-signed certificate."
+        return "Restart the container. It then makes a new self-signed certificate."
     return (
-        "Replace the certificate file and restart the container; "
-        "Webcam Manager reads it only at startup."
+        "Replace the certificate file, then restart the container. "
+        "Webcam Manager reads the file only when it starts."
     )
 
 
 def check_tls_certificate(settings: Settings) -> list[int]:
-    """Raise a (notified) event when the served certificate nears expiry, and when renewed."""
+    """Make an event (with notification) when the certificate in use expires soon, and when it is
+    renewed.
+    """
     expiry = _served_expiry
     if expiry is None:
         return []

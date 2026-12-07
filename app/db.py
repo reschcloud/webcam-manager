@@ -29,7 +29,7 @@ def _sqlite_pragmas(dbapi_connection, _connection_record) -> None:
     cursor.execute("PRAGMA journal_mode=WAL")
     cursor.execute("PRAGMA busy_timeout=30000")
     cursor.execute("PRAGMA synchronous=NORMAL")
-    # Shrink the WAL file back after checkpoints instead of keeping its peak size.
+    # After a checkpoint, make the WAL file small again. Do not keep its maximum size.
     cursor.execute("PRAGMA journal_size_limit=67108864")
     cursor.close()
 
@@ -42,7 +42,7 @@ class Base(DeclarativeBase):
 
 
 def compact_wal() -> None:
-    """Fold the WAL into the database and truncate it (daily, after cleanup)."""
+    """Move the WAL into the database and make the WAL empty (daily, after the cleanup)."""
     with engine.connect() as connection:
         connection.exec_driver_sql("PRAGMA wal_checkpoint(TRUNCATE)")
         connection.exec_driver_sql("PRAGMA optimize")
@@ -57,7 +57,9 @@ def get_db() -> Iterator[Session]:
 
 
 def backup_sqlite(source: Path, destination: Path) -> Path:
-    """Consistent online backup using the SQLite backup API (WAL safe)."""
+    """Make a consistent backup while the database is in use. Use the SQLite backup API (safe with
+    WAL).
+    """
     destination.parent.mkdir(parents=True, exist_ok=True)
     src = sqlite3.connect(f"file:{source}?mode=ro", uri=True, timeout=30)
     try:

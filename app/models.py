@@ -46,9 +46,6 @@ class Camera(Base):
     recovery_threshold: Mapped[int] = mapped_column(Integer, default=2, nullable=False)
     stale_threshold: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
 
-    local_filename_template: Mapped[str] = mapped_column(
-        String(500), default="{camera_slug}/{timestamp:%Y/%m/%d}/{timestamp:%H%M%S}.jpg"
-    )
     fallback_mode: Mapped[str] = mapped_column(String(20), default="every_slot", nullable=False)
     fallback_image: Mapped[str | None] = mapped_column(String(500))
     keep_local_after_upload: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
@@ -108,7 +105,6 @@ class CameraVariant(Base):
     random_offset_seconds: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     active_from: Mapped[str | None] = mapped_column(String(5))
     active_until: Mapped[str | None] = mapped_column(String(5))
-    local_filename_template: Mapped[str] = mapped_column(String(500), nullable=False)
     archive_filename_template: Mapped[str | None] = mapped_column(String(500))
     latest_filename: Mapped[str | None] = mapped_column(String(255))
     enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
@@ -142,16 +138,24 @@ class Destination(Base):
     strict_host_key: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     host_key_fingerprint: Mapped[str | None] = mapped_column(String(200))
     atomic_upload: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
-    # Email addresses or Telegram chat IDs for message destinations; empty means
-    # the recipients configured for notifications.
+    # Email addresses or Telegram chat IDs of a message destination. If empty, the destination
+    # uses the recipients of the notifications.
     recipients: Mapped[str] = mapped_column(Text, default="", server_default="", nullable=False)
 
     upload_mode: Mapped[str] = mapped_column(String(20), default="immediate", nullable=False)
     upload_interval_seconds: Mapped[int] = mapped_column(Integer, default=300, nullable=False)
-    # Crontab expression (5 fields, WCM_TZ) for upload_mode "schedule".
+    # Crontab expression (5 fields, WCM_TZ) for the upload_mode "schedule".
     upload_schedule: Mapped[str] = mapped_column(
         String(200), default="", server_default="", nullable=False
     )
+    # Email and Telegram on an interval or a schedule: "latest" sends the newest image of each
+    # camera at the run time. "next" sends the first image after the run time.
+    message_image: Mapped[str] = mapped_column(
+        String(10), default="latest", server_default="latest", nullable=False
+    )
+    # Run time of the open "next" run. The first capture of each camera after this time goes to
+    # the destination.
+    message_wait_since: Mapped[datetime | None] = mapped_column(DateTime)
     max_batch_size: Mapped[int] = mapped_column(Integer, default=50, nullable=False)
     max_attempts: Mapped[int] = mapped_column(Integer, default=10, nullable=False)
     max_age_hours: Mapped[int] = mapped_column(Integer, default=24, nullable=False)
@@ -191,8 +195,14 @@ class CameraDestination(Base):
     )
     archive_filename_template: Mapped[str | None] = mapped_column(String(500))
     latest_filename: Mapped[str | None] = mapped_column(String(255))
+    # Email/Telegram: the parameter set whose images the destination sends. None (or a
+    # set that is not active) means the first active set.
+    message_variant_id: Mapped[int | None] = mapped_column(
+        ForeignKey("camera_variants.id", ondelete="SET NULL")
+    )
 
     camera: Mapped[Camera] = relationship(back_populates="destination_links")
+    message_variant: Mapped[CameraVariant | None] = relationship(lazy="selectin")
     destination: Mapped[Destination] = relationship(back_populates="camera_links", lazy="selectin")
 
 

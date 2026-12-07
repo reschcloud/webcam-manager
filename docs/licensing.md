@@ -8,8 +8,11 @@ the 0.1.4 release.
 ## Project code and assets
 
 - All Python, Jinja template, CSS, JavaScript and shell code in this repository was
-  written for Webcam Manager. There are no vendored third-party source files,
-  JavaScript frameworks, icon sets or web fonts.
+  written for Webcam Manager. There are no vendored JavaScript frameworks or web fonts.
+- The GUI uses only icons from [Material Design Icons](https://pictogrammers.com/library/mdi/)
+  (MDI 7.4.47, Pictogrammers, Apache-2.0). `app/web/icons.py` and
+  `app/static/favicon.svg` contain the SVG path data of the icons that the GUI uses,
+  with a source notice. Apache-2.0 is permissive and compatible with EUPL-1.2.
 - The visual tokens in `app/static/style.css` are adapted from the author's
   [`microvms-acap`](https://github.com/reschcloud/microvms-acap) project. That project
   is AGPL-3.0-only and has no human contributor other than the copyright holder, so

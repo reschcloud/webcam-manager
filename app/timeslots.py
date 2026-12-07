@@ -34,10 +34,10 @@ DAY_SECONDS = 86400
 
 
 def aligned_to_local_day(interval_seconds: int) -> bool:
-    """Hourly-or-longer intervals that divide a day follow the local wall clock.
+    """Intervals of one hour or more that divide a day follow the local clock.
 
-    "Every 24 h at 12:00" must stay at 12:00 local time across DST changes;
-    shorter intervals keep a fixed UTC rhythm.
+    "Every 24 h at 12:00" must stay at 12:00 local time when daylight saving time starts or ends.
+    Shorter intervals keep a fixed UTC rhythm.
     """
     interval = int(interval_seconds)
     return interval >= 3600 and DAY_SECONDS % interval == 0
@@ -49,7 +49,7 @@ def slot_for(
     offset_seconds: int = 0,
     zone: ZoneInfo | None = None,
 ) -> datetime:
-    """Wall-clock aligned slot in naive UTC."""
+    """Slot that follows the clock, in naive UTC."""
     interval = max(10, int(interval_seconds))
     offset = int(offset_seconds) % interval
     if zone is not None and aligned_to_local_day(interval):
@@ -68,7 +68,8 @@ def _local_day_slot(now_utc: datetime, interval: int, offset: int, zone: ZoneInf
     slot_wall = midnight + timedelta(seconds=index * interval + offset)
     slot_utc = slot_wall.replace(tzinfo=zone).astimezone(UTC).replace(tzinfo=None)
     if slot_utc > now_utc:
-        # Wall-clock time inside a DST gap/overlap mapped past "now": step back.
+        # The local time is in a daylight saving gap or overlap and is after "now". Go back one
+        # interval.
         slot_wall -= timedelta(seconds=interval)
         slot_utc = slot_wall.replace(tzinfo=zone).astimezone(UTC).replace(tzinfo=None)
     return slot_utc
@@ -101,16 +102,17 @@ def template_context(
     }
 
 
+LOCAL_TEMPLATE = "{camera_slug}/{timestamp:%Y/%m/%d}/{timestamp:%H%M%S}.jpg"
+LOCAL_VARIANT_TEMPLATE = "{camera_slug}/{variant_slug}/{timestamp:%Y/%m/%d}/{timestamp:%H%M%S}.jpg"
+
+
 def render_local_relative(
     camera: Any, slot_utc: datetime, zone: ZoneInfo, variant: Any | None = None
 ) -> str:
+    """The path of a capture in the local cache. The user cannot change it."""
     context = template_context(camera, slot_utc, zone, variant=variant)
-    template = variant.local_filename_template if variant else camera.local_filename_template
-    rendered = render_template(template, context, what="local filename template")
-    relative = safe_relative_path(rendered)
-    if PurePosixPath(relative).suffix == "":
-        relative += ".jpg"
-    return relative
+    template = LOCAL_TEMPLATE if variant is None else LOCAL_VARIANT_TEMPLATE
+    return safe_relative_path(render_template(template, context, what="local file name"))
 
 
 def _render_remote_filename(template: str, context: dict[str, Any], what: str) -> str:
@@ -192,9 +194,9 @@ def latest_path_for(
 
 
 def parse_cron(expression: str, zone: ZoneInfo):
-    """A 5-field crontab expression (minute hour day month weekday) in ``zone``.
+    """A crontab expression with 5 fields (minute hour day month weekday) in ``zone``.
 
-    Raises ValueError for an invalid expression.
+    Raises ValueError if the expression is not correct.
     """
     from apscheduler.triggers.cron import CronTrigger
 

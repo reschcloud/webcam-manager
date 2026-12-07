@@ -26,6 +26,7 @@ def _item(fallback_image: str | None) -> WorkItem:
         remote_path="/x/current.jpg",
         local_path=None,
         camera_id=1,
+        variant_id=None,
         camera_name="Garden",
         slot_at=datetime(2026, 1, 1, 12, 0),
         fallback_image=fallback_image,

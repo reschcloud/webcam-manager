@@ -1,15 +1,16 @@
 # Webcam Manager
 
-Webcam Manager is a self-hosted Docker service that fetches still images from
-HTTP(S) webcams on a schedule, keeps a local cache, uploads them to one or more
-servers over FTPS, SFTP or SCP, and monitors camera and upload availability.
-Everything is configured and monitored in a password-protected web GUI.
+Webcam Manager is a Docker service that you operate on your own server. It gets still
+images from HTTP(S) webcams on a schedule and keeps a local copy of each image. It
+sends the images to destinations: FTPS, SFTP or SCP servers, email or Telegram. It
+also monitors the cameras and the destinations. You set up and monitor all functions
+in a web GUI. A password protects the GUI.
 
 ![Webcam Manager dashboard with camera previews, status and recent events](docs/screenshots/dashboard.png)
 
 ## Quick start
 
-Requirements: Docker with Compose v2, `git`, `openssl`, `curl`.
+You need Docker with Compose v2, `git`, `openssl` and `curl`.
 
 ```bash
 git clone https://github.com/reschcloud/webcam-manager.git
@@ -17,8 +18,11 @@ cd webcam-manager
 ./scripts/install.sh
 ```
 
-The same script installs and updates. Without an action flag it installs a fresh
-checkout (no `.env`) and updates an existing installation (`.env` present):
+The same script installs and updates. If you do not give an action flag, the script
+does one of these steps:
+
+- If there is no `.env` file, it installs a new checkout.
+- If there is an `.env` file, it updates the installation.
 
 ```bash
 ./scripts/install.sh              # install, or update if already installed
@@ -27,21 +31,25 @@ checkout (no `.env`) and updates an existing installation (`.env` present):
 ./scripts/install.sh --help       # all options
 ```
 
-`install.sh` creates `.env` with a random secret key and admin password, generates a
-self-signed certificate, pulls the published GHCR image for the selected release,
-starts the container and waits for it to become healthy. An update stops the container,
-archives `data/` and `.env`, checks out the requested tag, pulls the matching image and
-verifies health. Use `--build` only if you want to build the selected release yourself
-instead of pulling the published image.
+`install.sh` does these steps:
 
-Open `https://localhost:8443/`, accept the self-signed certificate warning and sign in
-with `admin` and the password stored in `.env` (`WCM_ADMIN_PASSWORD`, mode `0600`).
+1. It makes `.env` with a random secret key and a random admin password.
+2. It makes a self-signed certificate.
+3. It pulls the published GHCR image for the selected release.
+4. It starts the container and waits until the container is healthy.
+
+An update stops the container and makes an archive of `data/` and `.env`. Then it
+checks out the tag, pulls the image for that tag and checks the health of the
+container. Use `--build` only if you want to build the release yourself.
+
+Open `https://localhost:8443/`. Accept the warning about the self-signed certificate.
+Sign in with `admin` and the password in `.env` (`WCM_ADMIN_PASSWORD`, mode `0600`).
 
 ### Run the script outside a checkout
 
-If you keep `install.sh` outside a checkout, set `WCM_REPO_URL` (or pass
-`--repo-url`); the script clones into `$HOME/webcam-manager` (override with
-`WCM_INSTALL_DIR` or `--dir`):
+You can keep `install.sh` outside a checkout. Then set `WCM_REPO_URL` or use
+`--repo-url`. The script clones the repository into `$HOME/webcam-manager`. To use a
+different folder, set `WCM_INSTALL_DIR` or use `--dir`.
 
 ```bash
 WCM_REPO_URL=https://github.com/reschcloud/webcam-manager.git ./install.sh
@@ -59,217 +67,257 @@ docker compose pull
 docker compose up -d
 ```
 
-For a local build instead of the published image:
+To build the image locally instead of the published image:
 
 ```bash
 docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
 ```
 
-## Features
+## Functions
 
-- Periodic, wall-clock aligned snapshots with basic, digest, bearer, query-token and
-  custom-header authentication.
-- Per-camera/per-destination paths, timestamped archives and an optional fixed
-  "latest" file (e.g. `current.jpg`) written atomically.
-- Persistent upload queue with batching (one connection per destination per run),
-  retries, backoff, expiry and supersede semantics for `latest` files.
-- Email and Telegram destinations that send the newest image of each camera as a
-  message, hourly, on any other interval or on a cron schedule.
-- Camera outage detection with generated or custom fallback images placed under the
-  expected remote filename, plus email/Telegram notifications on state transitions.
-- Upload destination monitoring, active hours, mute, recovery threshold and optional
-  frozen-image detection.
-- Dashboard with 24 h / 7 d / 30 d availability, upload success rate, volume, queue
-  backlog and free disk space.
-- Quiet light/dark dashboard design aligned with
-  [`microvms-acap`](https://github.com/reschcloud/microvms-acap), with an
-  Auto / Light / Dark switch in the top bar, clearly raised tiles in light mode and
-  concise inline help instead of hover-only tooltips.
-- Self-signed HTTPS by default; designed to sit behind a TLS reverse proxy.
-- Unified install/update script with rollback and backup helpers.
+- Captures on a schedule that follows the clock. Authentication: basic, digest, bearer
+  token, token in a query parameter or token in a header.
+- Folders and file names for each camera and each destination. Archive files with the
+  date and time in the name. An optional "latest" file (for example `current.jpg`).
+  The server replaces the latest file in one step.
+- A queue that keeps its data after a restart. One connection for each destination
+  and each run. Retries with increasing delays, a maximum age, and only the newest
+  version of a latest file.
+- Email and Telegram destinations. They send camera images as messages: after each
+  capture, at a fixed interval or on a cron schedule.
+- The server keeps the newest image of each parameter set. Email and Telegram
+  destinations send this image, or the first image after the send time. You select
+  the set for each camera and destination.
+- Detection of camera outages. During an outage, the destinations can get a
+  placeholder image with the usual file name. Notifications by email or Telegram when
+  the state changes.
+- Monitoring of destinations, active hours, mute, a recovery threshold and an optional
+  check for images that do not change.
+- A dashboard with the availability for 24 h, 7 d and 30 d, the queue and the free
+  disk space.
+- A calm light and dark design, aligned with
+  [`microvms-acap`](https://github.com/reschcloud/microvms-acap). The top bar has an
+  Auto / Light / Dark switch. Help text is on the page, not only in tooltips.
+- Self-signed HTTPS as default. Use a TLS reverse proxy in front of the service.
+- One script for install and update, with rollback and backup.
 
-Architecture decisions are documented in [`adr/`](adr/). The implementation plan is in
+The architecture decisions are in [`adr/`](adr/). The implementation plan is in
 [`PLAN.md`](PLAN.md).
 
 ## Configuration
 
-All runtime settings use the `WCM_` prefix and are read from `.env` or the process
-environment.
+All runtime settings start with `WCM_`. The service reads them from `.env` or from the
+process environment.
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `WCM_SECRET_KEY` | insecure placeholder | Encrypts stored credentials and signs sessions. Changing it makes stored secrets unreadable. |
-| `WCM_SECRET_KEY_PREVIOUS` | empty | Decrypt-only fallback during key rotation. |
+| `WCM_SECRET_KEY` | insecure placeholder | Encrypts saved credentials and signs sessions. If you change it, the service cannot read the saved secrets. |
+| `WCM_SECRET_KEY_PREVIOUS` | empty | Old key for decryption only, during a key rotation. |
 | `WCM_ADMIN_USER` | `admin` | GUI user. |
-| `WCM_ADMIN_PASSWORD` | `admin` (refused) | GUI password; must be strong unless a hash is set. |
-| `WCM_ADMIN_PASSWORD_HASH` | empty | Preferred scrypt hash; generate with `python -m app.cli hash-password`. |
-| `WCM_SESSION_VERSION` | `1` | Changing this invalidates all issued sessions. |
-| `WCM_ALLOW_INSECURE_DEFAULTS` | `false` | Only for local development; startup refuses default/short secrets otherwise. |
-| `WCM_PORT` | `8443` | Listen port inside the container and target of the published port. |
-| `WCM_PUBLISH_HOST` / `WCM_PUBLISH_PORT` | `0.0.0.0` / `8443` | Host address and port published by Compose. |
+| `WCM_ADMIN_PASSWORD` | `admin` (refused) | GUI password. It must be strong if no hash is set. |
+| `WCM_ADMIN_PASSWORD_HASH` | empty | Recommended scrypt hash. Make it with `python -m app.cli hash-password`. |
+| `WCM_SESSION_VERSION` | `1` | If you change it, all sessions stop. |
+| `WCM_ALLOW_INSECURE_DEFAULTS` | `false` | Only for local development. Without it, the service does not start with default or short secrets. |
+| `WCM_PORT` | `8443` | Listen port in the container and target of the published port. |
+| `WCM_PUBLISH_HOST` / `WCM_PUBLISH_PORT` | `0.0.0.0` / `8443` | Host address and port that Compose publishes. |
 | `WCM_TLS_MODE` | `self-signed` | `self-signed`, `custom` or `off`. |
 | `WCM_SSL_CERTFILE` / `WCM_SSL_KEYFILE` | `/certs/server.crt|key` | Certificate paths. |
-| `WCM_CERT_HOST` | `localhost` | Hostname for generated certificate SAN. |
-| `WCM_TLS_SAN` | empty | Extra SAN entries, e.g. `DNS:cams.example.com,IP:192.168.1.10`. |
-| `WCM_KNOWN_HOSTS` | empty | Optional `known_hosts` file for strict SSH host key checking. |
-| `WCM_TZ` | `UTC` | Timezone for filenames, active hours and display. Timestamps in the DB stay UTC. |
-| `WCM_ROOT_PATH` | empty | Sub-path when behind a reverse proxy, e.g. `/webcams`. |
-| `WCM_COOKIE_SECURE` | `true` | Set to `false` only for local HTTP development. |
-| `WCM_TRUSTED_PROXIES` | empty | Comma-separated proxy IPs/CIDRs whose `X-Forwarded-*` headers are trusted. |
-| `WCM_MAX_FETCH_CONCURRENCY` | `8` | Global parallel camera fetches. |
-| `WCM_MAX_IMAGE_CONCURRENCY` | `4` | Global parallel Pillow decodes/conversions. |
-| `WCM_MAX_UPLOAD_CONCURRENCY` | `4` | Global parallel destination workers. |
-| `WCM_CLAIM_TIMEOUT_SECONDS` | `1800` | Stale in-progress upload claims are returned to the queue after this time. |
-| `WCM_MAX_DOWNLOAD_BYTES` | `26214400` | Hard limit per camera response. |
+| `WCM_CERT_HOST` | `localhost` | Host name in the SAN of the generated certificate. |
+| `WCM_TLS_SAN` | empty | More SAN entries. Example: `DNS:cams.example.com,IP:192.168.1.10`. |
+| `WCM_KNOWN_HOSTS` | empty | Optional `known_hosts` file for strict SSH host key checks. |
+| `WCM_TZ` | `UTC` | Time zone for file names, active hours and the GUI. The database keeps UTC. |
+| `WCM_ROOT_PATH` | empty | Sub-path behind a reverse proxy. Example: `/webcams`. |
+| `WCM_COOKIE_SECURE` | `true` | Set it to `false` only for local HTTP development. |
+| `WCM_TRUSTED_PROXIES` | empty | Proxy IPs or CIDRs, with commas between them. The service trusts their `X-Forwarded-*` headers. |
+| `WCM_MAX_FETCH_CONCURRENCY` | `8` | Maximum number of camera requests at the same time. |
+| `WCM_MAX_IMAGE_CONCURRENCY` | `4` | Maximum number of image conversions at the same time. |
+| `WCM_MAX_UPLOAD_CONCURRENCY` | `4` | Maximum number of destinations that send at the same time. |
+| `WCM_CLAIM_TIMEOUT_SECONDS` | `1800` | After this time, an image that is "in progress" goes back into the queue. |
+| `WCM_MAX_DOWNLOAD_BYTES` | `26214400` | Maximum size of one camera response. |
 | `WCM_LOG_LEVEL` | `INFO` | Python log level. |
-| `WCM_SCHEDULER_ENABLED` | `true` | Disable scheduled captures (manual tests still work). |
-| `WCM_PUID` / `WCM_PGID` | `1000` | UID/GID the container drops to. |
+| `WCM_SCHEDULER_ENABLED` | `true` | Set it to `false` to stop scheduled captures. Manual tests continue to work. |
+| `WCM_PUID` / `WCM_PGID` | `1000` | UID and GID of the container process. |
 
-`data/` holds the SQLite database, snapshots, fallback images and backups. `certs/`
-holds the generated certificate. Both are bind-mounted into the container.
+`data/` contains the SQLite database, the images, the placeholder images and the
+backups. `certs/` contains the generated certificate. The container mounts the two
+folders.
 
-## Using the GUI
+## Use the GUI
 
 ### Destinations
 
-Cameras can be created and previewed before any destination exists; images are then
-only stored in the local cache. Create destinations when you want uploads. Supported
-protocols:
+You can add a camera and see its image before you add a destination. Without a
+destination, the images stay in the local cache. Add a destination to send the images.
+These types are available:
 
-- **FTPS** – explicit (`AUTH TLS`, normally port 21) or implicit (TLS from connect,
-  normally port 990), password authentication, passive/active mode, optional
-  certificate verification. The data connection reuses the control TLS session, which
-  many vsftpd/ProFTPD setups require.
-- **SFTP** – password or private key (RSA/ECDSA/Ed25519, optional passphrase).
-- **SCP** – password or private key. Directories and atomic renames use SSH exec
-  commands (`mkdir -p`, `mv`), so SCP-only servers work; disable *atomic upload* if
-  the server has no shell and refuses temp files.
-- **Email** – sends each image as an attachment, one message per image.
-- **Telegram** – sends each image as a photo (as a document above 10 MB).
+- **FTPS**: explicit TLS (`AUTH TLS`, usually port 21) or implicit TLS (TLS from the
+  start, usually port 990). Password authentication, passive or active mode and an
+  optional certificate check. The data connection uses the TLS session of the control
+  connection again. Many vsftpd and ProFTPD servers need this.
+- **SFTP**: password or private key (RSA, ECDSA or Ed25519, optional passphrase).
+- **SCP**: password or private key. Folders and renames use SSH commands (`mkdir -p`,
+  `mv`). Thus, servers with only SCP also work. If the server has no shell and refuses
+  temporary files, turn off *Send to a temporary file first*.
+- **Email**: sends each image as an attachment. Each message contains one image.
+- **Telegram**: sends each image as a photo. An image larger than 10 MB goes as a
+  document.
 
-The base directory is absolute. Each camera link renders a relative directory below it.
-"Test connection" writes, renames and deletes a test file in the base directory.
+The remote folder is an absolute path. Each camera adds a relative folder below it.
+"Test connection" writes a test file to the remote folder, renames it and deletes it.
 
-Each destination chooses when it uploads:
+Each destination has a send time:
 
-- **Right after capture** – a few seconds after each capture.
-- **On a fixed interval** – every N minutes.
-- **On a schedule (cron)** – at the times of a five-field crontab expression
-  (`minute hour day month weekday`) in `WCM_TZ`, e.g. `0 8,12,18 * * *` for 8:00, 12:00
-  and 18:00, or `*/15 6-20 * * 1-5` for every 15 minutes from 6 to 20 h on weekdays.
-  The destination page shows the next three times. Everything queued until then is
-  uploaded in one run; "Retry failed" still uploads at once.
+- **Right after capture**: some seconds after each capture.
+- **On a fixed interval**: each N minutes.
+- **On a schedule (cron)**: at the times of a crontab expression with five fields
+  (`minute hour day month weekday`) in `WCM_TZ`. Example: `0 8,12,18 * * *` sends at
+  8:00, 12:00 and 18:00. `*/15 6-20 * * 1-5` sends each 15 minutes from 6:00 to 20:59,
+  Monday to Friday. The destination page shows the next three times. One run sends
+  all images in the queue. "Send failed images again" sends at once.
 
-Email and Telegram destinations use the mail server and the bot configured for
-notifications under **Settings**, even when notifications themselves are switched off.
-Each destination only chooses its recipients (email addresses or chat IDs); left empty,
-the notification recipients are used. They send only the **newest image of each
-camera** per run: an image that is still unsent when a newer one arrives is skipped
-(the queue holds at most one waiting image per camera), and nothing is caught up after an outage. With *On a fixed interval* (the default for a
-new email/Telegram destination: every 60 minutes) that means one image per camera per
-interval; *Right after capture* sends every image. For cameras with several parameter
-sets, only the first enabled set is sent. Fallback images are not sent; outages are
-reported by notifications. "Save and test" sends a test image.
+Each destination type has an icon in the GUI. The GUI uses only icons from Material
+Design Icons (MDI).
 
-SSH host keys are strict by default: if the server exists in the configured
-`known_hosts` (`WCM_KNOWN_HOSTS`), that key is enforced. A host that is not present is
-pinned on first successful use (TOFU); later mismatches are rejected. Reset the pin in
-the destination page only after verifying a legitimate key change.
+Email and Telegram destinations use the mail server and the bot from **Settings**.
+This is also true when the notifications are off. Each destination has only its
+recipients: email addresses or chat IDs. If the field is empty, the destination uses
+the recipients of the notifications.
+
+The server keeps the newest image of each parameter set of each camera. On an
+interval or a schedule, an email or Telegram destination sends one image of each
+camera at each send time. Select the image on the destination page:
+
+- **Newest image at the send time**: the image that the server has at the send time.
+- **First image after the send time**: the first image that the camera captures after
+  the send time. The destination sends it immediately.
+
+The destination does not send the same image two times. Images are not in the queue
+before the send time. Thus, the queue and the list "Last images sent" contain only the
+images that the destination sends. With **Right after capture**, the destination sends
+each image. A new email or Telegram destination uses an interval of 60 minutes.
+
+If the camera has no new image since the last send time, the destination sends
+nothing. For a camera with more than one parameter set, select the set for each email
+or Telegram destination on the camera page (**Image set**). The default is the first
+active set. These destinations do not send placeholder images. The notifications tell
+you about outages. "Save and test" sends a test image.
+
+SSH host keys are strict by default. If the server is in the `known_hosts` file
+(`WCM_KNOWN_HOSTS`), the service uses that key. For a server that is not in the file,
+the service keeps the key from the first good connection (TOFU). After that, it refuses
+a different key. Reset the kept key on the destination page only if you know that the
+key of the server changed.
 
 ### Cameras
 
-- **Protocol and IP/domain belong to the camera.** Up to **three parameter sets per
-  camera** add only the path and parameters, e.g. a small preview and a large snapshot.
-  Each set has its own interval in minutes, optional active hours, local filename
-  template and optional archive/current filename overrides.
-- **Test this set** fetches and shows the image from the current unsaved form values.
-  **Capture now** starts one manual capture for every enabled set.
-- Snapshot interval in minutes with quick picks (minimum 10 s), optional active hours,
-  fixed offset and random spread in seconds. Each set has its own wall-clock schedule.
-- The destination editor always shows the resolved archive and current-image paths for
-  every enabled set, using the current (unsaved) form values.
-- Optional active window in `WCM_TZ`; outside it no captures run and no alarms fire.
-- Failure threshold before "offline", recovery successes before "recovered", optional
-  frozen-image threshold based on identical SHA-256 hashes.
-- Fallback modes:
-  - `off`
-  - `once` – on the offline transition, upload only the latest filename
-  - `every_slot` – for every missed slot, upload the fallback under the archive and
-    latest filenames the real image would have used
-- The placeholder image is set once under **Settings → Placeholder image**: your own
-  image, or (without one) a generated "No signal" image with camera name and time. A
-  camera can use its own image instead (camera page → *Advanced*). Both places show a
-  preview of the image that would be uploaded, and of a newly chosen file before
-  saving.
-- Template placeholders: `{camera}`, `{camera_slug}`, `{variant}`, `{variant_slug}`,
-  `{destination}`, `{destination_slug}`, `{timestamp}` (local, supports format specs),
-  `{utc}`, `{date}`, `{time}`, `{ext}`.
+- **The protocol and the IP address or domain belong to the camera.** A camera has up
+  to **three parameter sets**. Each set adds only its path and its parameters. Example:
+  a small preview and a large image.
+- Each set has its interval in minutes, optional active hours and optional file names
+  for the archive and the latest file.
+- **Test** gets one image with the values on the page and shows it. It does not save
+  the values. **Capture now** starts one capture for each active set.
+- The interval is in minutes. The minimum is 10 seconds. There are buttons for usual
+  intervals. Each set can also have a fixed offset and a random delay in seconds. Each
+  set has its own schedule that follows the clock.
+- For each destination, the camera page shows the archive path and the latest path of
+  each active set. It uses the values on the page, also when you did not save them.
+- Active hours use `WCM_TZ`. Outside the active hours, there are no captures and no
+  alarms.
+- A failure threshold sets when a camera is "offline". A recovery threshold sets when
+  it is "online" again. An optional threshold finds images that do not change (same
+  SHA-256 hash).
+- The server saves the local copies with a fixed file name. You cannot change it.
+- When offline:
+  - `off`: send nothing.
+  - `once`: when the camera goes offline, send the placeholder one time, only as the
+    latest file.
+  - `every_slot`: for each capture that fails, send the placeholder with the archive
+    name and the latest name of the missing image.
+- Set the placeholder image in **Settings → Placeholder image**. Use your image or the
+  generated "No signal" image with the camera name and the time. A camera can also have
+  its own image (camera page → *Advanced*). The two pages show the image that the
+  destinations get. They also show a new file before you save it.
+- Placeholders in file names: `{camera}`, `{camera_slug}`, `{variant}`,
+  `{variant_slug}`, `{destination}`, `{destination_slug}`, `{timestamp}` (local time,
+  with format specs), `{utc}`, `{date}`, `{time}`, `{ext}`.
 
-### Snapshot URL presets
+### Camera paths by brand
 
-Each parameter set has an optional **Start this set from a camera brand** section.
-Choosing a vendor fills only the set's path and parameters. The camera protocol,
-IP/domain and authentication type are never overwritten. Changing resolution or Axis
-compression updates the path immediately. The resolved request URL is always shown,
-and **Test this set** checks the current values without saving.
+Each parameter set has the section **Find the path from the camera brand**. When you
+select a brand, the GUI fills in only the path and the parameters of the set. It does
+not change the protocol, the IP address or domain, or the authentication. When you
+change the resolution or the Axis compression, the path changes immediately. The GUI
+always shows the full URL. **Test** checks the values without saving them.
 
-| Vendor | Example | Per-request resolution | Per-request compression |
+| Brand | Example | Resolution per request | Compression per request |
 |---|---|---|---|
-| **Axis** | `http://CAMERA-IP/axis-cgi/jpg/image.cgi?resolution=1280x720&compression=25` | yes | yes (`0..100`, higher = smaller/lower quality) |
-| **Hikvision** | `http://CAMERA-IP/ISAPI/Streaming/channels/101/picture?videoResolutionWidth=1280&videoResolutionHeight=720` | optional, often ignored | no; set on device |
-| **Reolink** | `http://CAMERA-IP/cgi-bin/api.cgi?cmd=Snap&channel=0&rs=abc12345` | no | no; follows main stream |
-| **Dahua** | `http://CAMERA-IP/cgi-bin/snapshot.cgi?channel=1` | no | no; follows snapshot format |
-| **Amcrest** | `http://CAMERA-IP/cgi-bin/snapshot.cgi?channel=1` | no | no; follows snapshot format |
-| **Uniview** | `http://CAMERA-IP/LAPI/V1.0/Channels/1/Media/Video/Streams/0/Snapshot` | no | no; stream 0 = main |
+| **Axis** | `http://CAMERA-IP/axis-cgi/jpg/image.cgi?resolution=1280x720&compression=25` | yes | yes (`0..100`, higher = smaller file, lower quality) |
+| **Hikvision** | `http://CAMERA-IP/ISAPI/Streaming/channels/101/picture?videoResolutionWidth=1280&videoResolutionHeight=720` | optional, often ignored | no, set it on the device |
+| **Reolink** | `http://CAMERA-IP/cgi-bin/api.cgi?cmd=Snap&channel=0&rs=abc12345` | no | no, same as the main stream |
+| **Dahua** | `http://CAMERA-IP/cgi-bin/snapshot.cgi?channel=1` | no | no, same as the snapshot format |
+| **Amcrest** | `http://CAMERA-IP/cgi-bin/snapshot.cgi?channel=1` | no | no, same as the snapshot format |
+| **Uniview** | `http://CAMERA-IP/LAPI/V1.0/Channels/1/Media/Video/Streams/0/Snapshot` | no | no, stream 0 = main |
 
 Notes:
 
-- **Axis** is the only vendor here with documented resolution *and* compression per
-  snapshot. Use Digest over HTTP, Basic over HTTPS. High quality ≈ 10–25, preview ≈ 75+.
-- **Hikvision** uses Digest. Channel IDs are `camera × 100 + 1` (`101`, `201`, …).
-  The width/height parameters are documented but frequently ignored on NVR/DVR;
-  ISAPI has no quality parameter.
-- **Reolink** channels are 0-based; `rs` is a cache-buster. Basic auth works on most
-  firmware; the documented alternative is `user`/`password` query parameters.
-- **Dahua/Amcrest** use channel 1-based numbering; `subtype` is not a documented
-  snapshot parameter.
-- **Uniview** uses Digest; stream `0` is main, `1` is sub.
-- All URLs are HTTP examples. Use HTTPS where the camera supports it, and avoid
-  embedding credentials in the URL (use the Authentication fields).
+- **Axis** is the only brand in this list with documented resolution *and* compression
+  for each image. Use Digest over HTTP and Basic over HTTPS. High quality: 10 to 25.
+  Preview: 75 or more.
+- **Hikvision** uses Digest. The channel ID is `camera × 100 + 1` (`101`, `201`, …).
+  The documentation has width and height parameters, but many NVR and DVR devices
+  ignore them. ISAPI has no quality parameter.
+- **Reolink** channels start at 0. `rs` prevents a cached response. Basic
+  authentication works on most firmware. The documented alternative is the query
+  parameters `user` and `password`.
+- **Dahua and Amcrest** channels start at 1. `subtype` is not a documented snapshot
+  parameter.
+- **Uniview** uses Digest. Stream `0` is the main stream, `1` is the sub stream.
+- All URLs are HTTP examples. Use HTTPS if the camera supports it. Do not put
+  credentials in the URL. Use the authentication fields.
 - Sources: [Axis VAPIX video streaming](https://developer.axis.com/vapix/network-video/video-streaming/),
   [Hikvision ISAPI guide](https://github.com/loozhengyuan/hikvision-sdk/blob/master/resources/isapi.pdf),
   [Reolink HTTP API v8](https://github.com/rgl/reolink-e1-zoom-playground/blob/main/reolink-camera-http-api-user-guide.pdf),
   [Amcrest/Dahua CGI SDK](https://s3.amazonaws.com/amcrest-files/AMCREST_CGI_SDK_API.pdf).
 
-Uploads run through a persistent queue. A destination worker opens one connection per
-run and delivers a batch. For a fixed `latest` filename, only the newest queued
-version is uploaded after an outage. Retries back off 30 s, 2 min, 10 min, 30 min, then
-hourly; transfers expire after the configured maximum age. Local files are kept while a
-transfer is pending and also when a transfer failed, so "re-queue failed transfers"
-can retry it; retention eventually removes them. Work queued for a destination that
-is then disabled expires after the destination's maximum age as well, so its files
-are not kept forever. With "Give up after" set to `0`, unsent files are kept until they
-are delivered.
+### Queue
+
+The destinations get their images through a queue. The queue keeps its data after a
+restart. For each run, a destination opens one connection and sends a batch. After an
+outage, a fixed latest file gets only the newest image. The delays between attempts
+are 30 s, 2 min, 10 min, 30 min, then 1 h. An image expires after the maximum age of
+the destination.
+
+The server keeps the local file while the image is in the queue. It also keeps the
+file when the image failed, so that "Send failed images again" can send it. The
+retention removes the file later. Images for a destination that is not active also
+expire after the maximum age of the destination. If "Give up after" is `0`, the server
+keeps each image until the destination gets it.
 
 ### Notifications
 
-Configure SMTP (STARTTLS, SSL/TLS or plain) and/or Telegram in **Settings**. Each
-trigger can be toggled: camera offline/recovery/stale, destination
-offline/recovery, permanently failed fallback uploads, uploads that are given up,
-and a nearly full data disk. Failed deliveries are retried every 5 minutes for up to
-24 hours. Notifications are sent only
-on state transitions. Muted cameras still detect outages but do not notify. Use the
-test buttons to verify delivery.
+Set up SMTP (STARTTLS, SSL/TLS or no encryption) and Telegram in **Settings**. You can
+turn on or off each event:
+
+- camera offline, camera online again, image unchanged
+- destination offline, destination available again
+- placeholder not sent, images not sent
+- data disk almost full
+
+If a notification fails, the server tries again each 5 minutes for up to 24 hours. The
+server sends a notification only when the state changes. A muted camera continues to
+find outages, but it does not send notifications. Use the test buttons to make sure
+that the notifications arrive.
 
 ## TLS and reverse proxy
 
-Self-signed HTTPS is the default. The container renews the self-signed certificate at
-startup once it expires within 30 days. Certificates are read only at startup, also in
-`custom` mode: after renewing a custom certificate, restart the container. Webcam
-Manager warns on the dashboard and by notification 30 days before the served
-certificate expires.
+Self-signed HTTPS is the default. When the self-signed certificate expires in less
+than 30 days, the container makes a new one at startup. The container reads
+certificates only at startup. This is also true in `custom` mode: after you renew a
+custom certificate, restart the container. Webcam Manager shows a warning on the
+dashboard and sends a notification 30 days before the certificate expires.
 
-For production, terminate TLS at a reverse proxy and optionally bind the container to
+For production, use a reverse proxy for TLS. You can also bind the container to
 localhost:
 
 ```dotenv
@@ -306,8 +354,9 @@ server {
 }
 ```
 
-Behind a sub-path, set `WCM_ROOT_PATH=/webcams` and **strip** the prefix before
-forwarding to the app (the trailing slash in `proxy_pass` does this):
+For a sub-path, set `WCM_ROOT_PATH=/webcams`. The proxy must **remove** the prefix
+before it sends the request to the app. In nginx, the slash at the end of
+`proxy_pass` does this:
 
 ```nginx
 location /webcams/ {
@@ -320,13 +369,13 @@ location /webcams/ {
 
 Caddy: `handle_path /webcams/* { reverse_proxy 127.0.0.1:8443 }`.
 
-If you keep the app's own TLS, use `https://127.0.0.1:8443` with certificate
-verification disabled in the proxy, or add the self-signed certificate to the proxy
-trust store.
+If you keep the TLS of the app, use `https://127.0.0.1:8443`. Then turn off the
+certificate check in the proxy, or add the self-signed certificate to the trust store
+of the proxy.
 
-## Operations
+## Operation
 
-Install, update and rollback all use `scripts/install.sh`:
+Use `scripts/install.sh` to install, update and roll back:
 
 ```bash
 ./scripts/install.sh                 # install, or update if already installed
@@ -341,87 +390,102 @@ Install, update and rollback all use `scripts/install.sh`:
 docker compose logs -f webcam-manager
 ```
 
-`scripts/update.sh` is kept as a deprecated wrapper around
-`scripts/install.sh --update`. All scripts accept `--help`:
+`scripts/update.sh` is an old wrapper around `scripts/install.sh --update`. Do not use
+it for new installations. All scripts accept `--help`:
 
 | Script | Purpose |
 |---|---|
 | `scripts/install.sh` | Install, update and roll back |
-| `scripts/backup.sh` | Consistent database and `.env` backup |
-| `scripts/gen-certs.sh` | Generate the self-signed certificate |
-| `scripts/smoke-test.sh` | Start the configured image and check health/login (`--build` for a local build) |
-| `scripts/release.sh` | Set version, tag and push a release |
+| `scripts/backup.sh` | Backup of the database and `.env` |
+| `scripts/gen-certs.sh` | Make the self-signed certificate |
+| `scripts/smoke-test.sh` | Start the image and check health and sign-in (`--build` for a local build) |
+| `scripts/release.sh` | Set the version, make a tag and push a release |
 
-`install.sh --update` pulls the target release image before stopping the running
-container. It then stops the container, archives the complete `data/` directory
-(database, snapshots, fallback images) plus `.env`, and restarts it after the new image
-is healthy. Rollback fetches the previous image first, then restores the database,
-payloads and `.env`. Expect update downtime proportional to the size of `data/`; for
-very large caches, clean old snapshots first.
+`install.sh --update` does these steps:
 
-The update prints `Installed: <version> -> target: <version>`. It stops with an error
-when the release tags cannot be fetched (instead of silently reinstalling the current
-version); fix the repository access or pass `--offline` to use the tags already in the
-checkout. When the target is already installed it does nothing (`--force` reinstalls),
-and it refuses to downgrade unless a version is chosen with `--ref`.
+1. It pulls the image of the new release while the old container continues to run.
+2. It stops the container.
+3. It makes an archive of the full `data/` folder (database, images, placeholder
+   images) and `.env`.
+4. It starts the new container and waits until it is healthy.
 
-Recovery points are written to `recovery/update-<timestamp>/` next to `.env` (mode
-`0700`), outside the container-writable `data/` volume, so a compromised container
-cannot plant a "backup" that a later rollback would execute on the host. Older
-recovery points under `data/backups/` are still accepted, but strictly validated and
-without restoring their `.env` copy. After a successful update only the newest three
-recovery points are kept (`WCM_KEEP_RECOVERY_POINTS`); older and rolled-back ones are
-removed, together with release images that neither the running installation nor a
-remaining recovery point uses. Older recovery points under `data/backups/` are left
-alone; remove them by hand.
+A rollback gets the previous image first. Then it restores the database, the images
+and `.env`. The update stops the service for some time. This time increases with the
+size of `data/`. For a very large cache, delete old images before the update.
+
+The update shows `Installed: <version> -> target: <version>`. If the script cannot get
+the release tags, it stops with an error. It does not install the current version
+again. Correct the access to the repository, or use `--offline` to use the tags that
+are in the checkout. If the target version is installed, the script does nothing
+(`--force` installs again). The script does not install an older version unless you
+select it with `--ref`.
+
+The script writes recovery points to `recovery/update-<timestamp>/` next to `.env`
+(mode `0700`). This folder is outside the `data/` volume, which the container can
+write. Thus, a container that an attacker controls cannot put a "backup" there that a
+later rollback runs on the host. The script also accepts older recovery points in
+`data/backups/`. It checks them strictly and does not restore their `.env` copy.
+
+After a good update, the script keeps only the newest three recovery points
+(`WCM_KEEP_RECOVERY_POINTS`). It removes older recovery points and recovery points
+that a rollback used. It also removes release images that the installation and the
+remaining recovery points do not use. The script does not remove older recovery points
+in `data/backups/`. Remove them manually.
 
 ### Container images and local builds
 
 The default `docker-compose.yml` pulls `ghcr.io/reschcloud/webcam-manager:<version>`.
-`install.sh` pins `WCM_IMAGE` in `.env` to the installed release tag and records
-`WCM_BUILD=0`. `--build` switches to `webcam-manager:local` and uses
-`docker-compose.build.yml`; this is useful for development (`--ref main --build`), forks,
-or refs that have no published image. The base Compose file never builds implicitly.
+`install.sh` writes the installed release tag to `WCM_IMAGE` in `.env` and sets
+`WCM_BUILD=0`. `--build` uses `webcam-manager:local` and `docker-compose.build.yml`.
+This is for development (`--ref main --build`), forks, or refs without a published
+image. The base Compose file does not build.
 
-Schema migrations run automatically at container start. Before a pending migration the
-app writes a consistent SQLite backup to `data/backups/pre-migration-*.sqlite3`.
+The container applies schema migrations at start. Before a migration, the app writes a
+backup of the SQLite database to `data/backups/pre-migration-*.sqlite3`.
 
-## Security notes
+## Security
 
-- Stored camera/destination credentials and notification tokens are encrypted with
-  Fernet using an HKDF-derived key. The SQLite file alone is not enough to recover
-  them; back up `.env` with the database.
-- Startup **refuses** default or short secrets and the default admin password. Use
-  `install.sh`, or set a 32+ character `WCM_SECRET_KEY` and a strong admin password.
-  `WCM_ALLOW_INSECURE_DEFAULTS=true` exists only for local development.
-- Single admin account. Prefer `WCM_ADMIN_PASSWORD_HASH` over a plaintext password.
-  Sessions are tagged with `WCM_SESSION_VERSION`; changing it invalidates all sessions.
-  Login attempts are rate limited (5/minute per client IP; proxy forwarding headers are
-  trusted only from `WCM_TRUSTED_PROXIES`, using the rightmost untrusted address).
-- CSRF tokens on every POST, strict CSP, `HttpOnly`/`SameSite` session cookie.
-- HTTP library logs are kept at WARNING and a logging filter redacts query values and
-  Telegram bot tokens. SMTP TLS verifies the server certificate; plaintext SMTP may not
-  be used with authentication.
-- Camera redirects are followed only within the same origin and never downgraded from
-  HTTPS to HTTP, so credentials are not forwarded to another host.
-- SSH host keys are strict by default; TOFU is an explicit opt-out per destination.
-- `.env`, backups and generated keys are created with mode `0600`; the installer no
-  longer prints the admin password to the terminal.
-- The container runs as `WCM_PUID:WCM_PGID` (default 1000) after fixing volume
-  ownership. No recursive `chown` is performed on every start.
-- Reverse proxy access to camera/destination test endpoints is admin-only but can
-  reach internal networks; this is inherent to the feature.
+- The service encrypts the saved credentials of cameras and destinations and the
+  notification tokens. It uses Fernet with a key from HKDF. The SQLite file alone does
+  not give the credentials. Back up `.env` together with the database.
+- The service **does not start** with default or short secrets or with the default
+  admin password. Use `install.sh`, or set a `WCM_SECRET_KEY` with 32 or more
+  characters and a strong admin password. `WCM_ALLOW_INSECURE_DEFAULTS=true` is only
+  for local development.
+- There is one admin account. Use `WCM_ADMIN_PASSWORD_HASH`, not a password in plain
+  text. Each session contains `WCM_SESSION_VERSION`. If you change it, all sessions
+  stop.
+- The service accepts 5 sign-in attempts for each client IP in each minute. It trusts
+  forwarding headers only from `WCM_TRUSTED_PROXIES`. It uses the rightmost address
+  that it does not trust.
+- Each POST request has a CSRF token. The service uses a strict CSP and an `HttpOnly`
+  and `SameSite` session cookie.
+- The HTTP libraries log only at WARNING level. A log filter hides query values and
+  Telegram bot tokens. SMTP with TLS checks the server certificate. SMTP without
+  encryption cannot use authentication.
+- The service follows a camera redirect only to the same origin. It never changes from
+  HTTPS to HTTP. Thus, it does not send credentials to a different host.
+- SSH host keys are strict by default. You can turn this off for each destination.
+- The installer makes `.env`, backups and keys with mode `0600`. It does not show the
+  admin password in the terminal.
+- The container process runs as `WCM_PUID:WCM_PGID` (default 1000). The container
+  corrects the owner of the volumes at start. It does not do a recursive `chown` at
+  each start.
+- Only the admin can use the test functions for cameras and destinations. These
+  functions can connect to internal networks. This is necessary for their function.
 
-### Network egress
+### Network access
 
-The container can reach any host configured as a camera or upload destination, plus
-SMTP/Telegram (for notifications and email/Telegram destinations). In sensitive networks, restrict egress at the container/firewall level
-to the required camera, NAS/SSH and notification endpoints, and keep management or
-cloud metadata ranges out of reach. This limits the impact of a compromised admin
-session.
+The container can connect to each host that you set as a camera or a destination. It
+also connects to SMTP and Telegram for notifications and for email and Telegram
+destinations. In sensitive networks, limit the access of the container with a
+firewall. Permit only the necessary cameras, NAS or SSH servers and notification
+services. Block management networks and cloud metadata addresses. This decreases the
+damage if an attacker gets an admin session.
 
-For servers that cannot overwrite an existing file on rename, disable *atomic upload*;
-the app intentionally never deletes the last good remote file on a rename failure.
+Some servers cannot replace a file during a rename. For these servers, turn off *Send
+to a temporary file first*. If a rename fails, the app does not delete the last good
+file on the server.
 
 ## Development
 
@@ -447,7 +511,7 @@ WCM_DATA_DIR=./data WCM_SECRET_KEY=dev-secret .venv/bin/alembic upgrade head
 WCM_DATA_DIR=./data WCM_SECRET_KEY=dev-secret .venv/bin/alembic check
 ```
 
-Optional protocol tests against real servers:
+Optional protocol tests with real servers:
 
 ```bash
 docker compose -f docker-compose.test.yml up -d
@@ -467,41 +531,36 @@ python -m app.cli rotate-key
 
 ## Troubleshooting
 
-- **Login redirects back to the login page** – `WCM_COOKIE_SECURE=true` over plain
-  HTTP. Use HTTPS or set it to `false` for local development.
-- **FTPS connects but transfers fail** – enable passive mode; TLS session reuse is
-  already implemented. For implicit FTPS choose the implicit mode and port 990.
-- **SSH host key mismatch** – only after verifying the server, reset the pinned
-  fingerprint in the destination page.
-- **SCP upload fails on a restricted server** – disable *atomic upload*; the server
-  must still allow directory creation via shell.
-- **Camera returns 200 but no usable image** – HTML/login pages are rejected by image
-  validation; check the camera authentication mode.
-- **Container unhealthy** – `docker compose logs webcam-manager`. Ports, certificate
-  paths and volume permissions are the usual causes.
+| Problem | Cause and remedy |
+|---|---|
+| After sign-in, the login page shows again. | `WCM_COOKIE_SECURE=true` with plain HTTP. Use HTTPS, or set it to `false` for local development. |
+| FTPS connects, but the files do not arrive. | Use passive mode. The service already uses the TLS session again. For implicit FTPS, select implicit TLS and port 990. |
+| The SSH host key is not correct. | First make sure that the server is correct. Then reset the kept key on the destination page. |
+| SCP fails on a restricted server. | Turn off *Send to a temporary file first*. The server must permit `mkdir` through the shell. |
+| The camera sends HTTP 200, but no image. | The image check refuses HTML and login pages. Examine the authentication of the camera. |
+| The container is not healthy. | Run `docker compose logs webcam-manager`. Usual causes are ports, certificate paths and volume permissions. |
 
 ## Releases
 
-Tags of the form `vX.Y.Z` trigger `.github/workflows/release.yml`, which creates a
-GitHub release from `docs/release-notes/<version>.md` and publishes a multi-arch
-image to GHCR (`ghcr.io/reschcloud/webcam-manager`).
+A tag `vX.Y.Z` starts `.github/workflows/release.yml`. The workflow makes a GitHub
+release from `docs/release-notes/<version>.md`. It also publishes a multi-arch image to
+GHCR (`ghcr.io/reschcloud/webcam-manager`).
 
 ```bash
 ./scripts/release.sh <major.minor.patch>
 ```
 
-The script requires a clean worktree and an existing release notes file, updates the
-version in `app/__init__.py` and `pyproject.toml`, commits if needed, creates an
-annotated tag and pushes it. Release notes are written in English; notes for older
-releases remain in German.
+The script needs a clean worktree and a release notes file. It sets the version in
+`app/__init__.py` and `pyproject.toml` and makes a commit if necessary. Then it makes
+an annotated tag and pushes it. The release notes are in English. The notes of older
+releases stay in German.
 
 ## License
 
 European Union Public Licence v1.2 only (`EUPL-1.2`), see [`LICENSE`](LICENSE).
-EUPL-1.2 is a copyleft licence: if you distribute or communicate the work or a
-modified version, the source must remain available under the EUPL or a compatible
-licence listed in its appendix. The source is published at
-<https://github.com/reschcloud/webcam-manager>, and the running web interface links
-to it in the footer.
+EUPL-1.2 is a copyleft licence. If you distribute or communicate the work or a changed
+version, the source must stay available under the EUPL or a compatible licence from
+its appendix. The source is at <https://github.com/reschcloud/webcam-manager>. The
+footer of the web GUI has a link to it.
 
-The dependency licence audit is documented in [`docs/licensing.md`](docs/licensing.md).
+The audit of the dependency licences is in [`docs/licensing.md`](docs/licensing.md).

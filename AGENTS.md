@@ -89,8 +89,16 @@ docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
   available in templates.
 - **Email/Telegram destinations** reuse the notification SMTP server and bot; they
   store only `recipients` (empty = notification recipients) and never keep file-server
-  credentials. They get one `latest` transfer per camera (`remote_path` =
-  `camera-<id>`, first enabled set only, no fallback), so a run sends the newest image.
+  credentials. The newest image of each set is `data/preview/<camera>-set<set>.jpg`
+  (set 0 = camera without sets); the worker sends that file. Each link sends one set:
+  `CameraDestination.message_variant_id`, or the first enabled set (`queue.message_set`). "Right after capture"
+  queues one `message` transfer per capture (`remote_path` = `camera-<id>`, no
+  fallback). Interval/schedule destinations queue nothing at capture time:
+  `queue.start_message_run` runs at each run time and queues the newest capture
+  (`message_image="latest"`, never the same capture twice) or sets
+  `message_wait_since` so the first capture after it is queued (`"next"`). See ADR 0028.
+- **Local file names are fixed** (`timeslots.LOCAL_TEMPLATE`, with `{variant_slug}/`
+  for a parameter set). There is no user setting for them.
 - **`latest` transfers are superseded** by newer ones for the same remote path, already
   when the newer one is enqueued (pending only, never `in_progress`) and again at claim.
   Archive transfers are delivered in order. One connection per destination per batch.
@@ -109,7 +117,8 @@ docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
   Recovery points live in `recovery/` next to `.env`, never in the container-writable
   `data/`; rollback validates every value it reads and extracts into a fresh directory.
 - **Interval- and schedule-mode destinations** (`upload_schedule`, cron in `WCM_TZ`)
-  are normally timer-driven; a newly created worker
+  are normally timer-driven and keep a due time, so a wake-up does not move the next
+  run; a newly created worker
   gets one immediate wake-up. Use `wake_destinations(..., force=True)` for explicit
   retries.
 - **Secrets** are Fernet-encrypted with an HKDF key from `WCM_SECRET_KEY`. Changing the
@@ -122,6 +131,8 @@ docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
   Run `alembic check`; CI fails on drift.
 - **Template paths** must stay inside the snapshot root (local) or destination base
   directory (remote). Use the helpers in `app/timeslots.py`/`app/util.py`.
+- **Icons are MDI only** (`app/web/icons.py`, Jinja globals `mdi()` and
+  `destination_icon()`). Add new icons there from `@mdi/js`; no other icon sets.
 - **CSP blocks inline scripts.** Put JS in `app/static/app.js` (or `theme.js`), not in
   templates. The UI follows the microvms-acap calm tokens: one 15px font size,
   borderless surfaces, blue accent, status dots; theme is Auto/Light/Dark via

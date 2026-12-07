@@ -10,7 +10,7 @@ from urllib.parse import urlsplit, urlunsplit
 
 
 def utcnow() -> datetime:
-    """Naive UTC timestamp. SQLite columns and the scheduler all use naive UTC."""
+    """Naive UTC timestamp. The SQLite columns and the scheduler use naive UTC."""
     return datetime.now(UTC).replace(tzinfo=None)
 
 
@@ -31,7 +31,7 @@ MAX_RENDERED_LENGTH = 1000
 
 
 def _check_fields(template: str, what: str) -> None:
-    """Allow plain placeholders only: no attribute/index access, no huge widths."""
+    """Accept only simple placeholders: no attribute access, no index access, no large widths."""
     try:
         fields = list(_FORMATTER.parse(template))
     except ValueError as exc:
@@ -65,7 +65,7 @@ def render_template(template: str, context: dict[str, Any], *, what: str = "temp
 
 
 def safe_relative_path(rendered: str) -> str:
-    """Reject absolute paths and `..` so templates cannot escape the snapshot dir."""
+    """Refuse absolute paths and `..`. Thus, a template cannot go outside the image folder."""
     path = Path(rendered.replace("\\", "/"))
     if path.is_absolute() or any(part == ".." for part in path.parts):
         raise ValueError(f"template result must stay inside the target directory: {rendered!r}")

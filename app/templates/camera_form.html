@@ -13,11 +13,11 @@
   <div class="head-actions">
     {% if camera.url|web_url %}
     <a class="btn" href="{{ camera.url|web_url }}" target="_blank" rel="noopener noreferrer"
-       title="Open the camera's web interface ({{ camera.url|host }})">Open camera</a>
+       title="Open the web page of the camera ({{ camera.url|host }})">Open camera</a>
     {% endif %}
     <form method="post" action="{{ root }}/cameras/{{ camera.id }}/duplicate">
       <input type="hidden" name="_csrf" value="{{ csrf }}">
-      <button class="btn" type="submit" title="Copies the saved settings as a new, disabled camera">Duplicate</button>
+      <button class="btn" type="submit" title="Makes a copy of the saved settings. The copy is a new camera that is not active.">Duplicate</button>
     </form>
     <form method="post" action="{{ root }}/cameras/{{ camera.id }}/test">
       <input type="hidden" name="_csrf" value="{{ csrf }}">
@@ -37,7 +37,7 @@
     {% endif %}
     <div class="stack">
       {% if latest %}<p class="muted">Captured <time title="{{ latest.captured_at|dt }}">{{ latest.captured_at|ago }}</time></p>
-      {% else %}<p class="muted">No image yet – use Capture now.</p>{% endif %}
+      {% else %}<p class="muted">There is no image. Click Capture now.</p>{% endif %}
       {% if camera.last_error %}<p class="error-text">{{ camera.last_error }}</p>{% endif %}
     </div>
   </div>
@@ -67,7 +67,7 @@
             <option value="https" {% if form.url_scheme == 'https' %}selected{% endif %}>https</option>
           </select>
         </label>
-        <label>IP / domain<input name="url_host" id="camera_base_host" value="{{ form.url_host }}" required placeholder="e.g. 192.168.1.10" autocomplete="off"></label>
+        <label>IP / domain<input name="url_host" id="camera_base_host" value="{{ form.url_host }}" required placeholder="Example: 192.168.1.10" autocomplete="off"></label>
       </div>
     </div>
     <div class="grid two">
@@ -81,12 +81,12 @@
     </div>
     <div id="auth-basic" class="grid two">
       <label>Username<input name="username" value="{{ form.username }}" autocomplete="off"></label>
-      <label>Password<input type="password" name="password" autocomplete="new-password">{% if form.has_password %}<span class="field-help">Saved. Leave empty to keep it.</span>{% endif %}</label>
+      <label>Password<input type="password" name="password" autocomplete="new-password">{% if form.has_password %}<span class="field-help">A value is saved. To keep it, do not type a new value.</span>{% endif %}</label>
       {% if form.has_password %}<label class="check full"><input type="checkbox" name="clear_password"> Remove saved password</label>{% endif %}
     </div>
     <div id="auth-token" class="grid two">
-      <label>Token<input type="password" name="token" autocomplete="off">{% if form.has_token %}<span class="field-help">Saved. Leave empty to keep it.</span>{% endif %}</label>
-      <label id="auth-param-wrap"><span id="auth-param-label">Header / query parameter</span><input name="auth_param_name" id="auth_param_name" value="{{ form.auth_param_name }}" placeholder="e.g. X-Api-Key"></label>
+      <label>Token<input type="password" name="token" autocomplete="off">{% if form.has_token %}<span class="field-help">A value is saved. To keep it, do not type a new value.</span>{% endif %}</label>
+      <label id="auth-param-wrap"><span id="auth-param-label">Header / query parameter</span><input name="auth_param_name" id="auth_param_name" value="{{ form.auth_param_name }}" placeholder="Example: X-Api-Key"></label>
       {% if form.has_token %}<label class="check full"><input type="checkbox" name="clear_token"> Remove saved token</label>{% endif %}
     </div>
     <details class="advanced" id="request_options" {% if adv_errors in ['timeout_seconds', 'extra_headers'] or form.timeout_seconds != 20 or form.extra_headers.strip() not in ['{}', ''] %}open{% endif %}>
@@ -94,7 +94,7 @@
       <label class="check" id="verify_tls_row"><input type="checkbox" name="verify_tls" {% if form.verify_tls %}checked{% endif %}> Verify HTTPS certificate</label>
       <div class="grid two">
         <label>Timeout (s)<input type="number" name="timeout_seconds" min="1" max="30" value="{{ form.timeout_seconds }}" required></label>
-        <label class="full">Extra headers (JSON)<textarea name="extra_headers" rows="3" spellcheck="false">{{ form.extra_headers }}</textarea><span class="field-help">No secrets – use the token fields.</span></label>
+        <label class="full">Extra headers (JSON)<textarea name="extra_headers" rows="3" spellcheck="false">{{ form.extra_headers }}</textarea><span class="field-help">Do not put secrets here. Use the token fields.</span></label>
       </div>
     </details>
   </section>
@@ -120,20 +120,20 @@
         <label class="check"><input type="checkbox" name="variant_{{ variant.slot }}_enabled"
                id="variant_{{ variant.slot }}_enabled" {% if variant.enabled %}checked{% endif %}> Active</label>
         <button type="button" class="btn small" data-duplicate-variant="{{ variant.slot }}"
-                title="Copies this set into a free slot; save to keep it" hidden>Duplicate set</button>
+                title="Copies this set into an empty slot. Save the camera to keep the copy." hidden>Duplicate set</button>
       </div>
 
       <div class="grid name-path">
-        <label>Name<input name="variant_{{ variant.slot }}_name" value="{{ variant.name }}" placeholder="e.g. Large" {% if variant.enabled %}required{% endif %}></label>
+        <label>Name<input name="variant_{{ variant.slot }}_name" value="{{ variant.name }}" placeholder="Example: Large" {% if variant.enabled %}required{% endif %}></label>
         <label>Path<input name="variant_{{ variant.slot }}_path" id="variant_{{ variant.slot }}_path"
-                 value="{{ variant.url_path }}" autocomplete="off" placeholder="e.g. /axis-cgi/jpg/image.cgi"></label>
+                 value="{{ variant.url_path }}" autocomplete="off" placeholder="Example: /axis-cgi/jpg/image.cgi"></label>
       </div>
 
       <div class="url-row">
-        <p class="url-line" id="variant_{{ variant.slot }}_summary">{% if form.url_host %}<code>{{ form.url_scheme }}://{{ form.url_host }}{{ variant.url_path }}</code>{% else %}Enter IP / domain above.{% endif %}</p>
+        <p class="url-line" id="variant_{{ variant.slot }}_summary">{% if form.url_host %}<code>{{ form.url_scheme }}://{{ form.url_host }}{{ variant.url_path }}</code>{% else %}Type the IP address or the domain above.{% endif %}</p>
         <span id="variant_{{ variant.slot }}_test_status" class="test-status" role="status" aria-live="polite"></span>
         <button type="button" class="btn small variant-test" id="variant_{{ variant.slot }}_test"
-                title="Fetches an image with the unsaved settings"
+                title="Gets one image with the settings on this page. It does not save them."
                 data-preview-url="{{ root }}/cameras/preview"
                 data-variant-path="variant_{{ variant.slot }}_path"
                 data-base-scheme="camera_base_scheme"
@@ -147,7 +147,7 @@
       </div>
 
       <details class="advanced preset-card">
-        <summary>Don't know the path? Pick a brand</summary>
+        <summary>Find the path from the camera brand</summary>
         <div class="grid three">
           <label>Brand
             <select id="variant_{{ variant.slot }}_vendor">
@@ -172,11 +172,11 @@
             <input type="number" id="variant_{{ variant.slot }}_compression" min="0" max="100" value="25">
           </label>
         </div>
-        <p class="field-help" id="variant_{{ variant.slot }}_preset_note">Fills in the path for common brands.</p>
+        <p class="field-help" id="variant_{{ variant.slot }}_preset_note">Select a brand to get its usual path.</p>
         <div id="variant_{{ variant.slot }}_preset_conflict" class="preset-conflict" hidden>
-          <span>This replaces the current path.</span>
-          <button type="button" class="btn small" data-preset-action="keep" data-variant="{{ variant.slot }}">Keep current</button>
-          <button type="button" class="btn small primary" data-preset-action="replace" data-variant="{{ variant.slot }}">Use example</button>
+          <span>This replaces the path that you typed.</span>
+          <button type="button" class="btn small" data-preset-action="keep" data-variant="{{ variant.slot }}">Keep my path</button>
+          <button type="button" class="btn small primary" data-preset-action="replace" data-variant="{{ variant.slot }}">Use the brand path</button>
         </div>
       </details>
 
@@ -210,12 +210,11 @@
           <label>From<input type="time" name="variant_{{ variant.slot }}_active_from" value="{{ variant.active_from }}"></label>
           <label>Until<input type="time" name="variant_{{ variant.slot }}_active_until" value="{{ variant.active_until }}"></label>
         </div>
-        <div class="grid three">
-          <label>Local file<input name="variant_{{ variant.slot }}_local_filename_template" value="{{ variant.local_filename_template }}" {% if variant.enabled %}required{% endif %}></label>
+        <div class="grid two">
           <label>Latest image name<input name="variant_{{ variant.slot }}_latest" value="{{ variant.latest_filename }}" placeholder="As set under Destinations"></label>
           <label>All images pattern<input name="variant_{{ variant.slot }}_archive" value="{{ variant.archive_filename_template }}" placeholder="As set under Destinations"></label>
         </div>
-        <p class="field-help">Placeholders: <code>{camera_slug}</code> <code>{variant_slug}</code> <code>{timestamp}</code> <code>{date}</code> <code>{time}</code>. The two names replace the ones under Destinations for this set only.</p>
+        <p class="field-help">Placeholders: <code>{camera_slug}</code> <code>{variant_slug}</code> <code>{timestamp}</code> <code>{date}</code> <code>{time}</code>. For this set, these two names replace the names under Destinations.</p>
       </details>
     </details>
     {% endfor %}
@@ -231,11 +230,28 @@
           <input type="checkbox" name="link_{{ destination.id }}_enabled"
                  data-link-toggle="link-fields-{{ destination.id }}"
                  {% if link.enabled %}checked{% endif %}>
-          <span>{{ destination.name }}<span class="link-meta">{{ destination|destination_summary }}</span></span>
+          <span><span class="with-icon">{{ destination_icon(destination.protocol) }}{{ destination.name }}</span><span class="link-meta">{{ destination|destination_summary }}</span></span>
         </label>
         {% if destination.protocol in ['email', 'telegram'] %}
         <div id="link-fields-{{ destination.id }}" class="link-fields">
-          <p class="field-help">Sends the newest image of {% if form.variants|selectattr('enabled')|list|length > 1 %}the first image set{% else %}this camera{% endif %}{% if destination.upload_mode == 'interval' %} every {{ destination.upload_interval_seconds|every }}{% elif destination.upload_mode == 'schedule' %} on the schedule <code>{{ destination.upload_schedule }}</code>{% else %} after every capture{% endif %}.</p>
+          {% set usable = form.variants|selectattr('enabled')|list %}
+          {% set chosen = usable|selectattr('slot', 'equalto', link.message_set)|first if link.message_set else none %}
+          {% if usable|length > 1 %}
+          <div class="grid two">
+            <label>Image set
+              <select name="link_{{ destination.id }}_message_set">
+                <option value="0" {% if not chosen %}selected{% endif %}>First active set{% if usable %} ({{ usable[0].name }}){% endif %}</option>
+                {% for variant in usable %}
+                <option value="{{ variant.slot }}" {% if chosen and chosen.slot == variant.slot %}selected{% endif %}>{{ variant.name or 'Set ' ~ variant.slot }}</option>
+                {% endfor %}
+              </select>
+            </label>
+          </div>
+          {% else %}
+          <input type="hidden" name="link_{{ destination.id }}_message_set" value="{{ link.message_set }}">
+          {% endif %}
+          {% set source = ('the set "' ~ chosen.name ~ '"') if chosen else ('the first active set' if usable|length > 1 else 'this camera') %}
+          <p class="field-help">{% if destination.upload_mode == 'immediate' %}Sends each image of {{ source }}.{% else %}Sends one image of {{ source }} {% if destination.upload_mode == 'interval' %}every {{ destination.upload_interval_seconds|every }}{% else %}on the schedule <code>{{ destination.upload_schedule }}</code>{% endif %}: {% if destination.message_image == 'next' %}the first image after the send time{% else %}the newest image at the send time{% endif %}. If the camera has no new image, the destination sends nothing.{% endif %}</p>
         </div>
         {% else %}
         <div id="link-fields-{{ destination.id }}" class="link-fields">
@@ -249,7 +265,7 @@
             <label class="check"><input type="checkbox" name="link_{{ destination.id }}_latest_on"
                    data-toggle-field="link_{{ destination.id }}_latest_wrap" data-default="{variant_slug}.jpg"
                    {% if link.latest_filename %}checked{% endif %}>
-              <span>Latest image<span class="field-help">One file that is replaced with every capture – for a website or live view.</span></span></label>
+              <span>Latest image<span class="field-help">One file. Each capture replaces it. Use it for a web page or a live view.</span></span></label>
             <div class="choice-body" id="link_{{ destination.id }}_latest_wrap">
               <label>File name<input name="link_{{ destination.id }}_latest" value="{{ link.latest_filename }}"></label>
               <dl class="remote-preview" data-preview-kind="latest" data-destination="{{ destination.id }}" aria-live="polite" aria-label="Resulting files">
@@ -262,7 +278,7 @@
             <label class="check"><input type="checkbox" name="link_{{ destination.id }}_archive_on"
                    data-toggle-field="link_{{ destination.id }}_archive_wrap" data-default="{variant_slug}_{timestamp:%Y%m%d-%H%M%S%z}.jpg"
                    {% if link.archive_filename_template %}checked{% endif %}>
-              <span>All images<span class="field-help">A new file for every capture, named by date and time – a complete history. Webcam Manager never deletes files on the server.</span></span></label>
+              <span>All images<span class="field-help">One new file for each capture. The file name contains the date and the time. This gives a full history. Webcam Manager does not delete files on the server.</span></span></label>
             <div class="choice-body" id="link_{{ destination.id }}_archive_wrap">
               <label>File name pattern<input name="link_{{ destination.id }}_archive" value="{{ link.archive_filename_template }}"></label>
               <dl class="remote-preview" data-preview-kind="archive" data-destination="{{ destination.id }}" aria-live="polite" aria-label="Example file">
@@ -274,10 +290,10 @@
         {% endif %}
       </div>
     {% else %}
-      <p class="muted">No destination – images stay on this server. <a href="{{ root }}/destinations/new">Add a destination</a></p>
+      <p class="muted">No destination. The images stay on this server. <a href="{{ root }}/destinations/new">Add a destination</a></p>
     {% endfor %}
     {% if destinations and camera and not camera.enabled_links %}
-      <p class="muted">No destination – images stay on this server.</p>
+      <p class="muted">No destination. The images stay on this server.</p>
     {% endif %}
   </section>
 
@@ -306,11 +322,11 @@
         <img id="camera_placeholder_preview" src="{{ root }}{% if camera %}/cameras/{{ camera.id }}/placeholder.jpg{% else %}/settings/placeholder.jpg{% endif %}" alt="Placeholder image for this camera" width="360" height="203">
         <div class="stack">
           <label>Placeholder image<input type="file" name="fallback_image" accept="image/jpeg,image/png" data-file-preview="camera_placeholder_preview">
-            <span class="field-help">{% if form.fallback_exists %}This camera uses its own image.{% else %}Uses the placeholder from <a href="{{ root }}/settings">Settings</a>; upload an image to use a different one for this camera.{% endif %} JPEG or PNG, max 10 MB.</span></label>
-          {% if form.fallback_exists %}<label class="check"><input type="checkbox" name="clear_fallback"> Remove this camera's image (use the one from Settings)</label>{% endif %}
+            <span class="field-help">{% if form.fallback_exists %}This camera uses its own image.{% else %}Uses the placeholder from <a href="{{ root }}/settings">Settings</a>. To use a different image for this camera, upload it here.{% endif %} JPEG or PNG, maximum 10 MB.</span></label>
+          {% if form.fallback_exists %}<label class="check"><input type="checkbox" name="clear_fallback"> Remove the image of this camera. Use the image from Settings.</label>{% endif %}
         </div>
       </div>
-      <label class="check"><input type="checkbox" name="keep_local_after_upload" {% if form.keep_local_after_upload %}checked{% endif %}> Keep local copy after upload</label>
+      <label class="check"><input type="checkbox" name="keep_local_after_upload" {% if form.keep_local_after_upload %}checked{% endif %}> Keep a local copy after sending</label>
     </details>
   </section>
 

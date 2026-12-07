@@ -7,11 +7,11 @@ from io import BytesIO
 
 from PIL import Image, ImageDraw, ImageFont, UnidentifiedImageError
 
-# Guard against decompression bombs from untrusted camera endpoints. Pillow
-# only raises above twice this value, so prepare_image() checks it itself.
+# Protect the server from decompression bombs from cameras that we do not trust. Pillow raises
+# an error only above two times this value. Thus, prepare_image() does its own check.
 MAX_PIXELS = 50_000_000
 Image.MAX_IMAGE_PIXELS = MAX_PIXELS
-# Formats a webcam realistically serves; everything else is refused to keep
+# Only the formats that a webcam usually sends. The server refuses all other formats. This keeps
 # the decoder attack surface small.
 ALLOWED_FORMATS = ("JPEG", "PNG", "WEBP", "GIF", "BMP")
 
@@ -26,10 +26,10 @@ class PreparedImage:
 
 
 def prepare_image(data: bytes, quality: int = 92) -> PreparedImage:
-    """Validate an image and return JPEG bytes.
+    """Examine an image and return JPEG bytes.
 
-    JPEG input is passed through byte-for-byte (no re-encoding, EXIF preserved).
-    Other formats are converted to JPEG.
+    A JPEG image goes through without change (no new encoding, EXIF stays). Other formats change to
+    JPEG.
     """
     if not data:
         raise ValueError("empty image response")
@@ -85,7 +85,7 @@ def make_placeholder(
     width: int = 1280,
     height: int = 720,
 ) -> bytes:
-    """Return a JPEG fallback image, either from a stored file or generated."""
+    """Return a JPEG placeholder image. It comes from a saved file, or the server makes it."""
     if custom_image:
         return prepare_image(custom_image).data
 

@@ -80,7 +80,7 @@ def add_destination_stat(
 
 
 def latest_snapshot(db: Session, camera_id: int) -> Snapshot | None:
-    """Newest successful capture, whether or not its payload is still cached."""
+    """The newest good capture. The local file can be deleted."""
     return db.scalars(
         select(Snapshot)
         .where(Snapshot.camera_id == camera_id, Snapshot.status.in_(("ok", "stale")))
@@ -103,7 +103,7 @@ def _availability(bucket: dict[str, int]) -> float | None:
 
 
 def dashboard(db: Session, settings: Settings) -> dict:
-    """Everything the overview needs: is all well, and if not, what is wrong."""
+    """All data for the dashboard: the general state and the list of problems."""
     now = utcnow()
     since = now - WINDOWS["24h"]
     buckets: dict[int, dict[str, int]] = defaultdict(lambda: {"attempts": 0, "ok": 0})
@@ -135,7 +135,9 @@ def dashboard(db: Session, settings: Settings) -> dict:
         if camera.is_offline:
             issues.append(_issue("error", "Offline", camera.name, camera.last_error, href))
         elif camera.is_stale:
-            issues.append(_issue("warn", "Frozen", camera.name, "The image has not changed", href))
+            issues.append(
+                _issue("warn", "Unchanged", camera.name, "The image does not change", href)
+            )
     for destination in destinations:
         if destination.enabled and destination.is_offline:
             issues.append(
@@ -153,7 +155,7 @@ def dashboard(db: Session, settings: Settings) -> dict:
                 "warn",
                 "Failed",
                 f"{queue['failed']} image(s) for destinations",
-                "Open the destination to retry them",
+                "Open the destination to send them again",
                 "/destinations",
             )
         )
@@ -165,7 +167,7 @@ def dashboard(db: Session, settings: Settings) -> dict:
                 "error",
                 "Disk low",
                 f"{human_bytes(disk['free'])} free",
-                "Lower the snapshot retention",
+                "Keep the images for fewer days",
                 "/settings",
             )
         )
@@ -177,7 +179,7 @@ def dashboard(db: Session, settings: Settings) -> dict:
                 "error" if expired else "warn",
                 "Certificate",
                 "TLS certificate expired" if expired else "TLS certificate expires soon",
-                f"Valid until {expiry:%Y-%m-%d}; renew it and restart the container",
+                f"Valid until {expiry:%Y-%m-%d}. Renew it, then restart the container",
                 "/",
             )
         )

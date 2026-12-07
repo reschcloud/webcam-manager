@@ -35,7 +35,6 @@ def make_camera(db, **overrides):
         recovery_threshold=2,
         stale_threshold=0,
         fallback_mode="every_slot",
-        local_filename_template="{camera_slug}/{timestamp:%Y%m%d-%H%M%S}.jpg",
     )
     values.update(overrides)
     camera = Camera(**values)
@@ -197,7 +196,6 @@ async def test_capture_uses_variant_url_and_filename(db, monkeypatch):
         interval_seconds=10,
         offset_seconds=0,
         random_offset_seconds=0,
-        local_filename_template="{camera_slug}/{variant_slug}-{timestamp:%H%M%S}.jpg",
         enabled=True,
     )
     db.add(variant)
@@ -220,7 +218,7 @@ async def test_capture_uses_variant_url_and_filename(db, monkeypatch):
     snapshot = db.query(Snapshot).one()
     assert snapshot.variant_id == variant.id
     assert snapshot.local_path
-    assert "/small-" in snapshot.local_path
+    assert "/small/" in snapshot.local_path
     assert snapshot.local_path.endswith(".jpg")
     assert seen["url"] == "http://camera.local/small.jpg"
 
@@ -313,7 +311,6 @@ def _variant(camera, name: str, url: str) -> CameraVariant:
         interval_seconds=10,
         offset_seconds=0,
         random_offset_seconds=0,
-        local_filename_template="{camera_slug}/{variant_slug}-{timestamp:%H%M%S%f}.jpg",
         enabled=True,
     )
 

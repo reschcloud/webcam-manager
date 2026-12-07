@@ -14,7 +14,7 @@ from app.models import Camera, CameraDestination, CameraVariant, Destination, Tr
 from app.scheduler import run_capture
 from app.transfers import messaging
 from app.transfers.protocols import PermanentUploadError, UploadError, runtime_from_destination
-from app.transfers.worker import TransferWorker
+from app.transfers.worker import TransferWorker, _start_run
 
 TOKEN = "123456:secret-token"
 
@@ -39,7 +39,6 @@ def _setup(db, protocol: str = "telegram", recipients: str = "") -> tuple[Camera
         recovery_threshold=1,
         stale_threshold=0,
         fallback_mode="every_slot",
-        local_filename_template="{camera_slug}/{timestamp:%H%M%S%f}.jpg",
     )
     destination = Destination(
         name=f"{protocol}-dest",
@@ -91,6 +90,10 @@ async def test_only_newest_image_is_sent_per_run(db, monkeypatch):
 
     await run_capture(camera.id, trigger="manual")
     await run_capture(camera.id, trigger="manual")
+    # On an interval, captures queue nothing: the run picks the newest image.
+    assert db.query(Transfer).count() == 0
+
+    _start_run(destination.id)
     await TransferWorker(destination.id).process_batch(get_settings())
 
     assert len(telegram.calls) == 1
@@ -101,10 +104,54 @@ async def test_only_newest_image_is_sent_per_run(db, monkeypatch):
     assert call["files"]["photo"][1] == _image("second")
 
     db.expire_all()
-    statuses = sorted(t.status for t in db.query(Transfer).all())
-    assert statuses == ["ok", "superseded"]
+    transfers = db.query(Transfer).all()
+    assert [t.status for t in transfers] == ["ok"]
     # The key is the camera, not a file path: one pending message per camera.
-    assert {t.remote_path for t in db.query(Transfer).all()} == {f"camera-{camera.id}"}
+    assert transfers[0].remote_path == f"camera-{camera.id}"
+
+    # The next run without a new capture does not send the same image again.
+    _start_run(destination.id)
+    db.expire_all()
+    assert db.query(Transfer).count() == 1
+
+
+async def test_next_mode_sends_first_image_after_the_run(db, monkeypatch):
+    camera, destination = _setup(db)
+    destination.message_image = "next"
+    db.commit()
+    _patch_fetch(monkeypatch, [_image("before"), _image("after"), _image("later")])
+    telegram = FakeTelegram()
+    telegram.install(monkeypatch)
+
+    await run_capture(camera.id, trigger="manual")
+    _start_run(destination.id)
+    db.expire_all()
+    assert db.query(Transfer).count() == 0
+
+    await run_capture(camera.id, trigger="manual")
+    await TransferWorker(destination.id).process_batch(get_settings())
+    await run_capture(camera.id, trigger="manual")
+
+    assert len(telegram.calls) == 1
+    assert telegram.calls[0]["files"]["photo"][1] == _image("after")
+    db.expire_all()
+    assert [t.status for t in db.query(Transfer).all()] == ["ok"]
+
+
+async def test_immediate_mode_sends_each_capture(db, monkeypatch):
+    camera, destination = _setup(db)
+    destination.upload_mode = "immediate"
+    db.commit()
+    _patch_fetch(monkeypatch, [_image("one"), _image("two")])
+    telegram = FakeTelegram()
+    telegram.install(monkeypatch)
+
+    await run_capture(camera.id, trigger="manual")
+    await TransferWorker(destination.id).process_batch(get_settings())
+    await run_capture(camera.id, trigger="manual")
+    await TransferWorker(destination.id).process_batch(get_settings())
+
+    assert [call["files"]["photo"][1] for call in telegram.calls] == [_image("one"), _image("two")]
 
 
 async def test_fallback_and_secondary_sets_are_not_sent(db, monkeypatch):
@@ -116,7 +163,6 @@ async def test_fallback_and_secondary_sets_are_not_sent(db, monkeypatch):
         interval_seconds=60,
         offset_seconds=0,
         random_offset_seconds=0,
-        local_filename_template="{camera_slug}/b-{timestamp:%H%M%S%f}.jpg",
         enabled=True,
     )
     first = CameraVariant(
@@ -126,7 +172,6 @@ async def test_fallback_and_secondary_sets_are_not_sent(db, monkeypatch):
         interval_seconds=60,
         offset_seconds=0,
         random_offset_seconds=0,
-        local_filename_template="{camera_slug}/a-{timestamp:%H%M%S%f}.jpg",
         enabled=True,
     )
     db.add_all([first, second])
@@ -205,3 +250,56 @@ def test_email_attaches_the_image(db, monkeypatch):
 def test_recipient_validation():
     assert messaging.invalid_recipients("email", ["a@example.com", "nope"]) == ["nope"]
     assert messaging.invalid_recipients("telegram", ["-100123", "@channel_name", "x y"]) == ["x y"]
+
+
+async def test_link_sends_the_selected_parameter_set(db, monkeypatch):
+    camera, destination = _setup(db)
+    small = CameraVariant(
+        camera=camera,
+        name="Small",
+        url="http://camera/small.jpg",
+        interval_seconds=60,
+        offset_seconds=0,
+        random_offset_seconds=0,
+        enabled=True,
+    )
+    large = CameraVariant(
+        camera=camera,
+        name="Large",
+        url="http://camera/large.jpg",
+        interval_seconds=60,
+        offset_seconds=0,
+        random_offset_seconds=0,
+        enabled=True,
+    )
+    db.add_all([small, large])
+    db.commit()
+    link = db.query(CameraDestination).one()
+    link.message_variant_id = large.id
+    db.commit()
+    _patch_fetch(monkeypatch, [_image("small"), _image("large"), _image("small-2")])
+    telegram = FakeTelegram()
+    telegram.install(monkeypatch)
+
+    await run_capture(camera.id, variant_id=small.id, trigger="manual")
+    await run_capture(camera.id, variant_id=large.id, trigger="manual")
+    await run_capture(camera.id, variant_id=small.id, trigger="manual")
+    _start_run(destination.id)
+    await TransferWorker(destination.id).process_batch(get_settings())
+
+    assert [call["files"]["photo"][1] for call in telegram.calls] == [_image("large")]
+
+
+async def test_latest_mode_sends_nothing_without_a_new_image(db, monkeypatch):
+    camera, destination = _setup(db)
+    _patch_fetch(monkeypatch, [_image("one")])
+    telegram = FakeTelegram()
+    telegram.install(monkeypatch)
+
+    await run_capture(camera.id, trigger="manual")
+    _start_run(destination.id)
+    await TransferWorker(destination.id).process_batch(get_settings())
+    _start_run(destination.id)
+    await TransferWorker(destination.id).process_batch(get_settings())
+
+    assert len(telegram.calls) == 1

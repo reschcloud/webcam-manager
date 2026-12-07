@@ -15,6 +15,7 @@ from fastapi.templating import Jinja2Templates
 from .. import __version__
 from ..config import get_settings
 from ..util import human_bytes
+from .icons import destination_icon, mdi
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 templates = Jinja2Templates(directory=str(BASE_DIR / "templates"))
@@ -43,7 +44,7 @@ def _local(value):
 
 
 def _short_datetime(value) -> str:
-    """Compact time: '22:15' today, '3 Dec 22:15' this year, else the full date."""
+    """Short time: '22:15' today, '3 Dec 22:15' this year, else the full date."""
     if value is None:
         return "—"
     local = _local(value)
@@ -71,7 +72,7 @@ def _ago(value) -> str:
 
 
 def _host(url: str | None) -> str:
-    """Host[:port] of a URL, never userinfo, path or query."""
+    """Host[:port] of a URL. Never the user information, path or query."""
     if not url:
         return ""
     parts = urlsplit(url)
@@ -84,7 +85,7 @@ def _host(url: str | None) -> str:
 
 
 def _every(seconds: int | None) -> str:
-    """Human interval: '10 s', '1 min', '1 min 30 s', '2 h', '1 day'."""
+    """Interval as text: '10 s', '1 min', '1 min 30 s', '2 h', '1 day'."""
     seconds = int(seconds or 0)
     if seconds < 60:
         return f"{seconds} s"
@@ -105,9 +106,10 @@ def _minutes(seconds: int | None) -> str:
 
 
 def _web_url(url: str | None) -> str:
-    """The camera's web interface (scheme://host[:port]/), never userinfo, path or query.
+    """The web page of the camera (scheme://host[:port]/). Never the user information, path or
+    query.
 
-    The snapshot path or query can carry tokens, so only the origin is linked.
+    The image path or query can contain tokens. Thus, the link contains only the origin.
     """
     if not url:
         return ""
@@ -135,7 +137,7 @@ def _destination_summary(destination) -> str:
 
 
 async def placeholder_response(camera_name: str, camera_fallback: str | None) -> Response:
-    """The placeholder a camera would upload now (for previews in the GUI)."""
+    """The placeholder that a camera sends now (for previews in the GUI)."""
     from ..imaging import make_placeholder
     from ..storage import fallback_source
     from ..timeslots import localize
@@ -156,7 +158,7 @@ async def placeholder_response(camera_name: str, camera_fallback: str | None) ->
 
 
 def _cron_next(expression: str | None, count: int = 3) -> str:
-    """The next run times of a schedule in local time, e.g. "Fri 4 Dec 12:00"."""
+    """The next run times of a schedule in local time. Example: "Fri 4 Dec 12:00"."""
     from datetime import UTC, datetime
 
     from ..config import get_settings
@@ -184,6 +186,8 @@ templates.env.filters["destination_summary"] = _destination_summary
 templates.env.filters["cron_next"] = _cron_next
 templates.env.filters["every"] = _every
 templates.env.globals["app_version"] = __version__
+templates.env.globals["mdi"] = mdi
+templates.env.globals["destination_icon"] = destination_icon
 
 
 def camera_state(camera) -> dict[str, str]:
@@ -213,14 +217,14 @@ def destination_state(destination) -> dict[str, str]:
 EVENT_LABELS = {
     "camera_offline": ("Camera offline", "error"),
     "camera_recovery": ("Camera recovered", "ok"),
-    "camera_stale": ("Image frozen", "warn"),
+    "camera_stale": ("Image unchanged", "warn"),
     "destination_offline": ("Destination offline", "error"),
     "destination_recovery": ("Destination recovered", "ok"),
-    "fallback_failed": ("Placeholder not delivered", "error"),
-    "uploads_expired": ("Destination gave up", "error"),
+    "fallback_failed": ("Placeholder not sent", "error"),
+    "uploads_expired": ("Images not sent", "error"),
     "notification_failed": ("Notification failed", "warn"),
     "disk_low": ("Disk almost full", "error"),
-    "disk_recovery": ("Disk space recovered", "ok"),
+    "disk_recovery": ("Disk has free space", "ok"),
     "tls_expiring": ("Certificate expires soon", "warn"),
     "tls_renewed": ("Certificate renewed", "ok"),
     "error": ("Error", "error"),
@@ -292,7 +296,7 @@ def render(request: Request, name: str, *, status_code: int = 200, **context) ->
 
 
 class FieldError(ValueError):
-    """A validation error tied to one form field (used to highlight it)."""
+    """A validation error for one form field. The GUI marks the field."""
 
     def __init__(self, message: str, field: str | None = None) -> None:
         super().__init__(message)
@@ -318,7 +322,7 @@ FIELD_LABELS = {
 
 
 def field_label(key: str) -> str:
-    """Human label for a form key, e.g. 'Parameter set 2: random delay (seconds)'."""
+    """Label of a form key. Example: 'Parameter set 2: random delay (seconds)'."""
     match = re.fullmatch(r"variant_(\d+)_(.+)", key)
     if match:
         return f"Parameter set {match.group(1)}: {field_label(match.group(2))}"
@@ -340,11 +344,11 @@ def form_int(form, key: str, default: int) -> int:
     try:
         return int(str(value).strip())
     except ValueError as exc:
-        raise FieldError(f"{field_label(key)} must be a whole number.", key) from exc
+        raise FieldError(f"{field_label(key)} must be an integer.", key) from exc
 
 
 def form_minutes(form, key: str, default_seconds: int, fallback_key: str | None = None) -> int:
-    """Read a minutes field (decimal allowed) and return whole seconds."""
+    """Read a minutes field (decimals are possible) and return full seconds."""
     value = form.get(key)
     if value is None or str(value).strip() == "":
         if fallback_key:
@@ -390,10 +394,10 @@ def confirmation_page(
     cancel: str,
     danger: bool = True,
 ) -> HTMLResponse | None:
-    """Ask before a destructive action unless the form says it was confirmed.
+    """Ask before an action that deletes data, if the form does not contain a confirmation.
 
-    The JavaScript confirm dialog sets ``confirmed=1``; without JavaScript the
-    user gets this page instead of an immediate, unconfirmed deletion.
+    The JavaScript dialog sets ``confirmed=1``. Without JavaScript, the user gets this page. The
+    server does not delete without a confirmation.
     """
     if form_bool(form, "confirmed"):
         return None

@@ -40,7 +40,7 @@
           {% if sets|length > 1 %}Every {% for v in sets %}{{ v.interval_seconds|every }}{% if not loop.last %} · {% endif %}{% endfor %}{% else %}Every {{ camera.interval_seconds|every }}{% endif %}
         </td>
         <td class="col-optional">
-          {% if camera.enabled_links %}{% for link in camera.enabled_links %}{{ link.destination.name }}{% if not loop.last %}, {% endif %}{% endfor %}{% else %}<span class="muted">Local only</span>{% endif %}
+          {% if camera.enabled_links %}{% for link in camera.enabled_links %}<span class="with-icon">{{ destination_icon(link.destination.protocol, 16, True) }}{{ link.destination.name }}</span>{% if not loop.last %}, {% endif %}{% endfor %}{% else %}<span class="muted">Local only</span>{% endif %}
         </td>
         <td class="col-optional nowrap"><time title="{{ camera.last_success_at|dt }}">{{ camera.last_success_at|ago }}</time></td>
         <td class="col-menu">
@@ -71,6 +71,6 @@
   </table>
 </div>
 {% else %}
-<p class="muted">No cameras yet. <a href="{{ root }}/cameras/new">Add camera</a></p>
+<p class="muted">No cameras. <a href="{{ root }}/cameras/new">Add camera</a></p>
 {% endif %}
 {% endblock %}

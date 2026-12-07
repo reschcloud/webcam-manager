@@ -1,8 +1,8 @@
-"""Email and Telegram destinations: send an image as a message instead of a file.
+"""Email and Telegram destinations: send an image as a message, not as a file.
 
-Server access (SMTP server, Telegram bot token) comes from the notification
-settings; a destination only chooses its recipients. Only the newest image per
-camera is queued for these destinations (see ``queue.enqueue_transfers``).
+The access to the server (SMTP server, Telegram bot token) comes from the notification settings. A
+destination has only its recipients. The queue gets an image for these destinations only at the send
+time (see ``queue.start_message_run``).
 """
 
 from __future__ import annotations
@@ -17,7 +17,7 @@ from .protocols import DestinationRuntime, PermanentUploadError, RemoteClient, U
 
 MESSAGE_PROTOCOLS = frozenset({"email", "telegram"})
 
-# Telegram's sendPhoto limit; larger images are sent as a document.
+# Limit of Telegram sendPhoto. A larger image goes as a document.
 TELEGRAM_PHOTO_LIMIT = 10 * 1024 * 1024
 _EMAIL = re.compile(r"^[^@\s,;<>]+@[^@\s,;<>]+\.[^@\s,;<>]+$")
 _CHAT_ID = re.compile(r"^(-?\d{1,20}|@[A-Za-z][A-Za-z0-9_]{3,31})$")
@@ -33,8 +33,8 @@ def invalid_recipients(protocol: str, recipients: list[str]) -> list[str]:
 
 
 def _load_config(settings: Settings):
-    # Read the settings in their own short session; no transaction stays open
-    # while the SMTP server or Telegram is contacted.
+    # Read the settings in a separate short session. No transaction stays open while the server
+    # connects to the SMTP server or to Telegram.
     from ..db import SessionLocal
     from ..notify import load_config
 
@@ -52,7 +52,7 @@ def resolve_recipients(runtime: DestinationRuntime, config) -> list[str]:
 
 
 class MessageClient(RemoteClient):
-    """A RemoteClient whose "upload" sends one message per image."""
+    """A RemoteClient that sends one message for each image as its "upload"."""
 
     def ensure_dir(self, path: str) -> None:  # no folders for messages
         return
@@ -80,7 +80,7 @@ class EmailClient(MessageClient):
             raise PermanentUploadError("no email recipients configured")
         self._sender = smtp_sender(config)
         try:
-            # One SMTP session per batch, like one connection per batch for files.
+            # One SMTP session for each batch, as one connection for each batch of files.
             self._server = open_smtp(config, timeout)
         except Exception as exc:
             raise UploadError(f"SMTP connection failed: {type(exc).__name__}: {exc}") from exc
@@ -112,7 +112,7 @@ class TelegramClient(MessageClient):
         super().__init__()
         config = _load_config(settings)
         if not config.telegram_token:
-            raise PermanentUploadError("Telegram is not configured; set it up under Settings")
+            raise PermanentUploadError("Telegram is not set up. Set it up in Settings")
         self._token = config.telegram_token
         self._chat_ids = resolve_recipients(runtime, config)
         if not self._chat_ids:
@@ -142,7 +142,7 @@ class TelegramClient(MessageClient):
                 continue
             if response.status_code == 200:
                 continue
-            # 400/401/403/404 mean a wrong token or chat; retrying will not help.
+            # 400/401/403/404 mean an incorrect token or chat. A retry does not help.
             if response.status_code not in (400, 401, 403, 404):
                 permanent = False
             errors.append(f"{chat_id}: HTTP {response.status_code}{_description(response)}")

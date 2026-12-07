@@ -15,7 +15,6 @@ def test_same_slot_and_template_never_overwrites(tmp_path: Path):
     settings = get_settings()
     camera = SimpleNamespace(
         name="collision-cam",
-        local_filename_template="same.jpg",
     )
     from datetime import datetime
 

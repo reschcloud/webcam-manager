@@ -13,7 +13,15 @@ from sqlalchemy.orm import Session
 
 from . import appsettings
 from .config import Settings
-from .models import Camera, CameraStatHourly, DestinationStatHourly, Event, Snapshot, Transfer
+from .models import (
+    Camera,
+    CameraStatHourly,
+    CameraVariant,
+    DestinationStatHourly,
+    Event,
+    Snapshot,
+    Transfer,
+)
 from .timeslots import render_local_relative
 from .util import safe_join, utcnow
 
@@ -27,10 +35,10 @@ _PATH_LOCK = threading.Lock()
 
 
 def _unique_relative(settings: Settings, relative: str) -> str:
-    """Return a path that is not in use, appending a short suffix on collision.
+    """Return a path that is not in use. If the path is in use, add a short suffix.
 
-    The rendered template stays the normal name; only real collisions (manual
-    capture in the same second, DST fall-back, fixed templates) get a suffix.
+    Usually the server uses the normal name. Only a real conflict gets a suffix. Examples: a manual
+    capture in the same second, or the repeated hour when daylight saving time ends.
     """
     path = Path(relative)
     for attempt in range(1000):
@@ -63,7 +71,7 @@ def write_local_snapshot(
                 os.replace(tmp, path)
                 break
             except FileNotFoundError:
-                # Retention may remove an empty directory concurrently.
+                # At the same time, the retention can remove an empty folder.
                 if attempt == 2:
                     raise
     finally:
@@ -87,7 +95,7 @@ def delete_fallback_image(settings: Settings, camera_id: int) -> None:
         pass
 
 
-# The global placeholder (Settings). Camera placeholders are named "<id>.jpg".
+# The global placeholder (Settings). The placeholder of a camera has the name "<id>.jpg".
 DEFAULT_FALLBACK = "default.jpg"
 
 
@@ -111,9 +119,9 @@ def delete_default_fallback(settings: Settings) -> None:
 
 
 def fallback_source(settings: Settings, camera_fallback: str | None) -> bytes | None:
-    """The uploaded placeholder for a camera: its own, else the global one.
+    """The placeholder image of a camera: its own image, or else the global image.
 
-    ``None`` means: generate the "NO SIGNAL" image.
+    ``None`` means: make the "NO SIGNAL" image.
     """
     for name in (camera_fallback, DEFAULT_FALLBACK):
         if not name:
@@ -130,8 +138,26 @@ def preview_path(settings: Settings, camera_id: int) -> Path:
 
 
 def save_preview_image(settings: Settings, camera_id: int, data: bytes) -> None:
-    """Keep the newest image per camera for the GUI, independent of upload cleanup."""
+    """Keep the newest image of each camera. The GUI shows it, and email and Telegram destinations
+    send it. The cleanup after an upload does not delete it.
+    """
     path = preview_path(settings, camera_id)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f".{path.name}.{uuid.uuid4().hex}.part")
+    tmp.write_bytes(data)
+    os.replace(tmp, path)
+
+
+def latest_image_path(settings: Settings, camera_id: int, variant_id: int | None) -> Path:
+    """The newest image of one parameter set ("<camera>-set<set>.jpg", set 0 = no sets)."""
+    return settings.preview_dir / f"{int(camera_id)}-set{int(variant_id or 0)}.jpg"
+
+
+def save_latest_image(
+    settings: Settings, camera_id: int, variant_id: int | None, data: bytes
+) -> None:
+    """Keep the newest image of each parameter set. Email and Telegram send it."""
+    path = latest_image_path(settings, camera_id, variant_id)
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(f".{path.name}.{uuid.uuid4().hex}.part")
     tmp.write_bytes(data)
@@ -143,6 +169,8 @@ def delete_preview_image(settings: Settings, camera_id: int) -> None:
         preview_path(settings, camera_id).unlink()
     except OSError:
         pass
+    for path in settings.preview_dir.glob(f"{int(camera_id)}-set*.jpg"):
+        path.unlink(missing_ok=True)
 
 
 def local_file_path(settings: Settings, relative: str | None) -> Path | None:
@@ -167,7 +195,7 @@ def delete_local_file(settings: Settings, path_str: str | None) -> None:
 
 
 def disk_low_threshold(total: int) -> int:
-    """Free space below which the data disk counts as almost full."""
+    """The data disk is almost full when the free space is less than this value."""
     return max(500 * 1024 * 1024, total // 20)
 
 
@@ -188,10 +216,10 @@ def _transfer_exists(states: tuple[str, ...]):
 
 
 def cleanup(settings: Settings, db: Session, chunk_size: int = CLEANUP_CHUNK) -> dict[str, int]:
-    """Prune database rows in short transactions, then touch the filesystem.
+    """Delete database rows in short transactions. Then delete the files.
 
-    Every chunk is committed on its own so the SQLite writer lock is only held
-    for a fraction of a second; captures and upload workers can interleave.
+    The function commits each chunk separately. Thus, it keeps the SQLite write lock only for a very
+    short time. Captures and upload workers can continue between the chunks.
     """
     now = utcnow()
     removed_files = 0
@@ -216,8 +244,8 @@ def cleanup(settings: Settings, db: Session, chunk_size: int = CLEANUP_CHUNK) ->
     if snapshot_days > 0:
         cutoff = now - timedelta(days=snapshot_days)
 
-        # Delete final transfers first so snapshot deletion cannot cascade into
-        # a transfer that is still pending.
+        # First, delete the transfers that are complete. Thus, the deletion of an image cannot
+        # cascade into a transfer that is pending.
         db.execute(
             delete(Transfer).where(
                 Transfer.created_at < cutoff,
@@ -267,8 +295,8 @@ def cleanup(settings: Settings, db: Session, chunk_size: int = CLEANUP_CHUNK) ->
             or 0
         )
         while total > quota_bytes:
-            # Pending, in-progress, failed and expired payloads are kept so
-            # uploads and manual retries still have their source file.
+            # Keep the files of pending, in-progress, failed and expired transfers. Uploads and
+            # manual retries need their files.
             rows = db.execute(
                 select(Snapshot.id, Snapshot.local_path, Snapshot.size_bytes)
                 .where(Snapshot.local_path.is_not(None), ~_transfer_exists(RETRYABLE_STATES))
@@ -288,9 +316,9 @@ def cleanup(settings: Settings, db: Session, chunk_size: int = CLEANUP_CHUNK) ->
             db.execute(update(Snapshot).where(Snapshot.id.in_(chosen)).values(local_path=None))
             db.commit()
 
-    # Rows are committed before unlinking so no SQLite writer lock is held
-    # during filesystem work. A crash leaves an orphan file, which the scan
-    # below removes later; it can never leave a pending row without its payload.
+    # Commit the rows before the files are deleted. Thus, no SQLite write lock stays during the
+    # file operations. A crash can leave an orphan file, which the scan below removes later. A
+    # crash cannot leave a pending row without its file.
     for relative in set(files_to_delete):
         path = local_file_path(settings, relative)
         if path is None:
@@ -304,7 +332,7 @@ def cleanup(settings: Settings, db: Session, chunk_size: int = CLEANUP_CHUNK) ->
             log.warning("could not delete cached snapshot %s", path)
 
     if snapshot_days > 0:
-        # Remove orphaned local files (crash leftovers, deleted cameras).
+        # Remove local files without a row (from a crash, or of deleted cameras).
         referenced = set(
             db.scalars(select(Snapshot.local_path).where(Snapshot.local_path.is_not(None))).all()
         )
@@ -336,8 +364,14 @@ def cleanup(settings: Settings, db: Session, chunk_size: int = CLEANUP_CHUNK) ->
 
 
 def _cleanup_camera_images(settings: Settings, db: Session, now) -> int:
-    """Remove interrupted writes and images of cameras that no longer exist."""
+    """Remove files from interrupted writes and images of cameras or sets that do not exist."""
     camera_ids = {str(camera_id) for camera_id in db.scalars(select(Camera.id)).all()}
+    latest_names = {
+        f"{camera_id}-set{variant_id}"
+        for camera_id, variant_id in db.execute(
+            select(CameraVariant.camera_id, CameraVariant.id)
+        ).all()
+    } | {f"{camera_id}-set0" for camera_id in camera_ids}
     db.commit()
     removed = 0
     for directory in (settings.preview_dir, settings.fallback_dir):
@@ -352,18 +386,20 @@ def _cleanup_camera_images(settings: Settings, db: Session, now) -> int:
                 continue
             if age <= timedelta(hours=1):
                 continue
-            if path.name.endswith(".part") or (
-                path.suffix == ".jpg"
-                and path.stem not in camera_ids
-                and not (directory == settings.fallback_dir and path.name == DEFAULT_FALLBACK)
-            ):
+            if "-set" in path.stem:
+                known = path.stem in latest_names
+            else:
+                known = path.stem in camera_ids or (
+                    directory == settings.fallback_dir and path.name == DEFAULT_FALLBACK
+                )
+            if path.name.endswith(".part") or (path.suffix == ".jpg" and not known):
                 path.unlink(missing_ok=True)
                 removed += 1
     return removed
 
 
 def _remove_empty_dirs(root: Path) -> None:
-    """Drop empty day/month directories left behind by retention."""
+    """Remove empty day and month folders after the retention."""
     if not root.is_dir():
         return
     for directory in sorted(
@@ -384,7 +420,7 @@ def _naive_mtime(path: Path):
 
 
 def camera_file_paths(db: Session, camera: Camera) -> list[str]:
-    """Collect payload paths; delete the DB rows before unlinking on disk."""
+    """Collect the paths of the local files. Delete the database rows before the files."""
     return [
         relative
         for relative in db.scalars(

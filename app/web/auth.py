@@ -36,10 +36,9 @@ def resolve_client_ip(
     forwarded_header: str,
     networks: list,
 ) -> str:
-    """Pick the rightmost untrusted address from a proxy chain.
+    """Select the rightmost address in a proxy chain that we do not trust.
 
-    Taking the leftmost value trusts a client-supplied X-Forwarded-For prefix;
-    walking from the trusted end ignores spoofed entries.
+    The leftmost value can come from the client. Start at the trusted end to ignore false entries.
     """
     try:
         peer_address = ip_address(peer)
@@ -70,7 +69,7 @@ def client_ip(request: Request) -> str:
 
 
 def rate_limit_key(ip: str) -> str:
-    """Group IPv6 clients by /64: one host usually controls a whole prefix."""
+    """Group IPv6 clients by /64. Usually, one host controls a full prefix."""
     try:
         address = ip_address(ip)
     except ValueError:
@@ -90,14 +89,14 @@ async def _rate_limited(ip: str) -> bool:
         while _global_attempts and _global_attempts[0] < cutoff:
             _global_attempts.popleft()
         if len(_attempts) > MAX_TRACKED:
-            # Only forget clients whose window has passed; never evict an
-            # active counter (that would reset an attacker's own limit).
+            # Forget only the clients whose time window is over. Never remove an active counter.
+            # This would reset the limit of an attacker.
             for stale in [k for k, v in _attempts.items() if not v or v[-1] < cutoff]:
                 _attempts.pop(stale, None)
         entries = _attempts.setdefault(key, deque())
         while entries and entries[0] < cutoff:
             entries.popleft()
-        # The global cap bounds distributed guessing from many addresses.
+        # The global limit stops guesses from many addresses.
         if len(entries) >= LIMIT or len(_global_attempts) >= GLOBAL_LIMIT:
             return True
         entries.append(now)
@@ -107,7 +106,7 @@ async def _rate_limited(ip: str) -> bool:
 
 def _check_credentials(username: str, password: str) -> bool:
     settings = get_settings()
-    # compare_digest() rejects non-ASCII str; compare UTF-8 bytes instead.
+    # compare_digest() refuses non-ASCII str. Compare UTF-8 bytes.
     user_ok = hmac.compare_digest(username.encode("utf-8"), settings.admin_user.encode("utf-8"))
     if settings.admin_password_hash:
         password_ok = verify_password(password, settings.admin_password_hash)
@@ -140,18 +139,18 @@ async def login(request: Request):
         return render(
             request,
             "login.html",
-            error="Too many login attempts. Try again in a minute.",
+            error="Too many sign-in attempts. Wait one minute, then try again.",
             next=safe_next(form_text(form, "next")),
             status_code=429,
         )
     username = form_text(form, "username")
     password = str(form.get("password", ""))
-    # scrypt is deliberately slow; keep it off the event loop.
+    # scrypt is slow by design. Do not run it on the event loop.
     if not await asyncio.to_thread(_check_credentials, username, password):
         return render(
             request,
             "login.html",
-            error="Invalid username or password.",
+            error="The username or the password is not correct.",
             next=safe_next(form_text(form, "next")),
             status_code=400,
         )
@@ -160,7 +159,7 @@ async def login(request: Request):
     request.session["sv"] = get_settings().session_version
     request.session["iat"] = int(time.time())
     request.session["csrf"] = ""
-    flash(request, "Signed in.")
+    flash(request, "You are signed in.")
     return redirect_to(request, safe_next(form_text(form, "next")))
 
 

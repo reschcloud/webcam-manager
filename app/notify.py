@@ -102,7 +102,7 @@ def _with_retries(func, attempts: int = 3):
 
 
 def open_smtp(config: NotificationConfig, timeout: int = 20) -> smtplib.SMTP:
-    """Connected and logged-in SMTP session (shared by notifications and email destinations)."""
+    """SMTP session after connection and sign-in (for notifications and email destinations)."""
     if not config.smtp_host:
         raise ValueError("SMTP host is required")
     context = ssl.create_default_context()
@@ -142,7 +142,7 @@ def send_email(config: NotificationConfig, subject: str, body: str) -> None:
 
 def send_telegram(config: NotificationConfig, subject: str, body: str) -> None:
     if not config.telegram_token or not config.telegram_chat_ids:
-        raise ValueError("Telegram token and chat IDs are required")
+        raise ValueError("Type the Telegram token and the chat IDs")
     text = f"<b>{html.escape(subject)}</b>\n\n{html.escape(body)}"
     errors: list[str] = []
     for chat_id in config.telegram_chat_ids:
@@ -166,16 +166,16 @@ def _subject(event: Event) -> str:
     labels = {
         "camera_offline": "Camera offline",
         "camera_recovery": "Camera recovered",
-        "camera_stale": "Camera image is frozen",
+        "camera_stale": "Camera image does not change",
         "destination_offline": "Destination offline",
         "destination_recovery": "Destination recovered",
-        "fallback_failed": "Placeholder not delivered",
-        "uploads_expired": "Destination gave up",
+        "fallback_failed": "Placeholder not sent",
+        "uploads_expired": "Images not sent",
         "disk_low": "Data disk almost full",
-        "disk_recovery": "Data disk has free space again",
+        "disk_recovery": "Data disk has free space",
         "tls_expiring": "TLS certificate expires soon",
         "tls_renewed": "TLS certificate renewed",
-        "notification_failed": "Notification delivery failed",
+        "notification_failed": "Notification not sent",
         "error": "Webcam Manager error",
     }
     return f"[Webcam Manager] {labels.get(event.kind, event.kind)}"
@@ -229,7 +229,7 @@ def _mark_notified(event_id: int) -> None:
 
 
 def _prepare(event_id: int) -> tuple[NotificationConfig, str, str] | None:
-    """Load what a delivery needs; return None when nothing has to be sent."""
+    """Load the data for one delivery. Return None if there is nothing to send."""
     with SessionLocal() as db:
         event = db.get(Event, event_id)
         if event is None or event.notified:
@@ -261,7 +261,8 @@ def _record_delivery(event_id: int, errors: list[str]) -> None:
         if event is None:
             return
         event.notified = not errors
-        # Report a delivery problem once per event; later retries stay quiet.
+        # Report a delivery problem one time for each event. Later retries do not report it
+        # again.
         if errors and (event.notify_attempts or 0) <= 1:
             db.add(
                 Event(
@@ -300,10 +301,10 @@ async def _notify_many(event_ids: list[int]) -> None:
 
 
 def dispatch(event_ids: list[int], *, muted: bool = False) -> None:
-    """Send notifications in the background so captures and uploads never wait.
+    """Send notifications in the background. Captures and uploads do not wait for them.
 
-    Without a running event loop (sync callers, tests) this is a no-op; the
-    periodic retry job picks the events up later.
+    Without an event loop (synchronous callers, tests), this function does nothing. The periodic
+    retry job sends the events later.
     """
     if not event_ids:
         return
@@ -339,7 +340,9 @@ def _pending_event_ids() -> list[int]:
 
 
 async def retry_pending_notifications() -> None:
-    """Re-send events whose earlier delivery failed (e.g. mail server down)."""
+    """Send the events again that the server could not send before (for example, because the mail
+    server was not available).
+    """
     event_ids = await asyncio.to_thread(_pending_event_ids)
     await _notify_many(event_ids)
 
@@ -362,7 +365,7 @@ def _settings() -> Settings:
 
 
 async def send_test_email() -> None:
-    # Tests the server even when notifications are off: email destinations use it too.
+    # Test the server also when the notifications are off. Email destinations also use it.
     with SessionLocal() as db:
         config = load_config(db, _settings())
     await asyncio.to_thread(
@@ -376,7 +379,7 @@ async def send_test_email() -> None:
 
 
 async def send_test_telegram() -> None:
-    # Tests the bot even when notifications are off: Telegram destinations use it too.
+    # Test the bot also when the notifications are off. Telegram destinations also use it.
     with SessionLocal() as db:
         config = load_config(db, _settings())
     await asyncio.to_thread(

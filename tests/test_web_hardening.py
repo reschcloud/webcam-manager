@@ -61,7 +61,6 @@ def camera_form(token: str, name: str, **extra) -> dict:
         "variant_1_path": "/snap.jpg",
         "variant_1_interval_minutes": "1",
         "variant_1_random_offset_seconds": "0",
-        "variant_1_local_filename_template": "{camera_slug}/{variant_slug}-{timestamp:%H%M%S}.jpg",
         "failure_threshold": "1",
         "recovery_threshold": "2",
         "stale_threshold": "0",
@@ -109,7 +108,7 @@ def test_validation_error_names_the_field(client):
     )
     assert response.status_code == 400
     assert 'data-error-field="variant_1_random_offset_seconds"' in response.text
-    assert "must be shorter than the interval" in response.text
+    assert "must be less than the interval" in response.text
 
 
 def test_two_sets_writing_the_same_remote_file_are_rejected(client):
@@ -124,7 +123,6 @@ def test_two_sets_writing_the_same_remote_file_are_rejected(client):
         variant_2_path="/large.jpg",
         variant_2_interval_minutes="1",
         variant_2_random_offset_seconds="0",
-        variant_2_local_filename_template="{camera_slug}/large-{timestamp:%H%M%S}.jpg",
         **{
             f"link_{destination_id}_enabled": "on",
             f"link_{destination_id}_remote": "{camera_slug}",
@@ -134,7 +132,7 @@ def test_two_sets_writing_the_same_remote_file_are_rejected(client):
     )
     response = client.post("/cameras/new", data=data)
     assert response.status_code == 400
-    assert "would overwrite the same latest file" in response.text
+    assert "write to the same latest file" in response.text
 
     data[f"link_{destination_id}_latest"] = "{variant_slug}.jpg"
     response = client.post("/cameras/new", data=data, follow_redirects=False)
@@ -197,7 +195,7 @@ def test_stored_camera_password_does_not_follow_a_new_host(client):
     )
     response = client.post(f"/cameras/{camera_id}/edit", data=moved)
     assert response.status_code == 400
-    assert "enter the password again" in response.text
+    assert "Type the password again" in response.text
 
     moved["password"] = "new-pw"
     response = client.post(f"/cameras/{camera_id}/edit", data=moved, follow_redirects=False)
@@ -225,7 +223,7 @@ def test_stored_destination_password_does_not_follow_a_new_host(client):
     }
     response = client.post(f"/destinations/{destination_id}/edit", data=data)
     assert response.status_code == 400
-    assert "enter the password again" in response.text
+    assert "Type the password again" in response.text
     assert 'data-error-field="password"' in response.text
 
 
@@ -284,7 +282,7 @@ def test_stale_csrf_token_returns_to_the_form(client):
     assert response.status_code == 303
     assert response.headers["location"].endswith("/destinations/new")
     page = client.get("/destinations/new")
-    assert "The form was out of date" in page.text
+    assert "The form was not current" in page.text
 
 
 def test_expired_session_returns_401_to_fetch_requests(client):
@@ -296,7 +294,7 @@ def test_expired_session_returns_401_to_fetch_requests(client):
         follow_redirects=False,
     )
     assert response.status_code == 401
-    assert "session has expired" in response.json()["error"]
+    assert "session is expired" in response.json()["error"]
 
 
 def test_session_has_an_absolute_lifetime(client, monkeypatch):
@@ -425,4 +423,4 @@ def test_upload_choices_control_which_files_are_uploaded(client):
     data.pop(f"link_{destination_id}_latest_on")
     response = client.post("/cameras/new", data=data)
     assert response.status_code == 400
-    assert "choose what to send" in response.text
+    assert "select what to send" in response.text

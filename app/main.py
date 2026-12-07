@@ -33,14 +33,14 @@ log = logging.getLogger(__name__)
 BASE_DIR = Path(__file__).resolve().parent
 PUBLIC_PATHS = {"/login", "/healthz"}
 
-# Request body limits. Authenticated forms carry at most one fallback image
-# (bounded by max_download_bytes); the public login form is tiny.
+# Limits for request bodies. A form after sign-in contains a maximum of one placeholder image
+# (limit: max_download_bytes). The public sign-in form is very small.
 LOGIN_BODY_LIMIT = 16 * 1024
 FORM_BODY_OVERHEAD = 1024 * 1024
 
 
 class BodyLimitMiddleware:
-    """Reject oversized request bodies before anything parses or spools them."""
+    """Refuse a request body that is too large before the app reads or stores it."""
 
     def __init__(self, app: ASGIApp) -> None:
         self.app = app
@@ -128,11 +128,11 @@ def is_fetch(request: Request) -> bool:
 
 
 ERROR_TEXT = {
-    400: ("Bad request", "The request could not be processed."),
-    403: ("Not allowed", "This action is not allowed."),
-    404: ("Not found", "The page or item does not exist (any more)."),
-    405: ("Not allowed", "This address does not accept this kind of request."),
-    413: ("Too large", "The uploaded data is too large."),
+    400: ("Bad request", "The server cannot process the request."),
+    403: ("Not permitted", "You cannot do this action."),
+    404: ("Not found", "The page or the item does not exist."),
+    405: ("Not permitted", "This address does not accept this type of request."),
+    413: ("Too large", "The data that you sent is too large."),
     500: ("Something went wrong", "An unexpected error occurred. Details are in the log."),
 }
 
@@ -237,14 +237,14 @@ def create_app() -> FastAPI:
             request.session.get("sv") != settings.session_version
             or not _session_fresh(request.session.get("iat"), settings.session_max_age)
         ):
-            # Version bump or absolute lifetime reached; the cookie's own
-            # expiry slides with every response, so it is not enough alone.
+            # The version changed, or the session reached its maximum life. The cookie expiry
+            # moves with each response, so it is not sufficient alone.
             request.session.clear()
             session_user = None
         if not is_public and not session_user:
             if is_fetch(request):
                 return JSONResponse(
-                    {"error": "Your session has expired. Reload the page and sign in again."},
+                    {"error": "Your session is expired. Load the page again and sign in."},
                     status_code=401,
                 )
             target = f"{root}/login" if root else "/login"
@@ -265,8 +265,8 @@ def create_app() -> FastAPI:
         if _effective_scheme(request) == "https":
             response.headers.setdefault("Strict-Transport-Security", "max-age=31536000")
         if not path.startswith("/static/"):
-            # Admin pages contain configuration; keep them out of shared caches
-            # and the back/forward cache after sign-out.
+            # Admin pages contain the configuration. Do not keep them in shared caches or in the
+            # back/forward cache after sign-out.
             response.headers.setdefault("Cache-Control", "no-store")
         return response
 
@@ -287,8 +287,8 @@ def create_app() -> FastAPI:
         csrf_failed = exc.status_code == 403 and detail == "CSRF validation failed"
         if csrf_failed:
             detail = (
-                "The form was out of date (for example after signing in again in "
-                "another tab). Please enter your changes again and save."
+                "The form was not current. This occurs, for example, after you sign in "
+                "again in a different tab. Type your changes again and save."
             )
         if is_fetch(request) or not request.session.get("user"):
             return JSONResponse(

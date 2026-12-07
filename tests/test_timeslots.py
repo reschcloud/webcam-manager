@@ -21,7 +21,6 @@ UTC = ZoneInfo("UTC")
 def camera(**overrides):
     defaults = dict(
         name="Front Cam",
-        local_filename_template="{camera_slug}/{timestamp:%Y/%m/%d}/{timestamp:%H%M%S}.jpg",
         active_from=None,
         active_until=None,
     )
@@ -61,10 +60,11 @@ def test_render_local_relative():
     assert render_local_relative(camera(), slot, UTC) == "front-cam/2026/02/03/040506.jpg"
 
 
-def test_render_local_rejects_escape():
-    cam = camera(local_filename_template="../{camera_slug}.jpg")
-    with pytest.raises(ValueError):
-        render_local_relative(cam, datetime(2026, 1, 1), UTC)
+def test_render_local_has_a_fixed_layout_per_set():
+    slot = datetime(2026, 2, 3, 4, 5, 6)
+    variant = SimpleNamespace(name="../Large")
+    relative = render_local_relative(camera(name="../x"), slot, UTC, variant)
+    assert relative == "x/large/2026/02/03/040506.jpg"
 
 
 def test_remote_paths():

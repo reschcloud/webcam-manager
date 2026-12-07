@@ -50,7 +50,9 @@ def _image_limit(settings: Settings) -> asyncio.Semaphore:
 
 
 def image_limit() -> asyncio.Semaphore:
-    """Shared limit for CPU/memory-heavy image decoding (captures and web uploads)."""
+    """Shared limit for image decoding, which needs much CPU and memory (captures and uploads in the
+    GUI).
+    """
     return _image_limit(get_settings())
 
 
@@ -70,7 +72,7 @@ def job_id(camera_id: int, variant_id: int | None = None) -> str:
 
 
 def capture_jitter(target: Camera | CameraVariant) -> float:
-    """Random delay after a slot so cameras do not fetch on the same second."""
+    """Random delay after a slot. Thus, the cameras do not get images in the same second."""
     maximum = max(0, int(target.random_offset_seconds or 0))
     if maximum <= 0:
         return 0.0
@@ -91,7 +93,7 @@ def _next_slot(now: datetime, interval: int, offset: int) -> datetime:
 
 
 def _trigger(interval: int, offset: int, settings: Settings):
-    """Interval trigger, or a local-time cron trigger for hourly/daily rhythms."""
+    """Interval trigger, or a cron trigger in local time for hourly and daily intervals."""
     if aligned_to_local_day(interval):
         offset %= interval
         hours = interval // 3600
@@ -178,7 +180,8 @@ def next_run_for(camera_id: int):
 
 
 async def run_capture_job(camera_id: int, variant_id: int | None = None) -> None:
-    # Track scheduler-started captures too, so shutdown can cancel and await them.
+    # Also record the captures that the scheduler starts. Thus, the shutdown can cancel them and
+    # wait for them.
     task = asyncio.current_task()
     if task is not None:
         _capture_tasks.add(task)
@@ -294,14 +297,14 @@ async def _handle_success(
             _record_success, camera_id, slot, trigger, prepared, duration_ms, settings, variant_id
         )
     except Exception as exc:
-        # A full disk, a broken filename template or a database error must show
-        # up as a failed capture (status, events, fallback), not only in the log.
+        # A full disk, an incorrect file name or a database error must show as a failed capture
+        # (status, events, placeholder), not only in the log.
         log.exception("could not store snapshot for camera %s", camera_id)
         await _handle_failure(
             camera_id,
             slot,
             trigger,
-            f"could not store snapshot: {type(exc).__name__}: {exc}",
+            f"cannot save the image: {type(exc).__name__}: {exc}",
             duration_ms,
             variant_id,
         )
@@ -332,6 +335,7 @@ def _record_success(
             variant = None
         label = f"'{camera.name}'" + (f" [{variant.name}]" if variant else "")
         updates_preview = is_primary_set(camera, variant)
+        latest_set = variant.id if variant is not None else None
         relative, path = storage.write_local_snapshot(
             settings, camera, slot, prepared.data, variant
         )
@@ -353,11 +357,12 @@ def _record_success(
             db.rollback()
             path.unlink(missing_ok=True)
             raise
-    if updates_preview:
-        try:
+    try:
+        storage.save_latest_image(settings, camera_id, latest_set, prepared.data)
+        if updates_preview:
             storage.save_preview_image(settings, camera_id, prepared.data)
-        except OSError:
-            log.warning("could not store preview image for camera %s", camera_id)
+    except OSError:
+        log.warning("could not store the newest image of camera %s", camera_id)
     return outcome
 
 
@@ -392,8 +397,7 @@ def _record_success_rows(
                 camera_id=camera.id,
                 kind="camera_stale",
                 message=(
-                    f"Camera {label} returned the same image for "
-                    f"{camera.identical_count} consecutive captures"
+                    f"Camera {label} sent the same image {camera.identical_count} times in sequence"
                 ),
             )
             db.add(event)
@@ -436,8 +440,8 @@ def _record_success_rows(
             camera_id=camera.id,
             kind="camera_recovery",
             message=(
-                f"Camera {label} recovered after "
-                f"{camera.consecutive_successes} successful capture(s)"
+                f"Camera {label} is online again after "
+                f"{camera.consecutive_successes} good capture(s)"
             ),
         )
         db.add(event)
@@ -577,7 +581,9 @@ DISK_LOW_KEY = "disk_low_active"
 
 
 def check_disk_space() -> list[int]:
-    """Raise a (notified) event when the data disk runs low, and when it recovers."""
+    """Make an event (with notification) when the data disk is almost full, and when it has free
+    space again.
+    """
     settings = get_settings()
     try:
         usage = storage.disk_usage(settings)
@@ -594,8 +600,8 @@ def check_disk_space() -> list[int]:
             event = Event(
                 kind="disk_low",
                 message=(
-                    f"Only {free_mb} MB free on the data disk; captures will fail "
-                    "when it is full. Lower the retention or the cache quota."
+                    f"The data disk has only {free_mb} MB of free space. When it is full, "
+                    "captures fail. Keep the images for fewer days, or set a cache limit."
                 ),
             )
             db.add(event)
@@ -603,7 +609,9 @@ def check_disk_space() -> list[int]:
             event_ids.append(event.id)
         elif active and usage["free"] > threshold * 1.2:
             appsettings.set_setting(db, DISK_LOW_KEY, "false")
-            event = Event(kind="disk_recovery", message=f"{free_mb} MB free on the data disk")
+            event = Event(
+                kind="disk_recovery", message=f"The data disk has {free_mb} MB of free space"
+            )
             db.add(event)
             db.flush()
             event_ids.append(event.id)
@@ -666,8 +674,8 @@ async def start_scheduler(settings: Settings) -> None:
 
 
 async def stop_scheduler() -> None:
-    # Stop starting new jobs first, then cancel and await the running captures
-    # (manual ones and scheduler-started ones alike).
+    # First, do not start new jobs. Then cancel the captures that run and wait for them (manual
+    # captures and scheduled captures).
     if scheduler.running:
         scheduler.shutdown(wait=False)
     for task in list(_capture_tasks):

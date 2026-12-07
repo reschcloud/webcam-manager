@@ -3,11 +3,11 @@
 {% block content %}
 <div class="page-head">
   <div>
-    <h1>{{ destination.name if destination else 'New destination' }}</h1>
+    <h1 class="with-icon">{% if destination %}{{ destination_icon(destination.protocol, 24, True) }}{% endif %}{{ destination.name if destination else 'New destination' }}</h1>
     {% if destination %}
       {% set state = destination_state(destination) %}
       <p class="sub"><span class="badge {{ state.tone }}">{{ state.label|capitalize }}</span>
-        · {% if usage %}Used by {{ usage|join(', ') }}{% else %}Not used by any camera yet{% endif %}</p>
+        · {% if usage %}Used by {{ usage|join(', ') }}{% else %}No camera uses it{% endif %}</p>
     {% endif %}
   </div>
 </div>
@@ -39,10 +39,10 @@
 
     <div class="stack" data-only-protocol="email telegram">
       <label data-only-protocol="email">Recipients<textarea name="recipients" rows="2" spellcheck="false" placeholder="{{ message_defaults.email or 'name@example.com' }}" {% if form.protocol != 'email' %}disabled{% endif %} data-recipients="email">{{ form.recipients if form.protocol == 'email' else '' }}</textarea>
-        <span class="field-help">Email addresses, separated by commas. Empty = the recipients for notifications{% if message_defaults.email %} ({{ message_defaults.email }}){% endif %}.</span></label>
+        <span class="field-help">Email addresses. Put a comma between the addresses. If this field is empty, the destination uses the recipients for notifications{% if message_defaults.email %} ({{ message_defaults.email }}){% endif %}.</span></label>
       <label data-only-protocol="telegram">Chat IDs<textarea name="recipients" rows="2" spellcheck="false" placeholder="{{ message_defaults.telegram or '123456789' }}" {% if form.protocol != 'telegram' %}disabled{% endif %} data-recipients="telegram">{{ form.recipients if form.protocol == 'telegram' else '' }}</textarea>
-        <span class="field-help">Separated by commas. Empty = the chat IDs for notifications{% if message_defaults.telegram %} ({{ message_defaults.telegram }}){% endif %}.</span></label>
-      <p class="field-help">Sends the newest image of each camera as a message. The mail server and the Telegram bot are set up under <a href="{{ root }}/settings">Settings</a>{% if form.protocol == 'email' and not message_defaults.smtp_ready or form.protocol == 'telegram' and not message_defaults.telegram_ready %} – <span class="error-text">not configured yet</span>{% endif %}.</p>
+        <span class="field-help">Put a comma between the IDs. If this field is empty, the destination uses the chat IDs for notifications{% if message_defaults.telegram %} ({{ message_defaults.telegram }}){% endif %}.</span></label>
+      <p class="field-help">Sends camera images as messages. Set up the mail server and the Telegram bot in <a href="{{ root }}/settings">Settings</a>.{% if form.protocol == 'email' and not message_defaults.smtp_ready or form.protocol == 'telegram' and not message_defaults.telegram_ready %} <span class="error-text">This is not set up.</span>{% endif %}</p>
     </div>
 
     <div class="stack" data-only-protocol="ftps sftp scp">
@@ -57,7 +57,7 @@
         </label>
       </div>
       <div class="grid two">
-        <label>Remote folder<input name="base_dir" value="{{ form.base_dir }}" placeholder="e.g. /webcams"></label>
+        <label>Remote folder<input name="base_dir" value="{{ form.base_dir }}" placeholder="Example: /webcams"></label>
         <label>Username<input name="username" value="{{ form.username }}" autocomplete="off"></label>
         <label data-only-protocol="sftp scp">Authentication
           <select name="auth_type" id="dest_auth_type">
@@ -65,10 +65,10 @@
             <option value="key" {% if form.auth_type == 'key' %}selected{% endif %}>SSH key</option>
           </select>
         </label>
-        <label id="dest-password">Password<input type="password" name="password" autocomplete="new-password">{% if form.has_password %}<span class="field-help">Saved. Leave empty to keep it.</span>{% endif %}</label>
+        <label id="dest-password">Password<input type="password" name="password" autocomplete="new-password">{% if form.has_password %}<span class="field-help">A value is saved. To keep it, do not type a new value.</span>{% endif %}</label>
       </div>
       <div id="dest-key" class="grid two">
-        <label class="full">Private key<textarea name="private_key" rows="5" spellcheck="false"></textarea><span class="field-help">{% if form.has_private_key %}Saved. Leave empty to keep it.{% else %}OpenSSH format.{% endif %}</span></label>
+        <label class="full">Private key<textarea name="private_key" rows="5" spellcheck="false"></textarea><span class="field-help">{% if form.has_private_key %}A value is saved. To keep it, do not type a new value.{% else %}OpenSSH format.{% endif %}</span></label>
         <label>Passphrase (optional)<input type="password" name="key_passphrase" autocomplete="new-password"></label>
       </div>
       {% if form.has_password %}<label class="check"><input type="checkbox" name="clear_password"> Remove saved password</label>{% endif %}
@@ -88,28 +88,38 @@
       </label>
       <label id="dest-interval-wrap">Every (minutes)<input type="number" name="upload_interval_minutes" min="0.17" step="any" value="{{ form.upload_interval_seconds|minutes }}"></label>
       <label id="dest-schedule-wrap">Schedule<input name="upload_schedule" value="{{ form.upload_schedule }}" placeholder="0 8,12,18 * * *" spellcheck="false" autocomplete="off" class="mono-input">
-        <span class="field-help">minute hour day month weekday, in {{ tz }}. <code>0 8,12,18 * * *</code> = 8:00, 12:00, 18:00 · <code>*/15 6-20 * * 1-5</code> = every 15 min, 6–20 h, Mon–Fri.{% set upcoming = form.upload_schedule|cron_next %}{% if form.upload_mode == 'schedule' and upcoming %}<br>Next: {{ upcoming }}{% endif %}</span></label>
+        <span class="field-help">Five fields: minute hour day month weekday. Time zone: {{ tz }}. <code>0 8,12,18 * * *</code> = 8:00, 12:00 and 18:00. <code>*/15 6-20 * * 1-5</code> = each 15 minutes from 6:00 to 20:59, Monday to Friday.{% set upcoming = form.upload_schedule|cron_next %}{% if form.upload_mode == 'schedule' and upcoming %}<br>Next: {{ upcoming }}{% endif %}</span></label>
     </div>
-    <p class="field-help" data-only-protocol="email telegram">Each run sends only the newest image of each camera; older unsent images are skipped. "Right after capture" sends every image.</p>
+    <div data-only-protocol="email telegram">
+      <div class="grid two" id="dest-message-image-wrap">
+        <label>Image
+          <select name="message_image">
+            <option value="latest" {% if form.message_image == 'latest' %}selected{% endif %}>Newest image at the send time</option>
+            <option value="next" {% if form.message_image == 'next' %}selected{% endif %}>First image after the send time</option>
+          </select>
+        </label>
+      </div>
+      <p class="field-help">The server keeps the newest image of each camera. At each send time, the destination sends one image of each camera. This is the newest image or the first image after the send time. The destination does not send the same image two times. With "Right after capture", the destination sends each image.</p>
+    </div>
     <details class="advanced" {% if error_field in ['max_attempts', 'max_age_hours'] %}open{% endif %}>
       <summary>Advanced</summary>
       <label class="check" data-only-protocol="ftps"><input type="checkbox" name="verify_tls" {% if form.verify_tls %}checked{% endif %}>
-        <span>Verify TLS certificate<span class="field-help">Turn off only for self-signed certificates.</span></span></label>
+        <span>Verify TLS certificate<span class="field-help">Turn this off only for self-signed certificates.</span></span></label>
       <div data-only-protocol="sftp scp" class="stack">
         <label class="check"><input type="checkbox" name="strict_host_key" {% if form.strict_host_key %}checked{% endif %}>
-          <span>Verify SSH host key<span class="field-help">The first key seen is pinned; later changes are rejected.</span></span></label>
+          <span>Verify SSH host key<span class="field-help">The server keeps the first key that it gets. It refuses a different key after that.</span></span></label>
         {% if destination %}
         <p class="field-help">
-          {% if form.host_key_fingerprint %}Pinned key: <code>{{ form.host_key_fingerprint }}</code>
+          {% if form.host_key_fingerprint %}Kept key: <code>{{ form.host_key_fingerprint }}</code>
             <button class="btn small danger" type="submit" form="reset_host_key">Reset</button>
-          {% else %}No key pinned yet.{% endif %}
+          {% else %}No key is kept.{% endif %}
         </p>
         {% endif %}
       </div>
-      <label class="check" data-only-protocol="ftps sftp scp"><input type="checkbox" name="atomic_upload" {% if form.atomic_upload %}checked{% endif %}> Upload to a temporary file, then rename</label>
+      <label class="check" data-only-protocol="ftps sftp scp"><input type="checkbox" name="atomic_upload" {% if form.atomic_upload %}checked{% endif %}> Send to a temporary file first, then rename it</label>
       <div class="grid two">
-        <label>Attempts per file<input type="number" name="max_attempts" min="1" max="100" value="{{ form.max_attempts }}"><span class="field-help">Unreachable servers don't use up attempts.</span></label>
-        <label>Give up after (hours)<input type="number" name="max_age_hours" min="0" max="8760" value="{{ form.max_age_hours }}"><span class="field-help">0 = never. Unsent images are then kept until they are delivered, even if the server stays offline.</span></label>
+        <label>Attempts per file<input type="number" name="max_attempts" min="1" max="100" value="{{ form.max_attempts }}"><span class="field-help">An attempt counts only if the server is available.</span></label>
+        <label>Give up after (hours)<input type="number" name="max_age_hours" min="0" max="8760" value="{{ form.max_age_hours }}"><span class="field-help">0 = never. Then the server keeps each image until the destination gets it. This is also true when the destination stays offline.</span></label>
       </div>
     </details>
   </section>
@@ -124,7 +134,7 @@
 {% if destination %}
 {% if form.host_key_fingerprint %}
 <form method="post" action="{{ root }}/destinations/{{ destination.id }}/reset-host-key" id="reset_host_key"
-      data-confirm="Reset the pinned SSH host key? Only do this if the server key legitimately changed.">
+      data-confirm="Reset the kept SSH host key? Do this only if you know that the key of the server changed.">
   <input type="hidden" name="_csrf" value="{{ csrf }}">
   <input type="hidden" name="confirmed" value="">
 </form>
@@ -132,15 +142,15 @@
 
 <section aria-labelledby="transfers_heading">
   <div class="section-head">
-    <h2 id="transfers_heading">Recent transfers</h2>
+    <h2 id="transfers_heading">Last images sent</h2>
     <form method="post" action="{{ root }}/destinations/{{ destination.id }}/retry-failed">
       <input type="hidden" name="_csrf" value="{{ csrf }}">
-      <button class="btn small" type="submit">Retry failed</button>
+      <button class="btn small" type="submit">Send failed images again</button>
     </form>
   </div>
   <div class="table-wrap">
     <table>
-      <caption class="sr-only">The 20 most recent transfers to this destination</caption>
+      <caption class="sr-only">The last 20 images for this destination</caption>
       <thead><tr><th scope="col">Time</th><th scope="col">Camera</th><th scope="col">Status</th><th scope="col">Path</th><th scope="col" class="col-optional">Error</th></tr></thead>
       <tbody>
       {% for transfer, snapshot, camera in transfers %}
@@ -152,7 +162,7 @@
           <td class="error-text col-optional">{{ transfer.error or '' }}</td>
         </tr>
       {% else %}
-        <tr><td colspan="5" class="muted">No transfers yet.</td></tr>
+        <tr><td colspan="5" class="muted">No images.</td></tr>
       {% endfor %}
       </tbody>
     </table>
