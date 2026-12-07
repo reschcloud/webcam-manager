@@ -33,7 +33,8 @@ MDI_PATHS: dict[str, str] = {
     ),
 }
 
-# The MDI icon for each destination type. MDI has no Telegram logo.
+# The MDI icon for each destination type. MDI has no Telegram logo. Each type has
+# its own colour in style.css (.dest-<type>).
 DESTINATION_ICONS = {
     "ftps": "folder-network-outline",
     "sftp": "folder-key-network-outline",
@@ -64,4 +65,5 @@ def destination_icon(protocol: str, size: int = 18, label: bool = False) -> Mark
     }
     name = DESTINATION_ICONS.get(protocol, "folder-network-outline")
     text = labels.get(protocol, protocol.upper()) if label else None
-    return mdi(name, size, text, "mdi dest-icon")
+    kind = protocol if protocol in labels else "ftps"
+    return mdi(name, size, text, f"mdi dest-icon dest-{kind}")

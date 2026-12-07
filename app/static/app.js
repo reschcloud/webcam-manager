@@ -383,7 +383,6 @@
   function initVariantSchedule(slot) {
     var interval = document.getElementById("variant_" + slot + "_interval_minutes");
     if (!interval) return;
-    var offset = document.querySelector('[name="variant_' + slot + '_offset_seconds"]');
     var jitter = document.querySelector('[name="variant_' + slot + '_random_offset_seconds"]');
     var summary = document.getElementById("variant_" + slot + "_schedule_summary");
     var windowToggle = document.getElementById("variant_" + slot + "_active_window");
@@ -407,9 +406,7 @@
       if (!summary) return;
       var label = nameInput && nameInput.value.trim() ? nameInput.value.trim() : "Set " + slot;
       var text = label + " captures every " + formatMinutes(interval.value);
-      var offsetValue = offset ? parseInt(offset.value, 10) || 0 : 0;
       var jitterValue = jitter ? parseInt(jitter.value, 10) || 0 : 0;
-      if (offsetValue) text += ", offset " + offsetValue + " s";
       if (jitterValue) text += ", random spread 0–" + jitterValue + " s";
       if (windowToggle && windowToggle.checked && from && until && from.value && until.value) {
         text += ", only between " + from.value + " and " + until.value;
@@ -437,7 +434,6 @@
         });
       });
     interval.addEventListener("input", renderSummary);
-    if (offset) offset.addEventListener("input", renderSummary);
     if (jitter) jitter.addEventListener("input", renderSummary);
     if (from) from.addEventListener("input", renderSummary);
     if (until) until.addEventListener("input", renderSummary);
@@ -974,6 +970,30 @@
     });
   }
 
+  // Sections are closed by default. Open the sections around a field that the
+  // browser rejects, so that the browser can show its message there.
+  function openInvalidSections() {
+    document.addEventListener(
+      "invalid",
+      function (event) {
+        var parent = event.target.parentElement;
+        while (parent) {
+          if (parent.tagName === "DETAILS") parent.open = true;
+          parent = parent.parentElement;
+        }
+      },
+      true
+    );
+  }
+
+  // On narrow screens the navigation scrolls; keep the current page visible.
+  function revealActiveNav() {
+    var active = document.querySelector(".topbar nav a.active");
+    if (active && active.parentElement.scrollWidth > active.parentElement.clientWidth) {
+      active.scrollIntoView({ block: "nearest", inline: "nearest" });
+    }
+  }
+
   // Mark the field of a validation error from the server.
   function markErrorField() {
     var form = document.querySelector("form[data-error-field]");
@@ -1044,7 +1064,7 @@
     }
   }
 
-  // Empty parameter-set slots stay hidden until the user clicks "Add image set".
+  // Empty parameter-set slots stay hidden until the user clicks "Add Parameter Set".
   function initAddVariant() {
     var button = document.getElementById("add_variant");
     if (!button) return;
@@ -1204,6 +1224,8 @@
     liveVariantBadges();
     initAddVariant();
     initRowMenus();
+    openInvalidSections();
+    revealActiveNav();
     initAutoSubmit();
     initToggleFields();
     confirmForms();

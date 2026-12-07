@@ -69,3 +69,17 @@ Reuse the visual tokens and rules from `microvms-acap`:
   and a grid of camera images. Metric tiles were removed.
 - Theme selection moved from the top bar to Settings → Appearance; the top bar holds
   only the brand (home), four sections and "Sign out".
+
+## Update 0.5.1 – collapsed sections, one button height, colored destination icons
+
+- Every disclosure (parameter sets, "Advanced", brand presets) starts closed. It opens
+  only for a validation error from the server, or when the browser rejects a required
+  field inside it. This replaces "opens automatically when it holds a non-default
+  value".
+- All outlined buttons have one height (`--control`); `.small` only narrows the
+  padding. Chips (quick picks) stay pill-shaped toggles.
+- Destination type icons have their own color (FTPS amber, SFTP teal, SCP violet,
+  email red, Telegram blue). This is the only exception to "color only for status";
+  the icon is always next to a text label.
+- On phones the top navigation scrolls sideways and keeps the current page visible;
+  page-head actions take the full width.

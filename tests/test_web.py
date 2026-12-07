@@ -192,7 +192,7 @@ def test_camera_without_destination_can_be_created_and_previewed(client):
     assert edit.status_code == 200
     assert "No destination. The images stay on this server." in edit.text
     assert 'id="variant_1_test"' in edit.text
-    assert "Images" in edit.text
+    assert "Parameter Sets" in edit.text
 
     with SessionLocal() as db:
         relative = f"solo-cam/manual-{camera_id}.jpg"
@@ -908,7 +908,7 @@ def test_email_destination_needs_smtp_and_no_server_fields(client):
     listing = client.get("/destinations")
     assert "Email · a@example.com, b@example.com" in listing.text
     # The destination type has an MDI icon.
-    assert 'class="mdi dest-icon"' in listing.text
+    assert 'class="mdi dest-icon dest-email"' in listing.text
     edit = client.get(f"/destinations/{destination_id}/edit")
     assert edit.status_code == 200
     assert 'data-recipients="email">a@example.com, b@example.com</textarea>' in edit.text

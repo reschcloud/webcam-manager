@@ -30,6 +30,8 @@ cameras for the same device, duplicating credentials and destination links.
 - The legacy camera URL/schedule/local-template columns mirror the first enabled set so
   older code, tests and backups keep working. A camera without variants is treated as
   one implicit set.
+- The GUI calls them "Parameter Sets". Since 0.5.1 the form has no fixed offset;
+  saving a set stores offset 0. The random delay sits next to the interval.
 - Validation rejects saving without at least one enabled set, duplicate set names,
   invalid URLs/userinfo and per-set schedule constraints.
 

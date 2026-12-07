@@ -223,11 +223,8 @@ def _variant_from_request(
         "interval_seconds": form_minutes(
             form, prefix + "interval_minutes", 300, prefix + "interval_seconds"
         ),
-        "offset_seconds": form_int(
-            form,
-            prefix + "offset_seconds",
-            stored.get("offset_seconds", 0),
-        ),
+        # The GUI has no fixed offset any more; saving a set clears an old one.
+        "offset_seconds": 0,
         "random_offset_seconds": form_int(form, prefix + "random_offset_seconds", 0),
         "active_from": active_from,
         "active_until": active_until,

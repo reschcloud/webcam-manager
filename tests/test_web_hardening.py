@@ -150,7 +150,9 @@ def test_per_set_overrides_are_editable(client):
     page = client.get(response.headers["location"])
     assert 'name="variant_1_latest"' in page.text
     assert 'value="small.jpg"' in page.text
-    assert 'name="variant_1_offset_seconds"' in page.text
+    assert 'name="variant_1_random_offset_seconds"' in page.text
+    # The fixed offset is no longer a GUI field.
+    assert 'name="variant_1_offset_seconds"' not in page.text
 
 
 def test_unchecked_time_window_clears_times_without_js(client):

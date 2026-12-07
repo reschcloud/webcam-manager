@@ -259,7 +259,8 @@ button:disabled { opacity: .4; cursor: default; }
 .btn.danger { box-shadow: none; color: var(--error-text); }
 .btn.danger:hover { background: var(--error-soft); }
 .btn.danger.primary { background: var(--danger-strong); color: #fff; }
-.btn.small { min-height: 32px; padding: 0 12px; }
+/* One button height everywhere; "small" only narrows the padding. */
+.btn.small { padding: 0 12px; }
 
 /* ---------------------------------------------------------------- Fields */
 
@@ -666,16 +667,32 @@ tbody tr:last-child td { border-bottom: 0; }
   list-style: none;
 }
 .variant-card > summary::-webkit-details-marker { display: none; }
+.variant-card:not([open]) { gap: 0; }
+.variant-card > summary::after {
+  content: "";
+  flex: none;
+  width: 7px;
+  height: 7px;
+  margin-left: auto;
+  border-right: 1.5px solid var(--muted);
+  border-bottom: 1.5px solid var(--muted);
+  transform: rotate(-45deg);
+  transition: transform var(--dur) var(--ease);
+}
+.variant-card[open] > summary::after { transform: rotate(45deg); }
 .variant-title { font-weight: 600; }
-.variant-actions { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.variant-actions { display: flex; align-items: center; justify-content: flex-start; gap: 12px; flex-wrap: wrap; }
+.variant-actions:not(:has(> :not([hidden]))) { display: none; }
 .head-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 .variant-card[open] > summary { margin-bottom: 4px; }
 .variant-card > :not(summary) + :not(summary) { margin-top: 12px; }
 .grid.name-path { grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); }
-.grid.address { grid-template-columns: 110px minmax(0, 1fr); }
+/* Name | Protocol | IP/domain: one grid, so all three controls share one line. */
+.grid.camera-row { grid-template-columns: minmax(0, 1fr) 110px minmax(0, 1fr); }
 
 .url-row { display: flex; align-items: center; gap: 8px 12px; }
 .url-line { flex: 1 1 auto; min-width: 0; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.test-status:empty { display: none; }
 .test-status[data-state="ok"] { color: var(--ok-text); }
 .test-status[data-state="error"] { color: var(--error-text); }
 .test-result { display: flex; flex-direction: column; gap: 8px; }
@@ -683,7 +700,8 @@ tbody tr:last-child td { border-bottom: 0; }
 
 .interval { display: flex; flex-direction: column; gap: 6px; color: var(--muted); }
 .interval-row { display: flex; align-items: center; gap: 8px 12px; flex-wrap: wrap; }
-.interval-row input { width: 110px; flex: none; }
+.interval-row input, .delay-input { width: 110px; flex: none; }
+.schedule-row { display: flex; align-items: flex-start; gap: 16px 32px; flex-wrap: wrap; }
 .quick-picks { display: flex; gap: 6px; flex-wrap: wrap; }
 .chip {
   min-height: 32px;
@@ -715,6 +733,12 @@ tbody tr:last-child td { border-bottom: 0; }
 .mdi { flex: none; vertical-align: -0.2em; }
 .with-icon { display: inline-flex; align-items: center; gap: 6px; }
 .dest-icon { color: var(--muted); }
+/* Each destination type keeps its own colour (ADR 0015 exception). */
+.dest-icon.dest-ftps { color: #e9a23b; }
+.dest-icon.dest-sftp { color: #14a89a; }
+.dest-icon.dest-scp { color: #8b7cf6; }
+.dest-icon.dest-email { color: #e5534b; }
+.dest-icon.dest-telegram { color: #26a5e4; }
 .remote-preview {
   display: grid;
   grid-template-columns: max-content minmax(0, 1fr);
@@ -748,7 +772,14 @@ tbody tr:last-child td { border-bottom: 0; }
   }
   .brand { grid-area: brand; }
   .topbar-right { grid-area: controls; }
-  .topbar nav { grid-area: nav; justify-content: flex-start; }
+  .topbar nav {
+    grid-area: nav;
+    justify-content: flex-start;
+    min-width: 0;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .topbar nav::-webkit-scrollbar { display: none; }
   .container { padding: 8px 16px 32px; }
   .grid.three { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .col-optional { display: none; }
@@ -756,6 +787,13 @@ tbody tr:last-child td { border-bottom: 0; }
 
 @media (max-width: 640px) {
   .topbar nav a { padding: 0 8px; }
+  .page-head { flex-wrap: wrap; }
+  .head-actions { width: 100%; }
+  .head-actions > * { flex: 1 1 auto; }
+  .head-actions .btn { width: 100%; }
+  .grid.camera-row { grid-template-columns: 110px minmax(0, 1fr); }
+  .grid.camera-row > .camera-name { grid-column: 1 / -1; }
+  .variant-actions .btn { width: 100%; }
   .card { padding: 16px; }
   .grid.two, .grid.three, .grid.name-path { grid-template-columns: 1fr; }
   .checks { grid-template-columns: 1fr; }
@@ -801,7 +839,7 @@ tbody tr:last-child td { border-bottom: 0; }
 
   .url-row { flex-wrap: wrap; }
   .url-line { flex-basis: 100%; white-space: normal; overflow-wrap: anywhere; }
-  .chip, .btn.small { min-height: 40px; }
+  .chip { min-height: 40px; }
   .link-fields { padding-left: 0; }
   .remote-preview { grid-template-columns: 1fr; }
   .remote-preview dt { color: var(--text); font-weight: 600; }

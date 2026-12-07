@@ -198,7 +198,7 @@ each image. A new email or Telegram destination uses an interval of 60 minutes.
 
 If the camera has no new image since the last send time, the destination sends
 nothing. For a camera with more than one parameter set, select the set for each email
-or Telegram destination on the camera page (**Image set**). The default is the first
+or Telegram destination on the camera page (**Parameter Set**). The default is the first
 active set. These destinations do not send placeholder images. The notifications tell
 you about outages. "Save and test" sends a test image.
 
@@ -218,7 +218,7 @@ key of the server changed.
 - **Test** gets one image with the values on the page and shows it. It does not save
   the values. **Capture now** starts one capture for each active set.
 - The interval is in minutes. The minimum is 10 seconds. There are buttons for usual
-  intervals. Each set can also have a fixed offset and a random delay in seconds. Each
+  intervals. Next to the interval, each set can have a random delay in seconds. Each
   set has its own schedule that follows the clock.
 - For each destination, the camera page shows the archive path and the latest path of
   each active set. It uses the values on the page, also when you did not save them.

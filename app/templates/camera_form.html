@@ -58,9 +58,8 @@
       <h2 id="camera_heading">Camera</h2>
       <label class="check"><input type="checkbox" class="switch" role="switch" name="enabled" {% if form.enabled %}checked{% endif %}> Active</label>
     </div>
-    <div class="grid two">
-      <label>Name<input name="name" value="{{ form.name }}" required maxlength="120" {% if not camera and not error %}autofocus{% endif %}></label>
-      <div class="grid address">
+    <div class="grid camera-row">
+      <label class="camera-name">Name<input name="name" value="{{ form.name }}" required maxlength="120" {% if not camera and not error %}autofocus{% endif %}></label>
         <label>Protocol
           <select name="url_scheme" id="camera_base_scheme">
             <option value="http" {% if form.url_scheme != 'https' %}selected{% endif %}>http</option>
@@ -68,7 +67,6 @@
           </select>
         </label>
         <label>IP / domain<input name="url_host" id="camera_base_host" value="{{ form.url_host }}" required placeholder="Example: 192.168.1.10" autocomplete="off"></label>
-      </div>
     </div>
     <div class="grid two">
       <label>Authentication
@@ -89,7 +87,7 @@
       <label id="auth-param-wrap"><span id="auth-param-label">Header / query parameter</span><input name="auth_param_name" id="auth_param_name" value="{{ form.auth_param_name }}" placeholder="Example: X-Api-Key"></label>
       {% if form.has_token %}<label class="check full"><input type="checkbox" name="clear_token"> Remove saved token</label>{% endif %}
     </div>
-    <details class="advanced" id="request_options" {% if adv_errors in ['timeout_seconds', 'extra_headers'] or form.timeout_seconds != 20 or form.extra_headers.strip() not in ['{}', ''] %}open{% endif %}>
+    <details class="advanced" id="request_options" {% if adv_errors in ['timeout_seconds', 'extra_headers'] %}open{% endif %}>
       <summary>Advanced</summary>
       <label class="check" id="verify_tls_row"><input type="checkbox" name="verify_tls" {% if form.verify_tls %}checked{% endif %}> Verify HTTPS certificate</label>
       <div class="grid two">
@@ -100,7 +98,7 @@
   </section>
 
   <section id="parameter-sets" aria-labelledby="images_heading">
-    <div class="section-head"><h2 id="images_heading">Images</h2></div>
+    <div class="section-head"><h2 id="images_heading">Parameter Sets</h2></div>
 
     {% for variant in form.variants %}
     {% set slot_prefix = 'variant_' ~ variant.slot ~ '_' %}
@@ -108,7 +106,7 @@
     {% set empty_slot = not variant.id and not variant.enabled and not variant.name and variant.url_path in ['', '/'] and not slot_error %}
     <details class="card variant-card" id="variant_{{ variant.slot }}_card"
              {% if empty_slot %}data-empty-slot{% endif %}
-             {% if variant.slot == 1 or variant.enabled or slot_error %}open{% endif %}>
+             {% if slot_error %}open{% endif %}>
       <summary>
         <span class="variant-title">{{ variant.name or 'Set ' ~ variant.slot }}</span>
         <span class="muted">every {{ variant.interval_seconds|every }}</span>
@@ -116,12 +114,8 @@
       </summary>
 
       <input type="hidden" name="variant_{{ variant.slot }}_id" value="{{ variant.id or '' }}">
-      <div class="variant-actions">
-        <label class="check"><input type="checkbox" name="variant_{{ variant.slot }}_enabled"
-               id="variant_{{ variant.slot }}_enabled" {% if variant.enabled %}checked{% endif %}> Active</label>
-        <button type="button" class="btn small" data-duplicate-variant="{{ variant.slot }}"
-                title="Copies this set into an empty slot. Save the camera to keep the copy." hidden>Duplicate set</button>
-      </div>
+      <label class="check"><input type="checkbox" name="variant_{{ variant.slot }}_enabled"
+             id="variant_{{ variant.slot }}_enabled" {% if variant.enabled %}checked{% endif %}> Active</label>
 
       <div class="grid name-path">
         <label>Name<input name="variant_{{ variant.slot }}_name" value="{{ variant.name }}" placeholder="Example: Large" {% if variant.enabled %}required{% endif %}></label>
@@ -180,6 +174,7 @@
         </div>
       </details>
 
+      <div class="schedule-row">
       <div class="interval">
         <label for="variant_{{ variant.slot }}_interval_minutes">Capture every (minutes)</label>
         <div class="interval-row">
@@ -195,14 +190,16 @@
           </div>
         </div>
       </div>
+      <div class="interval">
+        <label for="variant_{{ variant.slot }}_random_offset_seconds">Random delay (s)</label>
+        <input type="number" class="delay-input" name="variant_{{ variant.slot }}_random_offset_seconds"
+               id="variant_{{ variant.slot }}_random_offset_seconds" min="0" value="{{ variant.random_offset_seconds }}"
+               title="Waits a random time from 0 to this value before each capture.">
+      </div>
+      </div>
 
-      {% set advanced_open = variant.random_offset_seconds or variant.offset_seconds or variant.active_from or variant.archive_filename_template or variant.latest_filename or slot_error %}
-      <details class="advanced" id="variant_{{ variant.slot }}_advanced" {% if advanced_open %}open{% endif %}>
+      <details class="advanced" id="variant_{{ variant.slot }}_advanced" {% if slot_error and not error_field.endswith(('_name', '_path', '_interval_minutes', '_random_offset_seconds')) %}open{% endif %}>
         <summary>Advanced</summary>
-        <div class="grid three">
-          <label>Random delay (s)<input type="number" name="variant_{{ variant.slot }}_random_offset_seconds" min="0" value="{{ variant.random_offset_seconds }}"></label>
-          <label>Offset (s)<input type="number" name="variant_{{ variant.slot }}_offset_seconds" min="0" value="{{ variant.offset_seconds }}"></label>
-        </div>
         <input type="hidden" name="variant_{{ variant.slot }}_active_window_shown" value="1">
         <label class="check"><input type="checkbox" id="variant_{{ variant.slot }}_active_window"
                name="variant_{{ variant.slot }}_active_window" {% if variant.active_from %}checked{% endif %}> Only between</label>
@@ -216,9 +213,14 @@
         </div>
         <p class="field-help">Placeholders: <code>{camera_slug}</code> <code>{variant_slug}</code> <code>{timestamp}</code> <code>{date}</code> <code>{time}</code>. For this set, these two names replace the names under Destinations.</p>
       </details>
+
+      <div class="variant-actions">
+        <button type="button" class="btn small" data-duplicate-variant="{{ variant.slot }}"
+                title="Copies this set into an empty slot. Save the camera to keep the copy." hidden>Duplicate Parameter Set</button>
+      </div>
     </details>
     {% endfor %}
-    <button type="button" class="btn small" id="add_variant" hidden>Add image set</button>
+    <button type="button" class="btn small" id="add_variant" hidden>Add Parameter Set</button>
   </section>
 
   <section class="card" id="destinations" aria-labelledby="destinations_heading">
@@ -238,7 +240,7 @@
           {% set chosen = usable|selectattr('slot', 'equalto', link.message_set)|first if link.message_set else none %}
           {% if usable|length > 1 %}
           <div class="grid two">
-            <label>Image set
+            <label>Parameter Set
               <select name="link_{{ destination.id }}_message_set">
                 <option value="0" {% if not chosen %}selected{% endif %}>First active set{% if usable %} ({{ usable[0].name }}){% endif %}</option>
                 {% for variant in usable %}
@@ -311,7 +313,7 @@
         </select>
       </label>
     </div>
-    <details class="advanced" {% if adv_errors in ['failure_threshold', 'recovery_threshold', 'stale_threshold', 'fallback_image'] or form.failure_threshold != 1 or form.recovery_threshold != 2 or form.stale_threshold or form.keep_local_after_upload %}open{% endif %}>
+    <details class="advanced" {% if adv_errors in ['failure_threshold', 'recovery_threshold', 'stale_threshold', 'fallback_image'] %}open{% endif %}>
       <summary>Advanced</summary>
       <div class="grid three">
         <label>Offline after (failures)<input type="number" name="failure_threshold" min="1" max="100" value="{{ form.failure_threshold }}"></label>
