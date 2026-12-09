@@ -1,0 +1,11 @@
+# SPDX-FileCopyrightText: 2026 Michael Resch
+# SPDX-License-Identifier: EUPL-1.2
+#
+# gitleaks: default rules plus allowlisted dummy values from tests and CI. Only add exact
+# values that are known not to be secrets; a real leaked secret is rotated, not allowlisted.
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Dummy secret key of the CI test job (never used outside tests)"
+regexes = ['''^ci-secret-key-0123456789$''']
