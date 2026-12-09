@@ -34,7 +34,7 @@ SERVICE="app"            # compose service of the app (healthcheck required)
 DATA_DIRS="data"         # everything persistent; part of every backup
 KEEP_BACKUPS=3           # automatic pre-update backups to keep (each holds all images)
 WAIT_SECONDS=600         # how long to wait for "healthy" (migrations can be slow)
-FALLBACK_VERSION=""      # only if GitHub cannot be asked (rate limit); scripts/release.sh keeps it current
+FALLBACK_VERSION="0.7.0"      # only if GitHub cannot be asked (rate limit); scripts/release.sh keeps it current
 
 ADMIN_PASSWORD=""        # generated on install, shown once in hook_after_install
 
