@@ -12,7 +12,7 @@ from app.config import get_settings
 from app.crypto import decrypt, encrypt
 from app.db import SessionLocal
 from app.imaging import make_placeholder
-from app.models import Camera, Destination, Snapshot
+from app.models import Camera, Destination, Event, Snapshot
 
 
 @pytest.fixture(scope="module")
@@ -45,7 +45,6 @@ def login(client: TestClient) -> str:
     response = client.post(
         "/login",
         data={
-            "username": "admin",
             "password": "admin",
             "_csrf": token,
             "next": "/",
@@ -79,16 +78,73 @@ def create_camera(client: TestClient, token: str, name: str, **extra) -> httpx.R
 
 def test_unauthenticated_redirect_and_csrf(client):
     client.cookies.clear()
-    response = client.get("/", follow_redirects=False)
+    response = client.get("/cameras", follow_redirects=False)
     assert response.status_code == 303
     assert "/login" in response.headers["location"]
 
     response = client.post(
         "/login",
-        data={"username": "admin", "password": "admin"},
+        data={"password": "admin"},
         follow_redirects=False,
     )
     assert response.status_code == 403
+
+
+def test_login_needs_only_the_password(client):
+    client.cookies.clear()
+    page = client.get("/login")
+    assert 'name="username"' not in page.text
+    token = token_from(page.text)
+    wrong = client.post(
+        "/login", data={"password": "wrong", "_csrf": token}, follow_redirects=False
+    )
+    assert wrong.status_code == 400
+    assert "password is not correct" in wrong.text
+    ok = client.post("/login", data={"password": "admin", "_csrf": token}, follow_redirects=False)
+    assert ok.status_code == 303
+    assert client.get("/cameras", follow_redirects=False).status_code == 200
+
+
+def test_dashboard_is_public_and_hides_admin_details(client):
+    login(client)
+    token = token_from(client.get("/cameras").text)
+    response = create_camera(client, token, "public-cam")
+    assert response.status_code == 303
+    with SessionLocal() as db:
+        camera = db.query(Camera).filter_by(name="public-cam").one()
+        camera.last_error = "connect to 10.0.0.7 failed"
+        camera.is_offline = True
+        event = Event(kind="camera_offline", message="secret-host.internal unreachable")
+        db.add(event)
+        db.commit()
+        camera_id, event_id = camera.id, event.id
+    signed_in = client.get("/").text
+    assert "secret-host.internal" in signed_in
+
+    client.cookies.clear()
+    page = client.get("/", follow_redirects=False)
+    assert page.status_code == 200
+    assert "public-cam" in page.text
+    assert "Sign in" in page.text
+    assert "secret-host.internal" not in page.text
+    with SessionLocal() as db:
+        # A background preview fetch can replace the error text. Check the stored one.
+        last_error = db.get(Camera, camera_id).last_error
+    assert last_error
+    assert last_error not in page.text
+    assert f"/cameras/{camera_id}/edit" not in page.text
+    assert "Sign out" not in page.text
+    # The preview route is public (404 here only because no image exists yet).
+    image = client.get(f"/cameras/{camera_id}/latest.jpg", follow_redirects=False)
+    assert image.status_code == 404
+    # Other camera routes still need a session.
+    edit = client.get(f"/cameras/{camera_id}/edit", follow_redirects=False)
+    assert edit.status_code == 303
+
+    with SessionLocal() as db:
+        db.delete(db.get(Event, event_id))
+        db.delete(db.get(Camera, camera_id))
+        db.commit()
 
 
 def test_login_and_crud_flow(client):
@@ -802,9 +858,33 @@ def test_footer_shows_version_only_when_signed_in(client):
     login(client)
     page = client.get("/")
     assert page.status_code == 200
-    assert '<footer class="footer">Webcam Manager' in page.text
+    assert "Webcam Manager 0." in page.text
+    assert "https://resch.cloud" in page.text
+    assert "https://github.com/reschcloud/webcam-manager" in page.text
     client.cookies.clear()
     assert '<footer class="footer">' not in client.get("/login").text
+    public = client.get("/").text
+    assert '<footer class="footer">' in public
+    assert "https://resch.cloud" in public
+    assert "Webcam Manager 0." not in public
+
+
+def test_footer_shows_update_only_to_admin(client, monkeypatch):
+    from app import updatecheck
+
+    monkeypatch.setattr(
+        updatecheck, "_latest", updatecheck.Release("99.0.0", "https://github.com/x")
+    )
+    login(client)
+    assert "Version 99.0.0 is available" in client.get("/").text
+    client.cookies.clear()
+    assert "Version 99.0.0 is available" not in client.get("/").text
+
+
+def test_dashboard_has_lightbox_for_cameras_with_images(client):
+    login(client)
+    page = client.get("/").text
+    assert 'id="lightbox"' in page
 
 
 def test_logout_requires_csrf(client):
@@ -816,8 +896,9 @@ def test_logout_requires_csrf(client):
     token = token_from(page.text)
     response = client.post("/logout", data={"_csrf": token}, follow_redirects=False)
     assert response.status_code == 303
+    assert response.headers["location"] == "/"
 
-    response = client.get("/", follow_redirects=False)
+    response = client.get("/cameras", follow_redirects=False)
     assert response.status_code == 303
 
 

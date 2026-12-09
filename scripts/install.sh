@@ -416,9 +416,6 @@ run_install() {
 
     echo
     echo "Webcam Manager is running: https://localhost:${port}/"
-    local admin_user
-    admin_user="$(grep '^WCM_ADMIN_USER=' .env 2>/dev/null | cut -d= -f2- || true)"
-    echo "Admin user: ${admin_user:-admin}"
     if [ -n "$new_password" ]; then
         echo "Admin password: stored in .env (WCM_ADMIN_PASSWORD, mode 0600)."
         echo "Read it with: grep '^WCM_ADMIN_PASSWORD=' .env"

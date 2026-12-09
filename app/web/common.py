@@ -12,7 +12,7 @@ from fastapi import HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
 
-from .. import __version__
+from .. import __version__, updatecheck
 from ..config import get_settings
 from ..util import human_bytes
 from .icons import destination_icon, mdi
@@ -188,6 +188,8 @@ templates.env.filters["every"] = _every
 templates.env.globals["app_version"] = __version__
 templates.env.globals["mdi"] = mdi
 templates.env.globals["destination_icon"] = destination_icon
+templates.env.globals["update_available"] = updatecheck.update_available
+templates.env.globals["repository_url"] = updatecheck.REPOSITORY_URL
 
 
 def camera_state(camera) -> dict[str, str]:

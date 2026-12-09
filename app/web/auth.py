@@ -104,17 +104,15 @@ async def _rate_limited(ip: str) -> bool:
         return False
 
 
-def _check_credentials(username: str, password: str) -> bool:
+ADMIN_SESSION_USER = "admin"
+
+
+def _check_password(password: str) -> bool:
     settings = get_settings()
-    # compare_digest() refuses non-ASCII str. Compare UTF-8 bytes.
-    user_ok = hmac.compare_digest(username.encode("utf-8"), settings.admin_user.encode("utf-8"))
     if settings.admin_password_hash:
-        password_ok = verify_password(password, settings.admin_password_hash)
-    else:
-        password_ok = hmac.compare_digest(
-            password.encode("utf-8"), settings.admin_password.encode("utf-8")
-        )
-    return user_ok and password_ok
+        return verify_password(password, settings.admin_password_hash)
+    # compare_digest() refuses non-ASCII str. Compare UTF-8 bytes.
+    return hmac.compare_digest(password.encode("utf-8"), settings.admin_password.encode("utf-8"))
 
 
 @router.get("/login", response_class=HTMLResponse, name="login")
@@ -143,19 +141,18 @@ async def login(request: Request):
             next=safe_next(form_text(form, "next")),
             status_code=429,
         )
-    username = form_text(form, "username")
     password = str(form.get("password", ""))
     # scrypt is slow by design. Do not run it on the event loop.
-    if not await asyncio.to_thread(_check_credentials, username, password):
+    if not await asyncio.to_thread(_check_password, password):
         return render(
             request,
             "login.html",
-            error="The username or the password is not correct.",
+            error="The password is not correct.",
             next=safe_next(form_text(form, "next")),
             status_code=400,
         )
     request.session.clear()
-    request.session["user"] = username
+    request.session["user"] = ADMIN_SESSION_USER
     request.session["sv"] = get_settings().session_version
     request.session["iat"] = int(time.time())
     request.session["csrf"] = ""
@@ -168,4 +165,5 @@ async def logout(request: Request):
     form = await request.form()
     verify_csrf(request, form)
     request.session.clear()
-    return redirect_to(request, "/login")
+    # The dashboard is public. Show it after sign-out.
+    return redirect_to(request, "/")

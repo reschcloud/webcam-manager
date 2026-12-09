@@ -1,6 +1,6 @@
 # 0009 – Secrets and admin authentication
 
-- Status: accepted
+- Status: accepted (sign-in and public dashboard changed by ADR 0029)
 - Date: 2026-11-28
 
 ## Context

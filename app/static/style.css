@@ -173,12 +173,21 @@ main:focus { outline: none; }
   padding: 8px 20px 40px;
 }
 .footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 20px;
   width: 100%;
   max-width: 1240px;
   margin: 0 auto;
   padding: 8px 20px 28px;
   color: var(--muted);
 }
+.footer a { color: var(--muted); display: inline-flex; align-items: center; gap: 6px; }
+.footer a:hover { color: var(--text); }
+.footer .footer-update { color: var(--accent); font-weight: 600; }
+.footer .footer-update:hover { color: var(--accent); text-decoration: underline; }
+.footer-links { display: inline-flex; gap: 16px; margin-left: auto; }
 .page-head {
   display: flex;
   align-items: center;
@@ -609,7 +618,8 @@ tbody tr:last-child td { border-bottom: 0; }
   border-radius: var(--radius);
   box-shadow: var(--panel-shadow);
 }
-.issues a {
+.issues a,
+.issues .issue-row {
   display: grid;
   grid-template-columns: 96px auto minmax(0, 1fr);
   align-items: center;
@@ -635,7 +645,7 @@ tbody tr:last-child td { border-bottom: 0; }
   box-shadow: var(--panel-shadow);
   transition: background var(--dur) var(--ease);
 }
-.cam:hover { background: var(--surface-2); color: var(--text); }
+a.cam:hover { background: var(--surface-2); color: var(--text); }
 .cam-img {
   display: block;
   width: 100%;
@@ -648,6 +658,82 @@ tbody tr:last-child td { border-bottom: 0; }
 .cam-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 6px 0; }
 .cam-name { font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cam-meta { color: var(--muted); padding: 0 6px; }
+
+.cam-tile { position: relative; display: flex; }
+.cam-tile > .cam { flex: 1; min-width: 0; }
+.cam-zoom {
+  position: absolute;
+  top: 16px;
+  right: 16px;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  color: #fff;
+  background: rgba(0, 0, 0, .55);
+  cursor: pointer;
+  opacity: .85;
+  transition: opacity var(--dur) var(--ease), background var(--dur) var(--ease);
+}
+.cam-zoom:hover,
+.cam-zoom:focus-visible { opacity: 1; background: rgba(0, 0, 0, .75); }
+.cam-zoom:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.lightbox {
+  width: 100vw;
+  max-width: 100vw;
+  height: 100vh;
+  height: 100dvh;
+  max-height: 100dvh;
+  margin: 0;
+  padding: 12px 16px 16px;
+  border: 0;
+  color: #f2f2f2;
+  background: rgba(10, 10, 12, .94);
+}
+.lightbox[open] { display: flex; flex-direction: column; gap: 8px; }
+.lightbox::backdrop { background: rgba(0, 0, 0, .6); }
+.lightbox-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.lightbox-title { margin: 0; font-size: var(--fs); font-weight: 600; }
+.lightbox .muted { color: #b5b7bc; margin: 0; }
+.lightbox-stage {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+}
+.lightbox-img {
+  justify-self: center;
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  border-radius: var(--radius-s);
+}
+.lightbox-btn {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  color: #f2f2f2;
+  background: rgba(255, 255, 255, .1);
+  cursor: pointer;
+}
+.lightbox-btn:hover { background: rgba(255, 255, 255, .2); }
+.lightbox-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.lightbox-btn[hidden] { display: none; }
+.lightbox-count { text-align: center; }
+@media (max-width: 640px) {
+  .lightbox-stage { grid-template-columns: minmax(0, 1fr); }
+  .lightbox-nav { display: none; }
+}
 
 .getting-started ol { display: grid; gap: 8px; margin: 0; padding-left: 20px; }
 
@@ -834,7 +920,8 @@ tbody tr:last-child td { border-bottom: 0; }
   .events .ev-kind { grid-area: kind; }
   .events .ev-msg { grid-area: msg; }
 
-  .issues a { grid-template-columns: auto minmax(0, 1fr); }
+  .issues a,
+  .issues .issue-row { grid-template-columns: auto minmax(0, 1fr); }
   .issues .detail { grid-column: 1 / -1; white-space: normal; }
 
   .url-row { flex-wrap: wrap; }

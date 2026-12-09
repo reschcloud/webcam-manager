@@ -40,7 +40,7 @@ def login(client: TestClient) -> str:
     token = token_from(client.get("/login").text)
     response = client.post(
         "/login",
-        data={"username": "admin", "password": "admin", "_csrf": token, "next": "/"},
+        data={"password": "admin", "_csrf": token, "next": "/"},
         follow_redirects=False,
     )
     assert response.status_code == 303
@@ -301,11 +301,11 @@ def test_expired_session_returns_401_to_fetch_requests(client):
 
 def test_session_has_an_absolute_lifetime(client, monkeypatch):
     login(client)
-    assert client.get("/", follow_redirects=False).status_code == 200
+    assert client.get("/cameras", follow_redirects=False).status_code == 200
     # The cookie itself is still valid (it slides); only the absolute
     # lifetime recorded at sign-in has passed.
     monkeypatch.setattr(get_settings(), "session_max_age", -1)
-    response = client.get("/", follow_redirects=False)
+    response = client.get("/cameras", follow_redirects=False)
     assert response.status_code == 303
     assert "expired=1" in response.headers["location"]
 

@@ -7,11 +7,11 @@ _TMP = tempfile.mkdtemp(prefix="wcm-tests-")
 os.environ["WCM_DATA_DIR"] = _TMP
 os.environ["WCM_SECRET_KEY"] = "test-secret-key-0123456789"
 os.environ["WCM_SECRET_KEY_PREVIOUS"] = ""
-os.environ["WCM_ADMIN_USER"] = "admin"
 os.environ["WCM_ADMIN_PASSWORD"] = "admin"
 os.environ["WCM_ADMIN_PASSWORD_HASH"] = ""
 os.environ["WCM_COOKIE_SECURE"] = "false"
 os.environ["WCM_SCHEDULER_ENABLED"] = "false"
+os.environ["WCM_UPDATE_CHECK"] = "false"
 os.environ["WCM_TLS_MODE"] = "off"
 os.environ["WCM_TZ"] = "UTC"
 os.environ["WCM_LOG_LEVEL"] = "WARNING"

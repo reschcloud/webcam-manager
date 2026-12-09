@@ -64,6 +64,12 @@ docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
 - **Startup fails closed** on default/short secrets or the default admin password;
   `WCM_ALLOW_INSECURE_DEFAULTS=true` is development-only. Sessions carry
   `WCM_SESSION_VERSION`; bump it to invalidate all sessions.
+- **The dashboard is public** (`/` and `/cameras/<id>/latest.jpg`, `PUBLIC_PATHS` in
+  `app/main.py`). Without a session it must not show issue details, events, disk space
+  or admin links (`{% if user %}` in `dashboard.html`). Sign-in is password only; there
+  is no user name (ADR 0029).
+- **Update check** (`app/updatecheck.py`, ADR 0030): in-memory only, link built from the
+  version, admin-only footer note; `WCM_UPDATE_CHECK=false` in tests.
 - **Never log request URLs or tokens.** `app/logging_utils.py` redacts query values and
   Telegram bot tokens; keep `httpx`/`httpcore` at WARNING.
 - **Camera redirects are same-origin only** and cannot downgrade HTTPS→HTTP.

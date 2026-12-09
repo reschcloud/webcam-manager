@@ -28,6 +28,13 @@
     </form>
   </div>
 </header>
+{% elif path == '/' %}
+<header class="topbar">
+  <a class="brand" href="{{ root }}/">Webcam Manager</a>
+  <div class="topbar-right">
+    <a class="btn ghost small" href="{{ root }}/login">Sign in</a>
+  </div>
+</header>
 {% endif %}
 
 <main class="container" id="main" tabindex="-1">
@@ -40,8 +47,18 @@
   {% block content %}{% endblock %}
 </main>
 
-{% if user %}
-<footer class="footer">Webcam Manager {{ app_version }} · Times in {{ tz }}</footer>
+{% if user or path == '/' %}
+<footer class="footer">
+  <span class="footer-info">{% if user %}Webcam Manager {{ app_version }} · Times in {{ tz }}{% else %}Webcam Manager{% endif %}</span>
+  {% if user %}{% set update = update_available() %}{% if update %}
+  <a class="footer-update" href="{{ update.url }}" target="_blank" rel="noopener noreferrer"
+     title="Update with ./scripts/install.sh --update">{{ mdi('update', 16) }} Version {{ update.version }} is available</a>
+  {% endif %}{% endif %}
+  <span class="footer-links">
+    <a href="https://resch.cloud" target="_blank" rel="noopener noreferrer">{{ mdi('web', 16) }} resch.cloud</a>
+    <a href="{{ repository_url }}" target="_blank" rel="noopener noreferrer">{{ mdi('github', 16) }} GitHub</a>
+  </span>
+</footer>
 {% endif %}
 </body>
 </html>

@@ -43,7 +43,8 @@ checks out the tag, pulls the image for that tag and checks the health of the
 container. Use `--build` only if you want to build the release yourself.
 
 Open `https://localhost:8443/`. Accept the warning about the self-signed certificate.
-Sign in with `admin` and the password in `.env` (`WCM_ADMIN_PASSWORD`, mode `0600`).
+The dashboard is visible without sign-in. To change the configuration, select **Sign in**
+and type the password in `.env` (`WCM_ADMIN_PASSWORD`, mode `0600`). There is no user name.
 
 ### Run the script outside a checkout
 
@@ -94,7 +95,9 @@ docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
 - Monitoring of destinations, active hours, mute, a recovery threshold and an optional
   check for images that do not change.
 - A dashboard with the availability for 24 h, 7 d and 30 d, the queue and the free
-  disk space.
+  disk space. The expand icon on a camera image opens a large view; arrow keys,
+  buttons or a swipe go to the other cameras.
+- A note in the footer when a newer release is on GitHub (`WCM_UPDATE_CHECK`).
 - A calm light and dark design, aligned with
   [`microvms-acap`](https://github.com/reschcloud/microvms-acap). The top bar has an
   Auto / Light / Dark switch. Help text is on the page, not only in tooltips.
@@ -113,10 +116,10 @@ process environment.
 |---|---|---|
 | `WCM_SECRET_KEY` | insecure placeholder | Encrypts saved credentials and signs sessions. If you change it, the service cannot read the saved secrets. |
 | `WCM_SECRET_KEY_PREVIOUS` | empty | Old key for decryption only, during a key rotation. |
-| `WCM_ADMIN_USER` | `admin` | GUI user. |
-| `WCM_ADMIN_PASSWORD` | `admin` (refused) | GUI password. It must be strong if no hash is set. |
+| `WCM_ADMIN_PASSWORD` | `admin` (refused) | GUI password (sign-in needs no user name). It must be strong if no hash is set. |
 | `WCM_ADMIN_PASSWORD_HASH` | empty | Recommended scrypt hash. Make it with `python -m app.cli hash-password`. |
 | `WCM_SESSION_VERSION` | `1` | If you change it, all sessions stop. |
+| `WCM_UPDATE_CHECK` | `true` | Asks the GitHub releases API every 12 h for a newer release. The footer shows it after sign-in. Set `false` to switch it off. |
 | `WCM_ALLOW_INSECURE_DEFAULTS` | `false` | Only for local development. Without it, the service does not start with default or short secrets. |
 | `WCM_PORT` | `8443` | Listen port in the container and target of the published port. |
 | `WCM_PUBLISH_HOST` / `WCM_PUBLISH_PORT` | `0.0.0.0` / `8443` | Host address and port that Compose publishes. |
@@ -452,9 +455,12 @@ backup of the SQLite database to `data/backups/pre-migration-*.sqlite3`.
   admin password. Use `install.sh`, or set a `WCM_SECRET_KEY` with 32 or more
   characters and a strong admin password. `WCM_ALLOW_INSECURE_DEFAULTS=true` is only
   for local development.
-- There is one admin account. Use `WCM_ADMIN_PASSWORD_HASH`, not a password in plain
-  text. Each session contains `WCM_SESSION_VERSION`. If you change it, all sessions
+- There is one admin account. Sign-in needs only its password. Use
+  `WCM_ADMIN_PASSWORD_HASH`, not a password in plain text. Each session contains `WCM_SESSION_VERSION`. If you change it, all sessions
   stop.
+- The dashboard and the newest image of each camera are public (read only). Without
+  sign-in, the dashboard does not show error details, events or the free disk space.
+  Do not expose the service if the camera images must stay private.
 - The service accepts 5 sign-in attempts for each client IP in each minute. It trusts
   forwarding headers only from `WCM_TRUSTED_PROXIES`. It uses the rightmost address
   that it does not trust.

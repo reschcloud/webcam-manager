@@ -2,7 +2,12 @@
 {% block title %}Webcam Manager{% endblock %}
 {% block content %}
 <div id="dashboard" data-auto-refresh="30">
-{% if not stats.cameras %}
+{% if not stats.cameras and not user %}
+<section class="card" aria-labelledby="start_heading">
+  <h1 id="start_heading">No cameras</h1>
+  <p class="muted">No camera is set up yet.</p>
+</section>
+{% elif not stats.cameras %}
 <section class="card getting-started" aria-labelledby="start_heading">
   <h1 id="start_heading">Getting started</h1>
   <ol>
@@ -19,18 +24,26 @@
     {{ stats.cameras|length }} camera{{ '' if stats.cameras|length == 1 else 's' }}
     · {{ stats.destinations_total }} destination{{ '' if stats.destinations_total == 1 else 's' }}
     · {% if stats.queue.backlog %}{{ stats.queue.backlog }} image{{ '' if stats.queue.backlog == 1 else 's' }} queued for destinations{% else %}nothing queued for destinations{% endif %}
-    · {{ stats.disk.free|bytes }} free
+    {% if user %}· {{ stats.disk.free|bytes }} free{% endif %}
   </p>
 </div>
 
 {% if stats.issues %}
 <ul class="issues" aria-label="Issues">
   {% for issue in stats.issues %}
+    {# Details can contain host names and server errors: only for the admin. #}
+    {% if user %}
     <li><a href="{{ root }}{{ issue.href }}">
       <span class="badge {{ issue.tone }}">{{ issue.label }}</span>
       <span class="name">{{ issue.name }}</span>
       <span class="detail">{{ issue.detail }}</span>
     </a></li>
+    {% else %}
+    <li><span class="issue-row">
+      <span class="badge {{ issue.tone }}">{{ issue.label }}</span>
+      <span class="name">{{ issue.name }}</span>
+    </span></li>
+    {% endif %}
   {% endfor %}
 </ul>
 {% endif %}
@@ -41,7 +54,8 @@
     {% for row in stats.cameras %}
       {% set camera = row.camera %}
       {% set state = camera_state(camera) %}
-      <a class="cam" href="{{ root }}/cameras/{{ camera.id }}/edit">
+      <div class="cam-tile">
+      {% if user %}<a class="cam" href="{{ root }}/cameras/{{ camera.id }}/edit">{% else %}<div class="cam">{% endif %}
         {% if row.latest %}
           <img class="cam-img" src="{{ root }}/cameras/{{ camera.id }}/latest.jpg?v={{ row.latest.id }}" alt="" loading="lazy">
         {% else %}
@@ -54,12 +68,23 @@
         <div class="cam-meta">
           {{ camera.last_success_at|ago }}{% if row.availability is not none %} · {{ row.availability|round|int }} % in 24 h{% endif %}
         </div>
-      </a>
+      {% if user %}</a>{% else %}</div>{% endif %}
+      {% if row.latest %}
+        <button class="cam-zoom" type="button"
+                data-lightbox-src="{{ root }}/cameras/{{ camera.id }}/latest.jpg?v={{ row.latest.id }}"
+                data-lightbox-title="{{ camera.name }}"
+                data-lightbox-meta="{{ state.label|capitalize }} · {{ camera.last_success_at|ago }}"
+                data-camera-id="{{ camera.id }}"
+                aria-label="Show {{ camera.name }} larger" title="Show larger">{{ mdi('arrow-expand', 18) }}</button>
+      {% endif %}
+      </div>
     {% endfor %}
   </div>
 </section>
 {% endif %}
 
+{# Event messages can contain host names and server errors: only for the admin. #}
+{% if user %}
 <section aria-labelledby="events_heading">
   <div class="section-head">
     <h2 id="events_heading">Recent events</h2>
@@ -83,5 +108,22 @@
     </table>
   </div>
 </section>
+{% endif %}
 </div>
+
+<dialog class="lightbox" id="lightbox" aria-labelledby="lightbox_title">
+  <div class="lightbox-head">
+    <div>
+      <h2 id="lightbox_title" class="lightbox-title"></h2>
+      <p class="lightbox-meta muted"></p>
+    </div>
+    <button class="lightbox-btn" type="button" data-lightbox-close aria-label="Close" title="Close (Esc)">{{ mdi('close', 22) }}</button>
+  </div>
+  <div class="lightbox-stage">
+    <button class="lightbox-btn lightbox-nav" type="button" data-lightbox-step="-1" aria-label="Previous camera" title="Previous (←)">{{ mdi('chevron-left', 28) }}</button>
+    <img class="lightbox-img" alt="">
+    <button class="lightbox-btn lightbox-nav" type="button" data-lightbox-step="1" aria-label="Next camera" title="Next (→)">{{ mdi('chevron-right', 28) }}</button>
+  </div>
+  <p class="lightbox-count muted"></p>
+</dialog>
 {% endblock %}

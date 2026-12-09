@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import re
 import time
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -31,7 +32,9 @@ from .web.common import flash, redirect_to, render, request_path, safe_next
 log = logging.getLogger(__name__)
 
 BASE_DIR = Path(__file__).resolve().parent
-PUBLIC_PATHS = {"/login", "/healthz"}
+PUBLIC_PATHS = {"/", "/login", "/healthz"}
+# The dashboard is public. Its camera previews must load without a session too.
+PUBLIC_PATH_PATTERN = re.compile(r"/cameras/\d+/latest\.jpg")
 
 # Limits for request bodies. A form after sign-in contains a maximum of one placeholder image
 # (limit: max_download_bytes). The public sign-in form is very small.
@@ -229,7 +232,11 @@ def create_app() -> FastAPI:
         path = request.url.path
         if root and path.startswith(root):
             path = path[len(root) :] or "/"
-        is_public = path in PUBLIC_PATHS or path.startswith("/static/")
+        is_public = (
+            path in PUBLIC_PATHS
+            or path.startswith("/static/")
+            or PUBLIC_PATH_PATTERN.fullmatch(path) is not None
+        )
         settings = get_settings()
         session_user = request.session.get("user")
         had_session = bool(session_user)

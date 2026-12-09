@@ -17,7 +17,6 @@ class Settings(BaseSettings):
     data_dir: Path = Path("/data")
     secret_key: str = "insecure-change-me"
     secret_key_previous: str | None = None
-    admin_user: str = "admin"
     admin_password: str = "admin"
     admin_password_hash: str | None = None
 
@@ -42,6 +41,7 @@ class Settings(BaseSettings):
     allow_insecure_defaults: bool = False
     log_level: str = "INFO"
     scheduler_enabled: bool = True
+    update_check: bool = True
 
     @field_validator(
         "ssl_certfile", "ssl_keyfile", "known_hosts", "secret_key_previous", mode="before"

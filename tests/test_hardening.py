@@ -25,7 +25,7 @@ from app.timeslots import slot_for
 from app.transfers import queue, worker
 from app.transfers.worker import NOT_ATTEMPTED, ItemResult
 from app.util import render_template, utcnow
-from app.web.auth import _check_credentials, rate_limit_key
+from app.web.auth import _check_password, rate_limit_key
 
 # ---------------------------------------------------------------- helpers
 
@@ -447,8 +447,8 @@ def test_rate_limit_groups_ipv6_by_prefix():
 def test_non_ascii_password_does_not_crash(monkeypatch):
     settings = get_settings()
     monkeypatch.setattr(settings, "admin_password", "Grüße-und-Küsse-2026")
-    assert _check_credentials("admin", "Grüße-und-Küsse-2026")
-    assert not _check_credentials("ädmin", "falsch")
+    assert _check_password("Grüße-und-Küsse-2026")
+    assert not _check_password("fälsch")
 
 
 def test_link_with_variant_override_uses_destination_dir(db):

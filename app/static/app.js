@@ -849,6 +849,116 @@
   // Dashboard: load the content again each N seconds while the tab is visible. Images with the
   // same URL stay. Thus, nothing flickers and the browser does not download the same previews
   // again.
+  // Lightbox on the dashboard: a larger view of the newest image of each camera, with the
+  // camera name and buttons, arrow keys or a swipe to go to the previous or next camera.
+  // The buttons are found again at each step because the auto refresh replaces them.
+  function initLightbox() {
+    var dialog = document.getElementById("lightbox");
+    if (!dialog || typeof dialog.showModal !== "function") return;
+    var img = dialog.querySelector(".lightbox-img");
+    var title = dialog.querySelector(".lightbox-title");
+    var meta = dialog.querySelector(".lightbox-meta");
+    var count = dialog.querySelector(".lightbox-count");
+    var navButtons = dialog.querySelectorAll("[data-lightbox-step]");
+    var currentId = null;
+    var opener = null;
+
+    function items() {
+      return Array.prototype.slice.call(document.querySelectorAll("[data-lightbox-src]"));
+    }
+
+    function show(button) {
+      var list = items();
+      var index = list.indexOf(button);
+      currentId = button.dataset.cameraId;
+      if (img.getAttribute("src") !== button.dataset.lightboxSrc) {
+        img.setAttribute("src", button.dataset.lightboxSrc);
+      }
+      img.alt = button.dataset.lightboxTitle;
+      title.textContent = button.dataset.lightboxTitle;
+      meta.textContent = button.dataset.lightboxMeta || "";
+      count.textContent = list.length > 1 ? index + 1 + " / " + list.length : "";
+      navButtons.forEach(function (nav) {
+        nav.hidden = list.length < 2;
+      });
+    }
+
+    function current() {
+      return items().filter(function (button) {
+        return button.dataset.cameraId === currentId;
+      })[0];
+    }
+
+    function step(delta) {
+      var list = items();
+      if (!list.length) return;
+      var index = list.indexOf(current());
+      if (index < 0) index = 0;
+      show(list[(index + delta + list.length) % list.length]);
+    }
+
+    document.addEventListener("click", function (event) {
+      var button = event.target.closest && event.target.closest("[data-lightbox-src]");
+      if (!button) return;
+      event.preventDefault();
+      opener = button;
+      show(button);
+      dialog.showModal();
+    });
+
+    dialog.addEventListener("click", function (event) {
+      var nav = event.target.closest("[data-lightbox-step]");
+      if (nav) {
+        step(parseInt(nav.dataset.lightboxStep, 10));
+      } else if (event.target.closest("[data-lightbox-close]") || event.target === dialog) {
+        dialog.close();
+      }
+    });
+
+    dialog.addEventListener("keydown", function (event) {
+      if (event.key === "ArrowLeft") {
+        event.preventDefault();
+        step(-1);
+      } else if (event.key === "ArrowRight") {
+        event.preventDefault();
+        step(1);
+      }
+    });
+
+    var touchX = null;
+    var touchY = null;
+    dialog.addEventListener(
+      "touchstart",
+      function (event) {
+        if (event.touches.length !== 1) return;
+        touchX = event.touches[0].clientX;
+        touchY = event.touches[0].clientY;
+      },
+      { passive: true }
+    );
+    dialog.addEventListener("touchend", function (event) {
+      if (touchX === null) return;
+      var dx = event.changedTouches[0].clientX - touchX;
+      var dy = event.changedTouches[0].clientY - touchY;
+      touchX = null;
+      if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy)) step(dx < 0 ? 1 : -1);
+    });
+
+    dialog.addEventListener("close", function () {
+      // Return the focus to the camera, also if the refresh replaced its button.
+      var target = current() || opener;
+      currentId = null;
+      if (target && document.contains(target)) target.focus();
+    });
+
+    // The auto refresh brings newer images: show the newest one of the open camera.
+    document.addEventListener("wcm:refreshed", function () {
+      if (!dialog.open) return;
+      var button = current();
+      if (button) show(button);
+    });
+  }
+
   function initAutoRefresh() {
     var root = document.querySelector("[data-auto-refresh]");
     if (!root || !window.fetch || !window.DOMParser) return;
@@ -892,6 +1002,7 @@
             }
           });
           root.replaceChildren.apply(root, Array.from(fresh.childNodes));
+          document.dispatchEvent(new CustomEvent("wcm:refreshed"));
         })
         .catch(function () {
           /* offline for a moment: try again next time */
@@ -1221,6 +1332,7 @@
     syncUploadMode();
     initFilePreviews();
     initAutoRefresh();
+    initLightbox();
     liveVariantBadges();
     initAddVariant();
     initRowMenus();

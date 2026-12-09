@@ -10,7 +10,7 @@ from apscheduler.triggers.cron import CronTrigger
 from apscheduler.triggers.interval import IntervalTrigger
 from sqlalchemy import select
 
-from . import appsettings, storage, tlscheck
+from . import appsettings, storage, tlscheck, updatecheck
 from .camera import CameraRuntime, fetch_snapshot, runtime_from_camera
 from .config import Settings, get_settings
 from .db import SessionLocal, compact_wal
@@ -670,6 +670,16 @@ async def start_scheduler(settings: Settings) -> None:
         coalesce=True,
         next_run_time=datetime.now(UTC) + timedelta(seconds=60),
     )
+    if settings.update_check:
+        scheduler.add_job(
+            updatecheck.check_for_update,
+            IntervalTrigger(hours=12),
+            id="update-check",
+            replace_existing=True,
+            max_instances=1,
+            coalesce=True,
+            next_run_time=datetime.now(UTC) + timedelta(seconds=90),
+        )
     log.info("scheduler started with %s camera(s)", len(cameras))
 
 
