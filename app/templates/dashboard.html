@@ -55,7 +55,14 @@
       {% set camera = row.camera %}
       {% set state = camera_state(camera) %}
       <div class="cam-tile">
-      {% if user %}<a class="cam" href="{{ root }}/cameras/{{ camera.id }}/edit">{% else %}<div class="cam">{% endif %}
+      {% if user %}<a class="cam" href="{{ root }}/cameras/{{ camera.id }}/edit">
+      {% elif row.latest %}<a class="cam" href="{{ root }}/cameras/{{ camera.id }}/latest.jpg?v={{ row.latest.id }}"
+         data-lightbox-src="{{ root }}/cameras/{{ camera.id }}/latest.jpg?v={{ row.latest.id }}"
+         data-lightbox-title="{{ camera.name }}"
+         data-lightbox-meta="{{ state.label|capitalize }} · {{ camera.last_success_at|ago }}"
+         data-camera-id="{{ camera.id }}"
+         title="{{ t('Show larger') }}">
+      {% else %}<div class="cam">{% endif %}
         {% if row.latest %}
           <img class="cam-img" src="{{ root }}/cameras/{{ camera.id }}/latest.jpg?v={{ row.latest.id }}" alt="" loading="lazy">
         {% else %}
@@ -68,8 +75,8 @@
         <div class="cam-meta">
           {{ camera.last_success_at|ago }}{% if row.availability is not none %} · {{ t("{percent} % in 24 h", percent=row.availability|round|int) }}{% endif %}
         </div>
-      {% if user %}</a>{% else %}</div>{% endif %}
-      {% if row.latest %}
+      {% if user or row.latest %}</a>{% else %}</div>{% endif %}
+      {% if user and row.latest %}
         <button class="cam-zoom" type="button"
                 data-lightbox-src="{{ root }}/cameras/{{ camera.id }}/latest.jpg?v={{ row.latest.id }}"
                 data-lightbox-title="{{ camera.name }}"

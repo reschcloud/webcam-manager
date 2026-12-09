@@ -1,6 +1,6 @@
 # 0030 – Dashboard lightbox and release update check
 
-- Status: accepted (update check superseded by 0033)
+- Status: accepted (update check superseded by 0033, signed-out tiles changed by 0036)
 - Date: 2026-12-09
 
 ## Context

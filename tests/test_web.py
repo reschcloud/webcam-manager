@@ -886,8 +886,28 @@ def test_footer_shows_update_only_to_admin(client, monkeypatch):
 
 def test_dashboard_has_lightbox_for_cameras_with_images(client):
     login(client)
+    token = token_from(client.get("/cameras").text)
+    assert create_camera(client, token, "tile-cam").status_code == 303
+    with SessionLocal() as db:
+        camera_id = db.query(Camera).filter_by(name="tile-cam").one().id
+        db.add(Snapshot(camera_id=camera_id, slot_at=datetime(2026, 1, 1, 12, 0), status="ok"))
+        db.commit()
+
+    # Signed in: the tile opens the camera settings, the zoom button the lightbox.
     page = client.get("/").text
     assert 'id="lightbox"' in page
+    assert f'href="/cameras/{camera_id}/edit"' in page
+    assert 'class="cam-zoom"' in page
+
+    # Signed out: no zoom button; the whole tile opens the lightbox.
+    client.cookies.clear()
+    page = client.get("/").text
+    assert 'id="lightbox"' in page
+    assert 'class="cam-zoom"' not in page
+    assert f'href="/cameras/{camera_id}/edit"' not in page
+    assert re.search(
+        rf'<a class="cam" href="/cameras/{camera_id}/latest\.jpg\?v=\d+"\s+data-lightbox-src=', page
+    )
 
 
 def test_logout_requires_csrf(client):

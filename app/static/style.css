@@ -177,7 +177,7 @@ main:focus { outline: none; }
 @media (hover: hover) {
   .topbar nav a:hover { color: var(--text); background: var(--surface-2); }
 }
-.topbar-right { display: flex; justify-content: flex-end; }
+.topbar-right { display: flex; justify-content: flex-end; grid-column: 3; }
 
 /* ---------------------------------------------------------------- Layout */
 
