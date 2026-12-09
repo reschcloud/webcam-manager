@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Michael Resch
+# SPDX-License-Identifier: EUPL-1.2
+
 """Regression tests for the security/stability audit fixes."""
 
 from __future__ import annotations

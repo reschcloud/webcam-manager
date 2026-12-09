@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Michael Resch
+# SPDX-License-Identifier: EUPL-1.2
+
 from __future__ import annotations
 
 import asyncio
@@ -12,8 +15,9 @@ from fastapi import HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
 
-from .. import __version__, updatecheck
+from .. import __version__, eventtext, i18n, updatecheck
 from ..config import get_settings
+from ..i18n import N_, t
 from ..util import human_bytes
 from .icons import destination_icon, mdi
 
@@ -26,7 +30,7 @@ def _duration(value: int | None) -> str:
         return "—"
     if value < 1000:
         return f"{value} ms"
-    return f"{value / 1000:.1f} s"
+    return f"{i18n.number(value / 1000, 1)} s"
 
 
 def _display_datetime(value) -> str:
@@ -34,7 +38,8 @@ def _display_datetime(value) -> str:
         return "—"
     if value.tzinfo is None:
         value = value.replace(tzinfo=UTC)
-    return value.astimezone(get_settings().zone).strftime("%Y-%m-%d %H:%M:%S %Z")
+    local = value.astimezone(get_settings().zone)
+    return f"{i18n.datetime_short(local, seconds=True)} {local.strftime('%Z')}"
 
 
 def _local(value):
@@ -44,7 +49,7 @@ def _local(value):
 
 
 def _short_datetime(value) -> str:
-    """Short time: '22:15' today, '3 Dec 22:15' this year, else the full date."""
+    """Short time: '22:15' today, '3 Dec 22:15' / '3. Dez. 22:15' this year, else the date."""
     if value is None:
         return "—"
     local = _local(value)
@@ -52,22 +57,22 @@ def _short_datetime(value) -> str:
     if local.date() == now.date():
         return local.strftime("%H:%M")
     if local.year == now.year:
-        return f"{local.day} {local.strftime('%b %H:%M')}"
-    return local.strftime("%Y-%m-%d %H:%M")
+        return f"{i18n.day_month(local)} {local.strftime('%H:%M')}"
+    return i18n.datetime_short(local)
 
 
 def _ago(value) -> str:
     if value is None:
-        return "never"
+        return t("never")
     if value.tzinfo is None:
         value = value.replace(tzinfo=UTC)
     seconds = (datetime.now(UTC) - value).total_seconds()
     if seconds < 60:
-        return "just now"
+        return t("just now")
     if seconds < 3600:
-        return f"{int(seconds // 60)} min ago"
+        return t("{n} min ago", n=int(seconds // 60))
     if seconds < 86400:
-        return f"{int(seconds // 3600)} h ago"
+        return t("{n} h ago", n=int(seconds // 3600))
     return _short_datetime(value)
 
 
@@ -91,7 +96,7 @@ def _every(seconds: int | None) -> str:
         return f"{seconds} s"
     if seconds % 86400 == 0:
         days = seconds // 86400
-        return f"{days} day" if days == 1 else f"{days} days"
+        return t("1 day") if days == 1 else t("{n} days", n=days)
     if seconds % 3600 == 0:
         return f"{seconds // 3600} h"
     minutes, rest = divmod(seconds, 60)
@@ -129,8 +134,8 @@ def _web_url(url: str | None) -> str:
 def _destination_summary(destination) -> str:
     protocol = destination.protocol
     if protocol in ("email", "telegram"):
-        label = "Email" if protocol == "email" else "Telegram"
-        target = destination.recipients or "notification recipients"
+        label = t("Email") if protocol == "email" else "Telegram"
+        target = destination.recipients or t("notification recipients")
         return f"{label} · {target}"
     mode = f" {destination.ftps_mode}" if protocol == "ftps" else ""
     return f"{protocol.upper()}{mode} · {destination.host}"
@@ -171,7 +176,10 @@ def _cron_next(expression: str | None, count: int = 3) -> str:
         runs = next_cron_runs(expression, zone, datetime.now(UTC), count)
     except ValueError:
         return ""
-    return ", ".join(run.astimezone(zone).strftime("%a %-d %b %H:%M") for run in runs)
+    return ", ".join(
+        f"{i18n.day_month(run.astimezone(zone), weekday=True)} {run.astimezone(zone):%H:%M}"
+        for run in runs
+    )
 
 
 templates.env.filters["dt"] = _display_datetime
@@ -188,61 +196,84 @@ templates.env.filters["every"] = _every
 templates.env.globals["app_version"] = __version__
 templates.env.globals["mdi"] = mdi
 templates.env.globals["destination_icon"] = destination_icon
-templates.env.globals["update_available"] = updatecheck.update_available
+templates.env.globals["update_notice"] = updatecheck.notice
+templates.env.globals["update_command"] = updatecheck.UPDATE_COMMAND
+templates.env.globals["t"] = t
+templates.env.globals["languages"] = i18n.LANGUAGES
+templates.env.globals["js_messages"] = i18n.js_messages
+templates.env.filters["number"] = i18n.number
 templates.env.globals["repository_url"] = updatecheck.REPOSITORY_URL
 
 
 def camera_state(camera) -> dict[str, str]:
     if not camera.enabled:
-        return {"label": "disabled", "tone": "muted", "flash": ""}
+        return {"label": t("disabled"), "tone": "muted", "flash": ""}
     if camera.is_offline:
-        return {"label": "offline", "tone": "error", "flash": "error"}
+        return {"label": t("offline"), "tone": "error", "flash": "error"}
     if camera.recovering:
-        return {"label": "recovering", "tone": "warn", "flash": "warn"}
+        return {"label": t("recovering"), "tone": "warn", "flash": "warn"}
     if camera.is_stale:
-        return {"label": "frozen", "tone": "warn", "flash": "warn"}
+        return {"label": t("frozen"), "tone": "warn", "flash": "warn"}
     if camera.last_success_at:
-        return {"label": "online", "tone": "ok", "flash": "ok"}
-    return {"label": "pending", "tone": "muted", "flash": ""}
+        return {"label": t("online"), "tone": "ok", "flash": "ok"}
+    return {"label": t("pending"), "tone": "muted", "flash": ""}
 
 
 def destination_state(destination) -> dict[str, str]:
     if not destination.enabled:
-        return {"label": "disabled", "tone": "muted", "flash": ""}
+        return {"label": t("disabled"), "tone": "muted", "flash": ""}
     if destination.is_offline:
-        return {"label": "offline", "tone": "error", "flash": "error"}
+        return {"label": t("offline"), "tone": "error", "flash": "error"}
     if destination.last_success_at:
-        return {"label": "online", "tone": "ok", "flash": "ok"}
-    return {"label": "pending", "tone": "muted", "flash": ""}
+        return {"label": t("online"), "tone": "ok", "flash": "ok"}
+    return {"label": t("pending"), "tone": "muted", "flash": ""}
 
 
 EVENT_LABELS = {
-    "camera_offline": ("Camera offline", "error"),
-    "camera_recovery": ("Camera recovered", "ok"),
-    "camera_stale": ("Image unchanged", "warn"),
-    "destination_offline": ("Destination offline", "error"),
-    "destination_recovery": ("Destination recovered", "ok"),
-    "fallback_failed": ("Placeholder not sent", "error"),
-    "uploads_expired": ("Images not sent", "error"),
-    "notification_failed": ("Notification failed", "warn"),
-    "disk_low": ("Disk almost full", "error"),
-    "disk_recovery": ("Disk has free space", "ok"),
-    "tls_expiring": ("Certificate expires soon", "warn"),
-    "tls_renewed": ("Certificate renewed", "ok"),
-    "error": ("Error", "error"),
+    "camera_offline": (N_("Camera offline"), "error"),
+    "camera_recovery": (N_("Camera recovered"), "ok"),
+    "camera_stale": (N_("Image unchanged"), "warn"),
+    "destination_offline": (N_("Destination offline"), "error"),
+    "destination_recovery": (N_("Destination recovered"), "ok"),
+    "fallback_failed": (N_("Placeholder not sent"), "error"),
+    "uploads_expired": (N_("Images not sent"), "error"),
+    "notification_failed": (N_("Notification failed"), "warn"),
+    "disk_low": (N_("Disk almost full"), "error"),
+    "disk_recovery": (N_("Disk has free space"), "ok"),
+    "tls_expiring": (N_("Certificate expires soon"), "warn"),
+    "tls_renewed": (N_("Certificate renewed"), "ok"),
+    "error": (N_("Error"), "error"),
 }
 
 
 def event_label(kind: str) -> str:
-    return EVENT_LABELS.get(kind, (kind.replace("_", " ").capitalize(), "muted"))[0]
+    label = EVENT_LABELS.get(kind)
+    return t(label[0]) if label else kind.replace("_", " ").capitalize()
 
 
 def event_tone(kind: str) -> str:
     return EVENT_LABELS.get(kind, ("", "muted"))[1]
 
 
+TRANSFER_STATUS = {
+    "pending": N_("Pending"),
+    "in_progress": N_("Sending"),
+    "ok": N_("Sent"),
+    "failed": N_("Failed"),
+    "expired": N_("Expired"),
+    "superseded": N_("Replaced"),
+}
+
+
+def transfer_status(status: str) -> str:
+    label = TRANSFER_STATUS.get(status)
+    return t(label) if label else status.replace("_", " ").capitalize()
+
+
+templates.env.filters["transfer_status"] = transfer_status
 templates.env.filters["event_label"] = event_label
 templates.env.filters["event_tone"] = event_tone
+templates.env.filters["event_message"] = eventtext.display
 templates.env.globals["camera_state"] = camera_state
 templates.env.globals["destination_state"] = destination_state
 
@@ -292,6 +323,7 @@ def render(request: Request, name: str, *, status_code: int = 200, **context) ->
     context.setdefault("path", request_path(request))
     context.setdefault("root", root_path(request))
     context.setdefault("tz", get_settings().tz)
+    context.setdefault("lang", i18n.current())
     return templates.TemplateResponse(
         request=request, name=name, context=context, status_code=status_code
     )
@@ -306,20 +338,20 @@ class FieldError(ValueError):
 
 
 FIELD_LABELS = {
-    "interval_minutes": "capture interval (minutes)",
-    "interval_seconds": "capture interval (seconds)",
-    "offset_seconds": "offset (seconds)",
-    "random_offset_seconds": "random delay (seconds)",
-    "timeout_seconds": "request timeout (seconds)",
-    "failure_threshold": "offline threshold",
-    "recovery_threshold": "online threshold",
-    "stale_threshold": "unchanged-image threshold",
-    "port": "port",
-    "max_batch_size": "batch size",
-    "max_attempts": "attempts per file",
-    "max_age_hours": "give up after (hours)",
-    "upload_interval_minutes": "every (minutes)",
-    "upload_schedule": "schedule",
+    "interval_minutes": N_("capture interval (minutes)"),
+    "interval_seconds": N_("capture interval (seconds)"),
+    "offset_seconds": N_("offset (seconds)"),
+    "random_offset_seconds": N_("random delay (seconds)"),
+    "timeout_seconds": N_("request timeout (seconds)"),
+    "failure_threshold": N_("offline threshold"),
+    "recovery_threshold": N_("online threshold"),
+    "stale_threshold": N_("unchanged-image threshold"),
+    "port": N_("port"),
+    "max_batch_size": N_("batch size"),
+    "max_attempts": N_("attempts per file"),
+    "max_age_hours": N_("give up after (hours)"),
+    "upload_interval_minutes": N_("every (minutes)"),
+    "upload_schedule": N_("schedule"),
 }
 
 
@@ -327,8 +359,8 @@ def field_label(key: str) -> str:
     """Label of a form key. Example: 'Parameter set 2: random delay (seconds)'."""
     match = re.fullmatch(r"variant_(\d+)_(.+)", key)
     if match:
-        return f"Parameter set {match.group(1)}: {field_label(match.group(2))}"
-    label = FIELD_LABELS.get(key, key.replace("_", " "))
+        return t("Parameter set {n}: {field}", n=match.group(1), field=field_label(match.group(2)))
+    label = t(FIELD_LABELS[key]) if key in FIELD_LABELS else key.replace("_", " ")
     return label[:1].upper() + label[1:]
 
 
@@ -346,7 +378,7 @@ def form_int(form, key: str, default: int) -> int:
     try:
         return int(str(value).strip())
     except ValueError as exc:
-        raise FieldError(f"{field_label(key)} must be an integer.", key) from exc
+        raise FieldError(t("{field} must be an integer.", field=field_label(key)), key) from exc
 
 
 def form_minutes(form, key: str, default_seconds: int, fallback_key: str | None = None) -> int:
@@ -360,9 +392,9 @@ def form_minutes(form, key: str, default_seconds: int, fallback_key: str | None 
     try:
         minutes = float(raw)
     except ValueError as exc:
-        raise FieldError(f"{field_label(key)} must be a number.", key) from exc
+        raise FieldError(t("{field} must be a number.", field=field_label(key)), key) from exc
     if not math.isfinite(minutes):
-        raise FieldError(f"{field_label(key)} must be a number.", key)
+        raise FieldError(t("{field} must be a number.", field=field_label(key)), key)
     return int(round(minutes * 60))
 
 

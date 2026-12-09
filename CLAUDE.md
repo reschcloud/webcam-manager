@@ -1,5 +1,5 @@
 # CLAUDE.md
 
-The authoritative repository instructions live in [AGENTS.md](AGENTS.md).
-Read and follow it for commands, architecture, invariants, testing and the release
-process.
+All project instructions are in [AGENTS.md](AGENTS.md). This file adds nothing of its own.
+
+@AGENTS.md

@@ -1,4 +1,24 @@
+# Secrets and local configuration – never commit (AGENTS.md, "Conventions").
 .env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+certs/
+
+# Runtime data and backups – may contain personal data.
+data/
+backups/
+recovery/
+.data-restore.*/
+*.sqlite3
+*.sqlite3-wal
+*.sqlite3-shm
+compose.override.yaml
+
+# Python and tooling
 .venv/
 __pycache__/
 *.py[cod]
@@ -11,10 +31,3 @@ htmlcov/
 *.egg-info/
 build/
 dist/
-data/
-certs/
-*.sqlite3
-*.sqlite3-wal
-*.sqlite3-shm
-recovery/
-.data-restore.*/

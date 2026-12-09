@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Michael Resch
+# SPDX-License-Identifier: EUPL-1.2
+
 from __future__ import annotations
 
 from collections import defaultdict
@@ -6,8 +9,9 @@ from datetime import datetime, timedelta
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from . import storage, tlscheck
+from . import i18n, storage, tlscheck
 from .config import Settings
+from .i18n import t
 from .models import (
     Camera,
     CameraStatHourly,
@@ -133,17 +137,17 @@ def dashboard(db: Session, settings: Settings) -> dict:
             continue
         href = f"/cameras/{camera.id}/edit"
         if camera.is_offline:
-            issues.append(_issue("error", "Offline", camera.name, camera.last_error, href))
+            issues.append(_issue("error", t("Offline"), camera.name, camera.last_error, href))
         elif camera.is_stale:
             issues.append(
-                _issue("warn", "Unchanged", camera.name, "The image does not change", href)
+                _issue("warn", t("Unchanged"), camera.name, t("The image does not change"), href)
             )
     for destination in destinations:
         if destination.enabled and destination.is_offline:
             issues.append(
                 _issue(
                     "error",
-                    "Offline",
+                    t("Offline"),
                     destination.name,
                     destination.last_error,
                     f"/destinations/{destination.id}/edit",
@@ -153,9 +157,9 @@ def dashboard(db: Session, settings: Settings) -> dict:
         issues.append(
             _issue(
                 "warn",
-                "Failed",
-                f"{queue['failed']} image(s) for destinations",
-                "Open the destination to send them again",
+                t("Failed"),
+                t("{count} image(s) for destinations", count=queue["failed"]),
+                t("Open the destination to send them again"),
                 "/destinations",
             )
         )
@@ -165,9 +169,9 @@ def dashboard(db: Session, settings: Settings) -> dict:
         issues.append(
             _issue(
                 "error",
-                "Disk low",
-                f"{human_bytes(disk['free'])} free",
-                "Keep the images for fewer days",
+                t("Disk low"),
+                t("{size} free", size=human_bytes(disk["free"])),
+                t("Keep the images for fewer days"),
                 "/settings",
             )
         )
@@ -177,9 +181,12 @@ def dashboard(db: Session, settings: Settings) -> dict:
         issues.append(
             _issue(
                 "error" if expired else "warn",
-                "Certificate",
-                "TLS certificate expired" if expired else "TLS certificate expires soon",
-                f"Valid until {expiry:%Y-%m-%d}. Renew it, then restart the container",
+                t("Certificate"),
+                t("TLS certificate expired") if expired else t("TLS certificate expires soon"),
+                t(
+                    "Valid until {date}. Renew it, then restart the container",
+                    date=i18n.date_short(expiry),
+                ),
                 "/",
             )
         )

@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Michael Resch
+# SPDX-License-Identifier: EUPL-1.2
+
 """Email and Telegram destinations: send an image as a message, not as a file.
 
 The access to the server (SMTP server, Telegram bot token) comes from the notification settings. A

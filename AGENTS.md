@@ -1,48 +1,58 @@
 # AGENTS.md
 
-Webcam Manager: a single-container FastAPI service that captures webcam stills on a
-schedule, queues uploads to FTPS/SFTP/SCP servers, and exposes a server-rendered admin
-GUI. Python 3.12, SQLite + Alembic, APScheduler, Jinja2. Decisions live in `adr/`;
-the implementation plan is `PLAN.md`.
+Instructions for coding agents working on Webcam Manager. This file is the single source
+of truth; `CLAUDE.md` only points here. Keep it current: when a command, an invariant or a
+convention changes, change it here in the same commit.
+
+Follows the reschcloud project standard 1.0
+(<https://github.com/reschcloud/project-template/blob/main/STANDARD.md>).
+
+## Overview
+
+Webcam Manager is a single-container service for people who run webcams: it captures
+stills on a schedule, keeps local copies and sends them to FTPS/SFTP/SCP servers, email
+or Telegram, with a server-rendered admin GUI in German and English.
+
+Stack: Python 3.12, FastAPI, Jinja2, SQLite + SQLAlchemy + Alembic, APScheduler; one
+Docker image from GHCR, installed and updated with `setup.sh`. Functional specification:
+`docs/spec.md`; open ideas: `docs/backlog.md`.
 
 ## Commands
 
-```bash
+```sh
 # setup
 python3 -m venv .venv && .venv/bin/pip install -e '.[dev]'
 
-# verify (run all four before finishing)
+# verify: run all of these before finishing a change
 .venv/bin/ruff check .
 .venv/bin/ruff format --check .
 .venv/bin/pyright
 .venv/bin/pytest
+.venv/bin/reuse lint
+.venv/bin/shellcheck -S warning setup.sh scripts/*.sh
 
-# local dev server (no TLS, no scheduler)
+# run locally (HTTP, no scheduler, no update check)
 WCM_DATA_DIR=./data WCM_SECRET_KEY=dev-secret WCM_COOKIE_SECURE=false \
-WCM_TLS_MODE=off WCM_SCHEDULER_ENABLED=false WCM_ALLOW_INSECURE_DEFAULTS=true \
-.venv/bin/uvicorn app.main:app --reload --port 8000
+WCM_TLS=off WCM_SCHEDULER_ENABLED=false WCM_UPDATE_CHECK=false \
+WCM_ALLOW_INSECURE_DEFAULTS=true .venv/bin/uvicorn app.main:app --reload --port 8000
 
 # migrations
 WCM_DATA_DIR=./data WCM_SECRET_KEY=dev-secret .venv/bin/alembic upgrade head
 WCM_DATA_DIR=./data WCM_SECRET_KEY=dev-secret .venv/bin/alembic check
 
-# docker (local build; production installs pull the GHCR image via install.sh)
-docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
+# container: local build (version "dev"; .env needs a WCM_VERSION value) and smoke test
+docker compose -f compose.yaml -f compose.dev.yaml up -d --build
 ./scripts/smoke-test.sh --build
 
-# install / update / rollback (same script)
-./scripts/install.sh
-./scripts/install.sh --update
-./scripts/install.sh --rollback
+# third-party licence list of the Python packages (after dependency changes)
+.venv/bin/python scripts/third_party_licenses.py
 
-# release (clean tree, English notes file docs/release-notes/<version>.md)
-./scripts/release.sh <major.minor.patch>
+# release (see "Release")
+./scripts/release.sh X.Y.Z
+
+# GitHub settings: Dependabot alerts and security updates must be on (--check to verify)
+./scripts/github-settings.sh
 ```
-
-- Run a single test: `.venv/bin/pytest tests/test_pipeline.py::test_failure_marks_offline_and_queues_fallback -q`.
-- The in-process explicit-FTPS test runs by default. External SFTP/SCP/FTPS tests are
-  skipped unless `WCM_TEST_SFTP_PORT` / `WCM_TEST_SCP_PORT` / `WCM_TEST_FTPS_PORT` are
-  set (see `docker-compose.test.yml`).
 
 ## Architecture
 
@@ -55,9 +65,14 @@ docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
 - `app/transfers/protocols.py` – FTPS/SFTP/SCP clients, host-key policy, test upload.
 - `app/transfers/messaging.py` – email/Telegram destinations (images sent as messages).
 - `app/web/` + `app/templates/` – server-rendered GUI; `app/static/app.js` only.
+- `app/i18n.py` + `app/locales/de.json` – GUI languages; `app/eventtext.py` – events in
+  the viewer's language.
+- `app/updatecheck.py` – daily release check (ADR 0033).
+- `setup.sh` – install/update/rollback/backup of an installation folder (ADR 0032);
+  `scripts/migrate-to-setup.sh` – one-time move of a 0.6 git checkout.
 - `app/migrations/` – Alembic; schema changes require a new revision.
 
-## Invariants and gotchas
+## Invariants and pitfalls
 
 - **Exactly one Uvicorn worker.** APScheduler runs in-process; multiple workers would
   duplicate captures and uploads.
@@ -68,8 +83,15 @@ docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
   `app/main.py`). Without a session it must not show issue details, events, disk space
   or admin links (`{% if user %}` in `dashboard.html`). Sign-in is password only; there
   is no user name (ADR 0029).
-- **Update check** (`app/updatecheck.py`, ADR 0030): in-memory only, link built from the
-  version, admin-only footer note; `WCM_UPDATE_CHECK=false` in tests.
+- **Update check** (`app/updatecheck.py`, ADR 0033): at most one request a day, never in
+  a `dev` build, link built from the version, hint and version admin-only (the dashboard
+  is public); `WCM_UPDATE_CHECK=false` in tests.
+- **Every GUI text goes through `t()`** (templates, Python) or `N_()` (module constants,
+  translated where shown); JS texts are listed in `i18n.JS_MESSAGES`. The English text is
+  the id; add the German text to `app/locales/de.json`. Placeholders are named
+  (`{name}`); never pass English fragments into a message. Events store
+  `event_text(N_(...), **params)`. Notifications, logs and placeholder images stay
+  English (ADR 0034).
 - **Never log request URLs or tokens.** `app/logging_utils.py` redacts query values and
   Telegram bot tokens; keep `httpx`/`httpcore` at WARNING.
 - **Camera redirects are same-origin only** and cannot downgrade HTTPS→HTTP.
@@ -118,10 +140,11 @@ docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
 - **`max_attempts` counts real upload attempts only.** Connection failures and archives
   skipped behind a failed older archive refund their attempt (`queue.defer_transfer`);
   only `max_age_hours` gives up on them.
-- **Update takes a full `data/` archive** after stopping the container; rollback
-  restores DB, payloads and `.env`. Do not replace this with an online DB-only copy.
-  Recovery points live in `recovery/` next to `.env`, never in the container-writable
-  `data/`; rollback validates every value it reads and extracts into a fresh directory.
+- **Everything persistent is under `data/`** (certificates in `data/certs/`); the
+  container mounts only `./data:/data` and listens on 8000. `setup.sh update` takes a
+  full archive of `data/`, `.env` and `compose.yaml` with the container stopped; do not
+  replace this with an online DB-only copy. `compose.yaml` pins
+  `${WCM_VERSION}`; never `latest`.
 - **Interval- and schedule-mode destinations** (`upload_schedule`, cron in `WCM_TZ`)
   are normally timer-driven and keep a due time, so a wake-up does not move the next
   run; a newly created worker
@@ -140,12 +163,12 @@ docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
 - **Icons are MDI only** (`app/web/icons.py`, Jinja globals `mdi()` and
   `destination_icon()`). Add new icons there from `@mdi/js`; no other icon sets.
 - **CSP blocks inline scripts.** Put JS in `app/static/app.js` (or `theme.js`), not in
-  templates. The UI follows the microvms-acap calm tokens: one 15px font size,
-  borderless surfaces, blue accent, status dots; theme is Auto/Light/Dark via
-  `theme.js` before first paint.
+  templates. The UI follows DESIGN.md (ADR 0035, details in ADR 0015): one 15px font
+  size, borderless surfaces, blue accent, status dots; theme Auto/Light/Dark via
+  `theme.js` before first paint; hover rules only inside `@media (hover: hover)`.
 - **Tests set `WCM_*` env in `tests/conftest.py` before importing app modules** because
   `app/db.py` builds the engine at import time.
-- **Container runs as UID/GID 1000** (entrypoint `setpriv`); `data/` and `certs/` are
+- **Container runs as UID/GID 1000** (entrypoint `setpriv`); `data/` is
   chowned at startup. Changing `WCM_PUID`/`WCM_PGID` is supported by the entrypoint.
 - **Times**: DB and scheduler use naive UTC; filenames/active hours use `WCM_TZ`.
   Hourly-or-longer intervals that divide a day follow the local wall clock (cron
@@ -157,7 +180,55 @@ docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
   `uv pip compile pyproject.toml --universal --python-version 3.12 --generate-hashes
   --exclude-newer <date two weeks ago> --no-header -o requirements.lock`.
 - **Long-running growth is bounded**: retention cleanup (daily 03:15) also expires
-  backlog of disabled destinations and removes preview/fallback leftovers; updates keep
-  `WCM_KEEP_RECOVERY_POINTS` recovery points and prune unused release images.
-- **ADRs** are the place for cross-cutting decisions; update the relevant ADR or add a
-  new one instead of only changing code.
+  backlog of disabled destinations and removes preview/fallback leftovers; `setup.sh`
+  keeps three automatic backups.
+
+## Tests
+
+- `pytest` covers the queue, workers, protocols (in-process explicit FTPS; real SFTP/SCP/
+  FTPS servers only with `WCM_TEST_*_PORT`, see `compose.test.yaml`), scheduler, web
+  routes and security hardening, migrations and the update check.
+- Run a single test: `.venv/bin/pytest tests/test_pipeline.py::test_failure_marks_offline_and_queues_fallback -q`.
+- `tests/test_i18n.py` fails on GUI texts without a German entry, unused entries,
+  different placeholders and untranslated text in templates.
+- Not tested automatically: `setup.sh` and `scripts/migrate-to-setup.sh` (test them by
+  hand with stubbed `docker`/`curl` when changing them), the real container
+  (`./scripts/smoke-test.sh --build`).
+
+## Release
+
+- Write `docs/release-notes/vX.Y.Z.md` first (English, user's point of view, section
+  `## Upgrade notes`, "None." if there are none), then run `./scripts/release.sh X.Y.Z`.
+- The tag starts `.github/workflows/release.yml`; it publishes the image first and the
+  GitHub release after it, because the update check and `setup.sh` trust
+  `releases/latest`. It fails if tag, `app/__init__.py` and notes do not agree.
+- Changes to `compose.yaml`, `.env.example` or `setup.sh` that need action from operators
+  go into the upgrade notes.
+
+## Architecture decisions
+
+ADRs live in [`docs/adr/`](docs/adr/README.md), template `docs/adr/template.md`.
+
+- Write an ADR when there were real alternatives or the reason is not obvious from the
+  code. Add it to the index in the same commit.
+- Accepted ADRs are not rewritten. A changed decision gets a new ADR; the old one gets
+  `Status: superseded by NNNN`.
+- Read the ADRs that touch an area before changing it.
+
+## Conventions
+
+- Language: code, comments, commit messages, this file, ADRs, README and release notes in
+  English; GUI in German and English (`app/locales/de.json` in sync).
+<!-- REUSE-IgnoreStart -->
+- Every new source file starts with
+  `SPDX-FileCopyrightText: 2026 Michael Resch` and
+  `SPDX-License-Identifier: EUPL-1.2`. Documentation (`*.md`), templates and files
+  without comment syntax are covered by `REUSE.toml`.
+<!-- REUSE-IgnoreEnd -->
+- New shipped third-party code goes into `THIRD_PARTY_NOTICES.md` with version, license
+  and location of the license text.
+- The browser loads nothing from third parties; the server fetches only what it needs and
+  sends nothing that identifies the installation.
+- Never commit `.env` or other secrets, files from `data/` or `backups/`, or real
+  personal data; use made-up example data.
+- Do not change behavior described in an accepted ADR without writing a new ADR.

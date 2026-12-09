@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Michael Resch
+# SPDX-License-Identifier: EUPL-1.2
+
 """snapshot captured_at index and notification retry counter
 
 Revision ID: e3a7c9b1f4d2

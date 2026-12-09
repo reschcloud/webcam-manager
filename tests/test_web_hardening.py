@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Michael Resch
+# SPDX-License-Identifier: EUPL-1.2
+
 """Web-layer regression tests for the security/stability/UX audit fixes."""
 
 from __future__ import annotations
@@ -132,7 +135,7 @@ def test_two_sets_writing_the_same_remote_file_are_rejected(client):
     )
     response = client.post("/cameras/new", data=data)
     assert response.status_code == 400
-    assert "write to the same latest file" in response.text
+    assert "write to the same file" in response.text
 
     data[f"link_{destination_id}_latest"] = "{variant_slug}.jpg"
     response = client.post("/cameras/new", data=data, follow_redirects=False)
@@ -426,3 +429,48 @@ def test_upload_choices_control_which_files_are_uploaded(client):
     response = client.post("/cameras/new", data=data)
     assert response.status_code == 400
     assert "select what to send" in response.text
+
+
+def test_language_follows_browser_and_cookie(client):
+    client.cookies.clear()
+    german = client.get("/login", headers={"Accept-Language": "de-DE,de;q=0.9"})
+    assert '<html lang="de">' in german.text and "Anmelden" in german.text
+    english = client.get("/login", headers={"Accept-Language": "fr"})
+    assert '<html lang="en">' in english.text
+
+    token = login(client)
+    response = client.post(
+        "/settings/language",
+        data={"_csrf": token, "language": "de"},
+        follow_redirects=False,
+    )
+    assert response.status_code == 303
+    page = client.get("/settings", headers={"Accept-Language": "en"})
+    assert '<html lang="de">' in page.text and "Einstellungen" in page.text
+
+    client.post("/settings/language", data={"_csrf": token, "language": "auto"})
+    page = client.get("/settings", headers={"Accept-Language": "en"})
+    assert '<html lang="en">' in page.text
+
+
+def test_update_hint_is_admin_only_and_can_be_hidden(client, monkeypatch):
+    from app import updatecheck
+
+    monkeypatch.setattr(updatecheck, "_dismissed", "")
+    monkeypatch.setattr(updatecheck, "_latest", updatecheck.Release("999.0.0", "u"))
+    client.cookies.clear()
+    assert "999.0.0" not in client.get("/").text
+
+    token = login(client)
+    page = client.get("/")
+    assert "Version 999.0.0 is available" in page.text and "./setup.sh update" in page.text
+
+    response = client.post(
+        "/update/dismiss",
+        data={"_csrf": token, "version": "999.0.0", "next": "/cameras"},
+        follow_redirects=False,
+    )
+    assert response.status_code == 303 and response.headers["location"].endswith("/cameras")
+    page = client.get("/")
+    assert "./setup.sh update" not in page.text
+    assert "update-dot" in page.text

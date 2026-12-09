@@ -1,0 +1,32 @@
+# SPDX-FileCopyrightText: 2026 Michael Resch
+# SPDX-License-Identifier: EUPL-1.2
+#
+# Licensing for files that cannot carry an SPDX header. Checked by `reuse lint` in CI.
+# Third-party files keep their own license: add a separate [[annotations]] block for them.
+version = 1
+
+[[annotations]]
+path = [
+  "**/*.md",
+  "docs/release-notes/*.template",
+  "docs/screenshots/**",
+  "**/*.json",
+  "**/*.png",
+  "app/templates/**",
+  "requirements.lock",
+  ".github/**",
+  ".gitignore",
+  ".dockerignore",
+  ".editorconfig",
+  ".gitleaksignore",
+]
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2026 Michael Resch"
+SPDX-License-Identifier = "EUPL-1.2"
+
+# Favicon: the "webcam" path of Material Design Icons (Pictogrammers) on our own tile.
+[[annotations]]
+path = "app/static/favicon.svg"
+precedence = "aggregate"
+SPDX-FileCopyrightText = ["2026 Michael Resch", "Pictogrammers (Material Design Icons)"]
+SPDX-License-Identifier = "EUPL-1.2 AND Apache-2.0"

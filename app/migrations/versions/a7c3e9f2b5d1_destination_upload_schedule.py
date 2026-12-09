@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Michael Resch
+# SPDX-License-Identifier: EUPL-1.2
+
 """cron schedule for destination uploads
 
 Revision ID: a7c3e9f2b5d1

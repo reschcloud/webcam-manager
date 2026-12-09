@@ -1,3 +1,7 @@
+# SPDX-FileCopyrightText: 2026 Michael Resch
+# SPDX-FileCopyrightText: Pictogrammers (Material Design Icons)
+# SPDX-License-Identifier: EUPL-1.2 AND Apache-2.0
+
 # ruff: noqa: E501 (MDI path data)
 """Icons from Material Design Icons (MDI) 7.4.47 by Pictogrammers.
 

@@ -8,7 +8,7 @@
     <input type="hidden" name="_csrf" value="{{ csrf }}">
     <input type="hidden" name="confirmed" value="1">
     <button class="btn {{ 'danger primary' if danger else 'primary' }}" type="submit">{{ button }}</button>
-    <a class="btn ghost" href="{{ root }}{{ cancel }}">Cancel</a>
+    <a class="btn ghost" href="{{ root }}{{ cancel }}">{{ t("Cancel") }}</a>
   </form>
 </section>
 {% endblock %}

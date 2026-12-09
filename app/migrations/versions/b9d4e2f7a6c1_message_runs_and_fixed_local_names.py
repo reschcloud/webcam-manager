@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Michael Resch
+# SPDX-License-Identifier: EUPL-1.2
+
 """message destinations send at run time and select a set; fixed local file names
 
 Revision ID: b9d4e2f7a6c1

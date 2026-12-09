@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Michael Resch
+# SPDX-License-Identifier: EUPL-1.2
+
 from __future__ import annotations
 
 from datetime import datetime
@@ -280,7 +283,11 @@ class Event(Base):
         ForeignKey("destinations.id", ondelete="SET NULL"), index=True
     )
     kind: Mapped[str] = mapped_column(String(40), index=True, nullable=False)
+    # English text (notifications, events from before 0.7). message_id/message_params let
+    # the GUI show the event in the viewer's language (app/eventtext.py, ADR 0034).
     message: Mapped[str] = mapped_column(Text, nullable=False)
+    message_id: Mapped[str | None] = mapped_column(Text, nullable=True)
+    message_params: Mapped[str | None] = mapped_column(Text, nullable=True)
     notified: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     notify_attempts: Mapped[int] = mapped_column(
         Integer, default=0, server_default="0", nullable=False

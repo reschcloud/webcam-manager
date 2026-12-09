@@ -5,8 +5,8 @@
   <h1>{{ title }}</h1>
   <p class="muted">{{ message }}</p>
   <div class="actions">
-    {% if back %}<a class="btn primary" href="{{ root }}{{ back }}">Go back</a>{% endif %}
-    <a class="btn {{ 'ghost' if back else 'primary' }}" href="{{ root }}/">Dashboard</a>
+    {% if back %}<a class="btn primary" href="{{ root }}{{ back }}">{{ t("Go back") }}</a>{% endif %}
+    <a class="btn {{ 'ghost' if back else 'primary' }}" href="{{ root }}/">{{ t("Dashboard") }}</a>
   </div>
 </section>
 {% endblock %}

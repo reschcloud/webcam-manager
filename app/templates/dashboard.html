@@ -4,32 +4,32 @@
 <div id="dashboard" data-auto-refresh="30">
 {% if not stats.cameras and not user %}
 <section class="card" aria-labelledby="start_heading">
-  <h1 id="start_heading">No cameras</h1>
-  <p class="muted">No camera is set up yet.</p>
+  <h1 id="start_heading">{{ t("No cameras") }}</h1>
+  <p class="muted">{{ t("No camera is set up yet.") }}</p>
 </section>
 {% elif not stats.cameras %}
 <section class="card getting-started" aria-labelledby="start_heading">
-  <h1 id="start_heading">Getting started</h1>
+  <h1 id="start_heading">{{ t("Getting started") }}</h1>
   <ol>
-    <li><a href="{{ root }}/cameras/new">Add a camera</a>. Type its address and the path of its image.</li>
-    <li>Save the camera. The camera page shows the first image.</li>
-    <li>Optional: <a href="{{ root }}/destinations/new">Add a destination</a>. A destination sends the images to a server, to email or to Telegram.</li>
+    <li><a href="{{ root }}/cameras/new">{{ t("Add a camera") }}</a>. {{ t("Type its address and the path of its image.") }}</li>
+    <li>{{ t("Save the camera. The camera page shows the first image.") }}</li>
+    <li>{{ t("Optional:") }} <a href="{{ root }}/destinations/new">{{ t("Add a destination") }}</a>. {{ t("A destination sends the images to a server, to email or to Telegram.") }}</li>
   </ol>
 </section>
 {% else %}
 {% set count = stats.issues|length %}
 <div class="status-line {{ stats.worst_tone }}">
-  <h1>{% if count == 0 %}All systems normal{% elif count == 1 %}1 issue{% else %}{{ count }} issues{% endif %}</h1>
+  <h1>{% if count == 0 %}{{ t("All systems normal") }}{% elif count == 1 %}{{ t("1 issue") }}{% else %}{{ t("{n} issues", n=count) }}{% endif %}</h1>
   <p class="muted">
-    {{ stats.cameras|length }} camera{{ '' if stats.cameras|length == 1 else 's' }}
-    · {{ stats.destinations_total }} destination{{ '' if stats.destinations_total == 1 else 's' }}
-    · {% if stats.queue.backlog %}{{ stats.queue.backlog }} image{{ '' if stats.queue.backlog == 1 else 's' }} queued for destinations{% else %}nothing queued for destinations{% endif %}
-    {% if user %}· {{ stats.disk.free|bytes }} free{% endif %}
+    {{ t("1 camera") if stats.cameras|length == 1 else t("{n} cameras", n=stats.cameras|length) }}
+    · {{ t("1 destination") if stats.destinations_total == 1 else t("{n} destinations", n=stats.destinations_total) }}
+    · {% if stats.queue.backlog == 1 %}{{ t("1 image queued for destinations") }}{% elif stats.queue.backlog %}{{ t("{n} images queued for destinations", n=stats.queue.backlog) }}{% else %}{{ t("nothing queued for destinations") }}{% endif %}
+    {% if user %}· {{ t("{size} free", size=stats.disk.free|bytes) }}{% endif %}
   </p>
 </div>
 
 {% if stats.issues %}
-<ul class="issues" aria-label="Issues">
+<ul class="issues" aria-label="{{ t('Issues') }}">
   {% for issue in stats.issues %}
     {# Details can contain host names and server errors: only for the admin. #}
     {% if user %}
@@ -49,7 +49,7 @@
 {% endif %}
 
 <section aria-labelledby="cameras_heading">
-  <div class="section-head"><h2 id="cameras_heading">Cameras</h2></div>
+  <div class="section-head"><h2 id="cameras_heading">{{ t("Cameras") }}</h2></div>
   <div class="cam-grid">
     {% for row in stats.cameras %}
       {% set camera = row.camera %}
@@ -59,14 +59,14 @@
         {% if row.latest %}
           <img class="cam-img" src="{{ root }}/cameras/{{ camera.id }}/latest.jpg?v={{ row.latest.id }}" alt="" loading="lazy">
         {% else %}
-          <div class="cam-img empty">No image</div>
+          <div class="cam-img empty">{{ t("No image") }}</div>
         {% endif %}
         <div class="cam-head">
           <span class="cam-name">{{ camera.name }}</span>
           <span class="badge {{ state.tone }}">{{ state.label|capitalize }}</span>
         </div>
         <div class="cam-meta">
-          {{ camera.last_success_at|ago }}{% if row.availability is not none %} · {{ row.availability|round|int }} % in 24 h{% endif %}
+          {{ camera.last_success_at|ago }}{% if row.availability is not none %} · {{ t("{percent} % in 24 h", percent=row.availability|round|int) }}{% endif %}
         </div>
       {% if user %}</a>{% else %}</div>{% endif %}
       {% if row.latest %}
@@ -75,7 +75,7 @@
                 data-lightbox-title="{{ camera.name }}"
                 data-lightbox-meta="{{ state.label|capitalize }} · {{ camera.last_success_at|ago }}"
                 data-camera-id="{{ camera.id }}"
-                aria-label="Show {{ camera.name }} larger" title="Show larger">{{ mdi('arrow-expand', 18) }}</button>
+                aria-label="{{ t('Show {name} larger', name=camera.name) }}" title="{{ t('Show larger') }}">{{ mdi('arrow-expand', 18) }}</button>
       {% endif %}
       </div>
     {% endfor %}
@@ -87,22 +87,22 @@
 {% if user %}
 <section aria-labelledby="events_heading">
   <div class="section-head">
-    <h2 id="events_heading">Recent events</h2>
-    <a class="section-link" href="{{ root }}/events">Show all</a>
+    <h2 id="events_heading">{{ t("Recent events") }}</h2>
+    <a class="section-link" href="{{ root }}/events">{{ t("Show all") }}</a>
   </div>
   <div class="table-wrap">
     <table class="events">
-      <caption class="sr-only">Recent events</caption>
-      <thead><tr><th scope="col">Time</th><th scope="col">Event</th><th scope="col">Message</th></tr></thead>
+      <caption class="sr-only">{{ t("Recent events") }}</caption>
+      <thead><tr><th scope="col">{{ t("Time") }}</th><th scope="col">{{ t("Event") }}</th><th scope="col">{{ t("Message") }}</th></tr></thead>
       <tbody>
       {% for event in stats.events %}
         <tr>
           <td class="ev-time nowrap"><time datetime="{{ event.created_at.isoformat() }}Z" title="{{ event.created_at|dt }}">{{ event.created_at|dt_short }}</time></td>
           <td class="ev-kind"><span class="badge {{ event.kind|event_tone }}">{{ event.kind|event_label }}</span></td>
-          <td class="ev-msg">{{ event.message }}</td>
+          <td class="ev-msg">{{ event|event_message }}</td>
         </tr>
       {% else %}
-        <tr><td colspan="3" class="muted">No events.</td></tr>
+        <tr><td colspan="3" class="muted">{{ t("No events.") }}</td></tr>
       {% endfor %}
       </tbody>
     </table>
@@ -117,12 +117,12 @@
       <h2 id="lightbox_title" class="lightbox-title"></h2>
       <p class="lightbox-meta muted"></p>
     </div>
-    <button class="lightbox-btn" type="button" data-lightbox-close aria-label="Close" title="Close (Esc)">{{ mdi('close', 22) }}</button>
+    <button class="lightbox-btn" type="button" data-lightbox-close aria-label="{{ t('Close') }}" title="{{ t('Close (Esc)') }}">{{ mdi('close', 22) }}</button>
   </div>
   <div class="lightbox-stage">
-    <button class="lightbox-btn lightbox-nav" type="button" data-lightbox-step="-1" aria-label="Previous camera" title="Previous (←)">{{ mdi('chevron-left', 28) }}</button>
+    <button class="lightbox-btn lightbox-nav" type="button" data-lightbox-step="-1" aria-label="{{ t('Previous camera') }}" title="{{ t('Previous (←)') }}">{{ mdi('chevron-left', 28) }}</button>
     <img class="lightbox-img" alt="">
-    <button class="lightbox-btn lightbox-nav" type="button" data-lightbox-step="1" aria-label="Next camera" title="Next (→)">{{ mdi('chevron-right', 28) }}</button>
+    <button class="lightbox-btn lightbox-nav" type="button" data-lightbox-step="1" aria-label="{{ t('Next camera') }}" title="{{ t('Next (→)') }}">{{ mdi('chevron-right', 28) }}</button>
   </div>
   <p class="lightbox-count muted"></p>
 </dialog>

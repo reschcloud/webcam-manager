@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Michael Resch
+# SPDX-License-Identifier: EUPL-1.2
+
 """transfer age anchor claimed at and indexes
 
 Revision ID: 1a5585dc29e2

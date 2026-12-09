@@ -1,13 +1,19 @@
+# SPDX-FileCopyrightText: 2026 Michael Resch
+# SPDX-License-Identifier: EUPL-1.2
+
 from __future__ import annotations
+
+from typing import Any
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import HTMLResponse
 from sqlalchemy.orm import Session
 
-from .. import appsettings, storage
+from .. import appsettings, i18n, storage, updatecheck
 from ..config import get_settings
 from ..crypto import encrypt
 from ..db import get_db
+from ..i18n import N_, t
 from ..notify import send_test_email, send_test_telegram
 from .cameras import read_fallback_upload
 from .common import (
@@ -18,6 +24,7 @@ from .common import (
     placeholder_response,
     redirect_to,
     render,
+    safe_next,
     verify_csrf,
 )
 
@@ -35,15 +42,15 @@ TOGGLES = (
     "notify_tls_expiring",
 )
 TOGGLE_LABELS = {
-    "notify_camera_offline": "Camera offline",
-    "notify_camera_recovery": "Camera recovered",
-    "notify_camera_stale": "Image unchanged",
-    "notify_destination_offline": "Destination offline",
-    "notify_destination_recovery": "Destination recovered",
-    "notify_fallback_failed": "Placeholder not sent",
-    "notify_uploads_expired": "Images not sent",
-    "notify_disk_low": "Disk almost full",
-    "notify_tls_expiring": "Certificate expires soon",
+    "notify_camera_offline": N_("Camera offline"),
+    "notify_camera_recovery": N_("Camera recovered"),
+    "notify_camera_stale": N_("Image unchanged"),
+    "notify_destination_offline": N_("Destination offline"),
+    "notify_destination_recovery": N_("Destination recovered"),
+    "notify_fallback_failed": N_("Placeholder not sent"),
+    "notify_uploads_expired": N_("Images not sent"),
+    "notify_disk_low": N_("Disk almost full"),
+    "notify_tls_expiring": N_("Certificate expires soon"),
 }
 
 
@@ -90,20 +97,29 @@ def _values_from_form(db: Session, form) -> dict[str, object]:
     return values
 
 
+def _page_context(request: Request) -> dict[str, Any]:
+    preference = request.cookies.get(i18n.COOKIE)
+    return {
+        "toggles": [(toggle, TOGGLE_LABELS[toggle]) for toggle in TOGGLES],
+        "tz": get_settings().tz,
+        "updates": {
+            "release_build": updatecheck.is_release_build(),
+            "env_enabled": updatecheck.env_enabled(),
+            "ui_enabled": updatecheck.ui_enabled(),
+            "checked_at": updatecheck.checked_at(),
+        },
+        "language_choice": preference if preference in i18n.LANGUAGES else "auto",
+    }
+
+
 @router.get("/settings", response_class=HTMLResponse, name="settings_page")
 async def settings_view(request: Request, db: Session = Depends(get_db)):
-    return render(
-        request,
-        "settings.html",
-        values=_values(db),
-        toggles=[(toggle, TOGGLE_LABELS[toggle]) for toggle in TOGGLES],
-        tz=get_settings().tz,
-    )
+    return render(request, "settings.html", values=_values(db), **_page_context(request))
 
 
 @router.get("/settings/placeholder.jpg", name="settings_placeholder")
 async def settings_placeholder():
-    return await placeholder_response("Camera name", None)
+    return await placeholder_response(t("Camera name"), None)
 
 
 @router.post("/settings", response_class=HTMLResponse, name="settings_save")
@@ -123,13 +139,13 @@ async def settings_save(request: Request, db: Session = Depends(get_db)):
         smtp_to = form_text(form, "smtp_to")
         smtp_mode = form_text(form, "smtp_mode", "starttls")
         if not 1 <= smtp_port <= 65535:
-            raise ValueError("SMTP port must be between 1 and 65535.")
+            raise ValueError(t("SMTP port must be between 1 and 65535."))
         if smtp_mode not in {"starttls", "ssl", "plain"}:
-            raise ValueError("Unknown SMTP security mode.")
+            raise ValueError(t("Unknown SMTP security mode."))
         if smtp_mode == "plain" and smtp_user:
-            raise ValueError("Sign-in requires STARTTLS or SSL/TLS encryption.")
+            raise ValueError(t("Sign-in requires STARTTLS or SSL/TLS encryption."))
         if smtp_enabled and (not smtp_host or not smtp_to or not (smtp_from or smtp_user)):
-            raise ValueError("Email needs a server, sender and recipients.")
+            raise ValueError(t("Email needs a server, sender and recipients."))
         stored_host = (appsettings.get_setting(db, "smtp_host") or "").strip().lower()
         stored_port = appsettings.get_int(db, "smtp_port", 587)
         if (
@@ -140,7 +156,10 @@ async def settings_save(request: Request, db: Session = Depends(get_db)):
         ):
             # The saved password must not follow a new mail server.
             raise ValueError(
-                "The SMTP server changed: enter the SMTP password again (or remove the stored one)."
+                t(
+                    "The SMTP server changed: enter the SMTP password again (or remove the "
+                    "stored one)."
+                )
             )
 
         telegram_enabled = form_bool(form, "telegram_enabled")
@@ -150,9 +169,9 @@ async def settings_save(request: Request, db: Session = Depends(get_db)):
         if form_bool(form, "clear_telegram_token"):
             existing_token = ""
         if telegram_enabled and not telegram_chat_ids:
-            raise ValueError("Enabled Telegram requires at least one chat ID.")
+            raise ValueError(t("Enabled Telegram requires at least one chat ID."))
         if telegram_enabled and not new_token and not existing_token:
-            raise ValueError("Enabled Telegram requires a bot token.")
+            raise ValueError(t("Enabled Telegram requires a bot token."))
 
         snapshot_retention = form_int(
             form, "snapshot_retention_days", appsettings.get_int(db, "snapshot_retention_days", 30)
@@ -165,13 +184,13 @@ async def settings_save(request: Request, db: Session = Depends(get_db)):
         )
         quota = form_int(form, "cache_quota_mb", appsettings.get_int(db, "cache_quota_mb", 0))
         if not 0 <= snapshot_retention <= 3650:
-            raise ValueError("Snapshot retention must be between 0 and 3650 days.")
+            raise ValueError(t("Snapshot retention must be between 0 and 3650 days."))
         if not 0 <= event_retention <= 3650:
-            raise ValueError("Event retention must be between 0 and 3650 days.")
+            raise ValueError(t("Event retention must be between 0 and 3650 days."))
         if not 0 <= stats_retention <= 3650:
-            raise ValueError("Stats retention must be between 0 and 3650 days.")
+            raise ValueError(t("Stats retention must be between 0 and 3650 days."))
         if not 0 <= quota <= 10_000_000:
-            raise ValueError("Cache quota must be between 0 and 10000000 MB.")
+            raise ValueError(t("Cache quota must be between 0 and 10000000 MB."))
 
         appsettings.set_setting(db, "smtp_enabled", "true" if smtp_enabled else "false")
         appsettings.set_setting(db, "smtp_host", smtp_host)
@@ -206,27 +225,76 @@ async def settings_save(request: Request, db: Session = Depends(get_db)):
         elif form_bool(form, "clear_default_fallback"):
             storage.delete_default_fallback(settings)
         db.commit()
-        flash(request, "The settings are saved.")
+        flash(request, t("The settings are saved."))
         if form.get("test_email") is not None:
             try:
                 await send_test_email()
-                flash(request, "The test email is sent.")
+                flash(request, t("The test email is sent."))
             except Exception as exc:
-                flash(request, f"The test email failed: {exc}", "error")
+                flash(request, t("The test email failed: {exc}", exc=exc), "error")
         if form.get("test_telegram") is not None:
             try:
                 await send_test_telegram()
-                flash(request, "The test Telegram message is sent.")
+                flash(request, t("The test Telegram message is sent."))
             except Exception as exc:
-                flash(request, f"The test Telegram message failed: {exc}", "error")
+                flash(request, t("The test Telegram message failed: {exc}", exc=exc), "error")
         return redirect_to(request, "/settings")
     except ValueError as exc:
         return render(
             request,
             "settings.html",
             values=submitted,
-            toggles=[(toggle, TOGGLE_LABELS[toggle]) for toggle in TOGGLES],
-            tz=settings.tz,
             error=str(exc),
             status_code=400,
+            **_page_context(request),
         )
+
+
+@router.post("/settings/updates", name="settings_updates")
+async def settings_updates(request: Request, db: Session = Depends(get_db)):
+    form = await request.form()
+    verify_csrf(request, form)
+    updatecheck.save_enabled(db, form_bool(form, "update_check"))
+    if form.get("check_now") is None:
+        flash(request, t("The settings are saved."))
+        return redirect_to(request, "/settings#updates_heading")
+    result = await updatecheck.check_for_update(force=True)
+    notice = updatecheck.notice()
+    if result == "available" and notice is not None:
+        flash(request, t("Version {version} is available.", version=notice.version))
+    elif result == "current":
+        flash(request, t("Webcam Manager is up to date."))
+    elif result == "failed":
+        flash(request, t("GitHub could not be reached. Try again later."), "warn")
+    else:
+        flash(request, t("The check for new releases is switched off."), "warn")
+    return redirect_to(request, "/settings#updates_heading")
+
+
+@router.post("/settings/language", name="settings_language")
+async def settings_language(request: Request):
+    form = await request.form()
+    verify_csrf(request, form)
+    choice = str(form.get("language", "auto"))
+    response = redirect_to(request, "/settings#appearance_heading")
+    if choice in i18n.LANGUAGES:
+        response.set_cookie(
+            i18n.COOKIE,
+            choice,
+            max_age=i18n.COOKIE_MAX_AGE,
+            path="/",
+            secure=get_settings().cookie_secure,
+            httponly=True,
+            samesite="lax",
+        )
+    else:
+        response.delete_cookie(i18n.COOKIE, path="/")
+    return response
+
+
+@router.post("/update/dismiss", name="update_dismiss")
+async def update_dismiss(request: Request, db: Session = Depends(get_db)):
+    form = await request.form()
+    verify_csrf(request, form)
+    updatecheck.dismiss(db, str(form.get("version", "")))
+    return redirect_to(request, safe_next(str(form.get("next", "/"))))

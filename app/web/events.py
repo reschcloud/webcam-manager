@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Michael Resch
+# SPDX-License-Identifier: EUPL-1.2
+
 from __future__ import annotations
 
 from datetime import timedelta
@@ -9,6 +12,7 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from ..db import get_db
+from ..i18n import N_, t
 from ..models import Camera, Destination, Event
 from ..util import utcnow
 from .common import (
@@ -21,7 +25,7 @@ from .common import (
 
 router = APIRouter()
 
-PERIODS = {"1": "Last 24 hours", "7": "Last 7 days", "30": "Last 30 days"}
+PERIODS = {"1": N_("Last 24 hours"), "7": N_("Last 7 days"), "30": N_("Last 30 days")}
 
 
 @router.get("/events", response_class=HTMLResponse, name="events")
@@ -112,14 +116,14 @@ async def events_clear(request: Request, db: Session = Depends(get_db)):
     confirm = confirmation_page(
         request,
         form,
-        title="Delete all events?",
-        message="The server deletes all events. You cannot undo this.",
-        button="Clear events",
+        title=t("Delete all events?"),
+        message=t("The server deletes all events. You cannot undo this."),
+        button=t("Clear events"),
         cancel="/events",
     )
     if confirm is not None:
         return confirm
     db.execute(delete(Event))
     db.commit()
-    flash(request, "All events are deleted.", "warn")
+    flash(request, t("All events are deleted."), "warn")
     return redirect_to(request, "/events")

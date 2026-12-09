@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Michael Resch
+# SPDX-License-Identifier: EUPL-1.2
+
 from __future__ import annotations
 
 import argparse
@@ -5,17 +8,25 @@ import getpass
 import os
 import sys
 
-from .config import get_settings
 from .crypto import decrypt, encrypt_with_keys, hash_password
-from .db import SessionLocal
-from .models import Camera, Destination, Setting
+
+# The database modules are imported only by the commands that need them: hash-password
+# runs in a throwaway container without data/ (setup.sh) and must not create files there.
 
 
 def _hash_password() -> None:
     parser = argparse.ArgumentParser(prog="hash-password")
     parser.add_argument("password", nargs="?")
+    parser.add_argument(
+        "--stdin", action="store_true", help="read the password from the first line of stdin"
+    )
     args = parser.parse_args()
-    password = args.password or getpass.getpass("Password: ")
+    if args.stdin:
+        password = sys.stdin.readline().rstrip("\r\n")
+    else:
+        password = args.password or getpass.getpass("Password: ")
+    if not password:
+        raise SystemExit("error: empty password")
     print(hash_password(password))
 
 
@@ -49,6 +60,10 @@ def _rotate_key() -> None:
     parser.add_argument("--new-key", help="discouraged: visible in the process list")
     parser.add_argument("--stdin", action="store_true", help="read the new key from stdin")
     args = parser.parse_args()
+    from .config import get_settings
+    from .db import SessionLocal
+    from .models import Camera, Destination, Setting
+
     settings = get_settings()
     new_key = _read_new_key(args)
     # The same rule as at startup: the app does not start with a shorter key.

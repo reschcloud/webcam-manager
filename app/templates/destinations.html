@@ -1,23 +1,23 @@
 {% extends "base.html" %}
 {% from "_row_menu.html" import row_menu %}
-{% block title %}Destinations · Webcam Manager{% endblock %}
+{% block title %}{{ t("Destinations") }} · Webcam Manager{% endblock %}
 {% block content %}
 <div class="page-head">
-  <h1>Destinations</h1>
-  <a class="btn primary" href="{{ root }}/destinations/new">Add destination</a>
+  <h1>{{ t("Destinations") }}</h1>
+  <a class="btn primary" href="{{ root }}/destinations/new">{{ t("Add destination") }}</a>
 </div>
 
 {% if destinations %}
 <div class="table-wrap list no-thumb">
   <table>
-    <caption class="sr-only">Destinations</caption>
+    <caption class="sr-only">{{ t("Destinations") }}</caption>
     <thead>
       <tr>
-        <th scope="col">Destination</th>
-        <th scope="col" class="col-status">Status</th>
-        <th scope="col" class="col-optional">Queue</th>
-        <th scope="col" class="col-optional">Last sent</th>
-        <th scope="col" class="col-menu"><span class="sr-only">Actions</span></th>
+        <th scope="col">{{ t("Destination") }}</th>
+        <th scope="col" class="col-status">{{ t("Status") }}</th>
+        <th scope="col" class="col-optional">{{ t("Queue") }}</th>
+        <th scope="col" class="col-optional">{{ t("Last sent") }}</th>
+        <th scope="col" class="col-menu"><span class="sr-only">{{ t("Actions") }}</span></th>
       </tr>
     </thead>
     <tbody>
@@ -31,20 +31,20 @@
         </td>
         <td class="col-status"><span class="badge {{ state.tone }}">{{ state.label|capitalize }}</span></td>
         <td class="col-optional nowrap">
-          {% if q.pending %}{{ q.pending }} pending{% elif not q.failed %}<span class="muted">—</span>{% endif %}{% if q.failed %}{% if q.pending %} · {% endif %}<span class="error-text">{{ q.failed }} failed</span>{% endif %}
+          {% if q.pending %}{{ t("{n} pending", n=q.pending) }}{% elif not q.failed %}<span class="muted">—</span>{% endif %}{% if q.failed %}{% if q.pending %} · {% endif %}<span class="error-text">{{ t("{n} failed", n=q.failed) }}</span>{% endif %}
         </td>
         <td class="col-optional nowrap"><time title="{{ destination.last_success_at|dt }}">{{ destination.last_success_at|ago }}</time></td>
         <td class="col-menu">
           {% call row_menu(destination.name) %}
             <form method="post" action="{{ root }}/destinations/{{ destination.id }}/test">
               <input type="hidden" name="_csrf" value="{{ csrf }}">
-              <button type="submit" data-busy-label="Testing…">Test connection</button>
+              <button type="submit" data-busy-label="{{ t('Testing…') }}">{{ t("Test connection") }}</button>
             </form>
             <form method="post" action="{{ root }}/destinations/{{ destination.id }}/delete"
-                  data-confirm="Delete destination '{{ destination.name }}'?{% if usage.get(destination.id) %} Used by: {{ usage[destination.id]|join(', ') }}.{% endif %} Queued images are removed.">
+                  data-confirm="{{ t("Delete destination '{name}'?", name=destination.name) }}{% if usage.get(destination.id) %} {{ t("Used by: {names}.", names=usage[destination.id]|join(', ')) }}{% endif %} {{ t("Queued images are removed.") }}">
               <input type="hidden" name="_csrf" value="{{ csrf }}">
               <input type="hidden" name="confirmed" value="">
-              <button class="danger" type="submit">Delete…</button>
+              <button class="danger" type="submit">{{ t("Delete…") }}</button>
             </form>
           {% endcall %}
         </td>
@@ -54,6 +54,6 @@
   </table>
 </div>
 {% else %}
-<p class="muted">No destinations. The images stay on this server. <a href="{{ root }}/destinations/new">Add a destination</a></p>
+<p class="muted">{{ t("No destinations. The images stay on this server.") }} <a href="{{ root }}/destinations/new">{{ t("Add a destination") }}</a></p>
 {% endif %}
 {% endblock %}

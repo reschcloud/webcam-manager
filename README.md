@@ -8,71 +8,50 @@ in a web GUI. A password protects the GUI.
 
 ![Webcam Manager dashboard with camera previews, status and recent events](docs/screenshots/dashboard.png)
 
-## Quick start
+## Quickstart
 
-You need Docker with Compose v2, `git`, `openssl` and `curl`.
+You need a Linux server (amd64 or arm64) with Docker and the Compose plugin. If Docker is
+missing, the script offers to install it.
 
-```bash
-git clone https://github.com/reschcloud/webcam-manager.git
-cd webcam-manager
-./scripts/install.sh
+```sh
+curl -fsSL https://raw.githubusercontent.com/reschcloud/webcam-manager/main/setup.sh | sh
 ```
 
-The same script installs and updates. If you do not give an action flag, the script
-does one of these steps:
+The script creates the folder `webcam-manager`, generates `.env` with random secrets,
+asks for the time zone and the server name for the certificate, starts the latest release
+and shows the address and the GUI password. The password is shown only once; `.env`
+keeps only its hash.
 
-- If there is no `.env` file, it installs a new checkout.
-- If there is an `.env` file, it updates the installation.
-
-```bash
-./scripts/install.sh              # install, or update if already installed
-./scripts/install.sh --update     # force an update to the latest release tag
-./scripts/install.sh --rollback   # restore the previous version and its data
-./scripts/install.sh --help       # all options
-```
-
-`install.sh` does these steps:
-
-1. It makes `.env` with a random secret key and a random admin password.
-2. It makes a self-signed certificate.
-3. It pulls the published GHCR image for the selected release.
-4. It starts the container and waits until the container is healthy.
-
-An update stops the container and makes an archive of `data/` and `.env`. Then it
-checks out the tag, pulls the image for that tag and checks the health of the
-container. Use `--build` only if you want to build the release yourself.
-
-Open `https://localhost:8443/`. Accept the warning about the self-signed certificate.
+Open `https://<server>:8443/` and accept the warning about the self-signed certificate.
 The dashboard is visible without sign-in. To change the configuration, select **Sign in**
-and type the password in `.env` (`WCM_ADMIN_PASSWORD`, mode `0600`). There is no user name.
+and type the password. There is no user name.
 
-### Run the script outside a checkout
+## Update
 
-You can keep `install.sh` outside a checkout. Then set `WCM_REPO_URL` or use
-`--repo-url`. The script clones the repository into `$HOME/webcam-manager`. To use a
-different folder, set `WCM_INSTALL_DIR` or use `--dir`.
+In the installation folder:
 
-```bash
-WCM_REPO_URL=https://github.com/reschcloud/webcam-manager.git ./install.sh
+```sh
+./setup.sh update
 ```
 
-### Manual start
+After sign-in, the footer shows when a new release exists (checked once a day). Before an
+update, `setup.sh` shows the upgrade notes and makes a backup; if something goes wrong,
+`./setup.sh rollback` returns to the previous version and its data.
 
-```bash
-cp .env.example .env
-# set a 32+ character WCM_SECRET_KEY and a strong WCM_ADMIN_PASSWORD, plus WCM_TZ;
-# startup refuses the template values unless WCM_ALLOW_INSECURE_DEFAULTS=true
-mkdir -p data certs
-./scripts/gen-certs.sh certs localhost
-docker compose pull
-docker compose up -d
+### From 0.6 and older (git checkout)
+
+Up to 0.6, an installation was a git checkout with `scripts/install.sh`. Move it once,
+inside the checkout:
+
+```sh
+git fetch --tags && git checkout v0.7.0
+./scripts/migrate-to-setup.sh
 ```
 
-To build the image locally instead of the published image:
-
-```bash
-docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
-```
+The script keeps the folder path, the data, the secrets and the admin password, makes a
+backup before it moves anything and puts everything back if the new version does not
+start. The old checkout stays next to it as `<folder>.git-checkout`; delete it once
+everything works. From then on: `./setup.sh update`.
 
 ## Functions
 
@@ -97,38 +76,37 @@ docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
 - A dashboard with the availability for 24 h, 7 d and 30 d, the queue and the free
   disk space. The expand icon on a camera image opens a large view; arrow keys,
   buttons or a swipe go to the other cameras.
-- A note in the footer when a newer release is on GitHub (`WCM_UPDATE_CHECK`).
-- A calm light and dark design, aligned with
-  [`microvms-acap`](https://github.com/reschcloud/microvms-acap). The top bar has an
-  Auto / Light / Dark switch. Help text is on the page, not only in tooltips.
-- Self-signed HTTPS as default. Use a TLS reverse proxy in front of the service.
-- One script for install and update, with rollback and backup.
-
-The architecture decisions are in [`adr/`](adr/). The implementation plan is in
-[`PLAN.md`](PLAN.md).
+- A note in the footer when a newer release is on GitHub (once a day; can be switched
+  off).
+- GUI in German and English; it follows the browser language, or the choice in
+  Settings → Appearance.
+- A calm light and dark design (Auto / Light / Dark in Settings → Appearance). Help text
+  is on the page, not only in tooltips.
+- Self-signed HTTPS as default, or plain HTTP behind a TLS reverse proxy.
+- One script for install, update, rollback and backup.
 
 ## Configuration
 
-All runtime settings start with `WCM_`. The service reads them from `.env` or from the
-process environment.
+All settings are in `.env`; [`.env.example`](.env.example) explains each one. After a
+change: `docker compose up -d`.
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `WCM_SECRET_KEY` | insecure placeholder | Encrypts saved credentials and signs sessions. If you change it, the service cannot read the saved secrets. |
+| `WCM_VERSION` | set by `setup.sh` | Installed release. |
+| `WCM_BIND` | `0.0.0.0` | Published address. `127.0.0.1` for a reverse proxy on the same server. |
+| `WCM_PORT` | `8443` | Published port. |
+| `WCM_TZ` | `UTC` | Time zone for file names, active hours and the GUI. The database keeps UTC. |
+| `WCM_UPDATE_CHECK` | `true` | Asks GitHub once a day for a newer release. `false` switches it off, also in the GUI. |
+| `WCM_SECRET_KEY` | random | Encrypts saved credentials and signs sessions. If you change it, the service cannot read the saved secrets. |
 | `WCM_SECRET_KEY_PREVIOUS` | empty | Old key for decryption only, during a key rotation. |
-| `WCM_ADMIN_PASSWORD` | `admin` (refused) | GUI password (sign-in needs no user name). It must be strong if no hash is set. |
-| `WCM_ADMIN_PASSWORD_HASH` | empty | Recommended scrypt hash. Make it with `python -m app.cli hash-password`. |
+| `WCM_ADMIN_PASSWORD_HASH` | set by `setup.sh` | scrypt hash of the GUI password. New hash: `docker compose exec app python -m app.cli hash-password`. |
+| `WCM_ADMIN_PASSWORD` | empty | GUI password in plain text, only if no hash is set. It must be strong. |
 | `WCM_SESSION_VERSION` | `1` | If you change it, all sessions stop. |
-| `WCM_UPDATE_CHECK` | `true` | Asks the GitHub releases API every 12 h for a newer release. The footer shows it after sign-in. Set `false` to switch it off. |
-| `WCM_ALLOW_INSECURE_DEFAULTS` | `false` | Only for local development. Without it, the service does not start with default or short secrets. |
-| `WCM_PORT` | `8443` | Listen port in the container and target of the published port. |
-| `WCM_PUBLISH_HOST` / `WCM_PUBLISH_PORT` | `0.0.0.0` / `8443` | Host address and port that Compose publishes. |
-| `WCM_TLS_MODE` | `self-signed` | `self-signed`, `custom` or `off`. |
-| `WCM_SSL_CERTFILE` / `WCM_SSL_KEYFILE` | `/certs/server.crt|key` | Certificate paths. |
-| `WCM_CERT_HOST` | `localhost` | Host name in the SAN of the generated certificate. |
+| `WCM_TLS` | `self-signed` | `self-signed`, `custom` or `off` (plain HTTP behind a reverse proxy). |
+| `WCM_SSL_CERTFILE` / `WCM_SSL_KEYFILE` | `/data/certs/server.crt\|key` | Certificate paths in the container (`data/certs/` on the host). |
+| `WCM_CERT_HOST` | asked by `setup.sh` | Host name in the generated certificate. |
 | `WCM_TLS_SAN` | empty | More SAN entries. Example: `DNS:cams.example.com,IP:192.168.1.10`. |
 | `WCM_KNOWN_HOSTS` | empty | Optional `known_hosts` file for strict SSH host key checks. |
-| `WCM_TZ` | `UTC` | Time zone for file names, active hours and the GUI. The database keeps UTC. |
 | `WCM_ROOT_PATH` | empty | Sub-path behind a reverse proxy. Example: `/webcams`. |
 | `WCM_COOKIE_SECURE` | `true` | Set it to `false` only for local HTTP development. |
 | `WCM_TRUSTED_PROXIES` | empty | Proxy IPs or CIDRs, with commas between them. The service trusts their `X-Forwarded-*` headers. |
@@ -140,10 +118,11 @@ process environment.
 | `WCM_LOG_LEVEL` | `INFO` | Python log level. |
 | `WCM_SCHEDULER_ENABLED` | `true` | Set it to `false` to stop scheduled captures. Manual tests continue to work. |
 | `WCM_PUID` / `WCM_PGID` | `1000` | UID and GID of the container process. |
+| `WCM_ALLOW_INSECURE_DEFAULTS` | `false` | Only for local development. Without it, the service does not start with default or short secrets. |
 
-`data/` contains the SQLite database, the images, the placeholder images and the
-backups. `certs/` contains the generated certificate. The container mounts the two
-folders.
+`data/` contains everything that must be kept: the SQLite database, the images, the
+placeholder images and the certificates (`data/certs/`). The container mounts only this
+folder.
 
 ## Use the GUI
 
@@ -325,8 +304,8 @@ localhost:
 
 ```dotenv
 # .env
-WCM_TLS_MODE=off
-WCM_PUBLISH_HOST=127.0.0.1
+WCM_TLS=off
+WCM_BIND=127.0.0.1
 WCM_COOKIE_SECURE=true
 WCM_TRUSTED_PROXIES=172.16.0.0/12
 ```
@@ -378,73 +357,49 @@ of the proxy.
 
 ## Operation
 
-Use `scripts/install.sh` to install, update and roll back:
+### Commands
 
-```bash
-./scripts/install.sh                 # install, or update if already installed
-./scripts/install.sh --update        # latest release tag, stop, data archive, pull, health check
-./scripts/install.sh --ref v0.1.6    # specific release tag
-./scripts/install.sh --build         # build the selected release instead of pulling GHCR
-./scripts/install.sh --rollback      # previous commit/image + pre-update data archive
-./scripts/install.sh --allow-dirty   # update with local changes in the worktree
-./scripts/backup.sh                  # online SQLite backup + .env copy
-./scripts/backup.sh --with-snapshots
-./scripts/smoke-test.sh
-docker compose logs -f webcam-manager
+```sh
+./setup.sh status          # containers, health, installed and latest version
+./setup.sh update [X.Y.Z]  # update to the latest or a given release
+./setup.sh rollback        # previous version and the data from before the last update
+./setup.sh backup          # backup of data/, .env and compose.yaml into backups/
+./setup.sh help
 ```
 
-`scripts/update.sh` is an old wrapper around `scripts/install.sh --update`. Do not use
-it for new installations. All scripts accept `--help`:
+Without the script:
 
-| Script | Purpose |
-|---|---|
-| `scripts/install.sh` | Install, update and roll back |
-| `scripts/backup.sh` | Backup of the database and `.env` |
-| `scripts/gen-certs.sh` | Make the self-signed certificate |
-| `scripts/smoke-test.sh` | Start the image and check health and sign-in (`--build` for a local build) |
-| `scripts/release.sh` | Set the version, make a tag and push a release |
+```sh
+# in .env: WCM_VERSION=X.Y.Z
+docker compose pull && docker compose up -d
+```
 
-`install.sh --update` does these steps:
+Local changes to the compose setup go into `compose.override.yaml`; updates never touch it.
 
-1. It pulls the image of the new release while the old container continues to run.
-2. It stops the container.
-3. It makes an archive of the full `data/` folder (database, images, placeholder
-   images) and `.env`.
-4. It starts the new container and waits until it is healthy.
+An update first archives `data/`, `.env` and `compose.yaml` into `backups/` (the container
+is stopped while the archive is written), then pulls the new image while the old
+container runs again, starts the new version and waits until it is healthy. If it does not
+become healthy, `setup.sh` offers to roll back. The pause grows with the size of `data/`; for a
+very large cache, delete old images before the update. `setup.sh` keeps the newest three
+automatic backups.
 
-A rollback gets the previous image first. Then it restores the database, the images
-and `.env`. The update stops the service for some time. This time increases with the
-size of `data/`. For a very large cache, delete old images before the update.
+The container applies schema migrations at start. Before a migration, the app also writes
+a copy of the SQLite database to `data/backups/pre-migration-*.sqlite3`.
 
-The update shows `Installed: <version> -> target: <version>`. If the script cannot get
-the release tags, it stops with an error. It does not install the current version
-again. Correct the access to the repository, or use `--offline` to use the tags that
-are in the checkout. If the target version is installed, the script does nothing
-(`--force` installs again). The script does not install an older version unless you
-select it with `--ref`.
+### Backup and restore
 
-The script writes recovery points to `recovery/update-<timestamp>/` next to `.env`
-(mode `0700`). This folder is outside the `data/` volume, which the container can
-write. Thus, a container that an attacker controls cannot put a "backup" there that a
-later rollback runs on the host. The script also accepts older recovery points in
-`data/backups/`. It checks them strictly and does not restore their `.env` copy.
+`./setup.sh backup` writes `backups/webcam-manager-<timestamp>.tar.gz` with `data/`, `.env`
+and `compose.yaml`; the container is stopped while the archive is written. Copy it to
+another system as well: without `.env` (the secret key) the saved credentials cannot be
+read. Restore on a new server: install, stop with `docker compose down`, unpack the
+archive in the installation folder, start with `docker compose up -d`.
 
-After a good update, the script keeps only the newest three recovery points
-(`WCM_KEEP_RECOVERY_POINTS`). It removes older recovery points and recovery points
-that a rollback used. It also removes release images that the installation and the
-remaining recovery points do not use. The script does not remove older recovery points
-in `data/backups/`. Remove them manually.
+### Troubleshooting
 
-### Container images and local builds
-
-The default `docker-compose.yml` pulls `ghcr.io/reschcloud/webcam-manager:<version>`.
-`install.sh` writes the installed release tag to `WCM_IMAGE` in `.env` and sets
-`WCM_BUILD=0`. `--build` uses `webcam-manager:local` and `docker-compose.build.yml`.
-This is for development (`--ref main --build`), forks, or refs without a published
-image. The base Compose file does not build.
-
-The container applies schema migrations at start. Before a migration, the app writes a
-backup of the SQLite database to `data/backups/pre-migration-*.sqlite3`.
+```sh
+./setup.sh status
+docker compose logs --tail 100 app
+```
 
 ## Security
 
@@ -452,7 +407,7 @@ backup of the SQLite database to `data/backups/pre-migration-*.sqlite3`.
   notification tokens. It uses Fernet with a key from HKDF. The SQLite file alone does
   not give the credentials. Back up `.env` together with the database.
 - The service **does not start** with default or short secrets or with the default
-  admin password. Use `install.sh`, or set a `WCM_SECRET_KEY` with 32 or more
+  admin password. Use `setup.sh`, or set a `WCM_SECRET_KEY` with 32 or more
   characters and a strong admin password. `WCM_ALLOW_INSECURE_DEFAULTS=true` is only
   for local development.
 - There is one admin account. Sign-in needs only its password. Use
@@ -472,8 +427,8 @@ backup of the SQLite database to `data/backups/pre-migration-*.sqlite3`.
 - The service follows a camera redirect only to the same origin. It never changes from
   HTTPS to HTTP. Thus, it does not send credentials to a different host.
 - SSH host keys are strict by default. You can turn this off for each destination.
-- The installer makes `.env`, backups and keys with mode `0600`. It does not show the
-  admin password in the terminal.
+- `setup.sh` makes `.env` and the backups with mode `0600`. It shows the generated admin
+  password once and stores only its hash.
 - The container process runs as `WCM_PUID:WCM_PGID` (default 1000). The container
   corrects the owner of the volumes at start. It does not do a recursive `chown` at
   each start.
@@ -495,43 +450,44 @@ file on the server.
 
 ## Development
 
-```bash
+Instructions for development and for coding agents are in [AGENTS.md](AGENTS.md),
+decisions with their reasons in [docs/adr/](docs/adr/README.md), the functional
+specification in [docs/spec.md](docs/spec.md).
+
+```sh
+git clone https://github.com/reschcloud/webcam-manager.git
+cd webcam-manager
 python3 -m venv .venv
 .venv/bin/pip install -e '.[dev]'
 
 # local HTTP instance (no scheduler, data under ./data)
 WCM_DATA_DIR=./data WCM_SECRET_KEY=dev-secret WCM_COOKIE_SECURE=false \
-WCM_TLS_MODE=off WCM_SCHEDULER_ENABLED=false WCM_ALLOW_INSECURE_DEFAULTS=true \
-.venv/bin/uvicorn app.main:app --reload --port 8000
+WCM_TLS=off WCM_SCHEDULER_ENABLED=false WCM_UPDATE_CHECK=false \
+WCM_ALLOW_INSECURE_DEFAULTS=true .venv/bin/uvicorn app.main:app --reload --port 8000
 
-.venv/bin/ruff check .
-.venv/bin/ruff format --check .
-.venv/bin/pyright
-.venv/bin/pytest
+.venv/bin/ruff check . && .venv/bin/ruff format --check . && .venv/bin/pyright && .venv/bin/pytest
 ```
 
-Migrations:
+Local container build (version `dev`; `.env` needs a `WCM_VERSION` value):
 
-```bash
-WCM_DATA_DIR=./data WCM_SECRET_KEY=dev-secret .venv/bin/alembic upgrade head
-WCM_DATA_DIR=./data WCM_SECRET_KEY=dev-secret .venv/bin/alembic check
+```sh
+docker compose -f compose.yaml -f compose.dev.yaml up -d --build
 ```
 
 Optional protocol tests with real servers:
 
-```bash
-docker compose -f docker-compose.test.yml up -d
+```sh
+docker compose -f compose.test.yaml up -d
 WCM_TEST_SFTP_PORT=2222 WCM_TEST_SCP_PORT=2223 .venv/bin/pytest -m protocol
-docker compose -f docker-compose.test.yml down
+docker compose -f compose.test.yaml down
 ```
 
 Key rotation:
 
-```bash
-# run inside the container or with the same WCM_* environment; the new key
-# (at least 32 characters) is read from a prompt, or from stdin with --stdin
+```sh
+# run inside the container (docker compose exec app …); the new key (at least 32
+# characters) is read from a prompt, or from stdin with --stdin
 python -m app.cli rotate-key
-# non-interactive: printf '%s\n' "$NEW_KEY" | python -m app.cli rotate-key --stdin
 # then set WCM_SECRET_KEY to the new value and remove WCM_SECRET_KEY_PREVIOUS
 ```
 
@@ -544,29 +500,18 @@ python -m app.cli rotate-key
 | The SSH host key is not correct. | First make sure that the server is correct. Then reset the kept key on the destination page. |
 | SCP fails on a restricted server. | Turn off *Send to a temporary file first*. The server must permit `mkdir` through the shell. |
 | The camera sends HTTP 200, but no image. | The image check refuses HTML and login pages. Examine the authentication of the camera. |
-| The container is not healthy. | Run `docker compose logs webcam-manager`. Usual causes are ports, certificate paths and volume permissions. |
+| The container is not healthy. | Run `docker compose logs app`. Usual causes are ports, certificate paths and volume permissions. |
 
 ## Releases
 
-A tag `vX.Y.Z` starts `.github/workflows/release.yml`. The workflow makes a GitHub
-release from `docs/release-notes/<version>.md`. It also publishes a multi-arch image to
-GHCR (`ghcr.io/reschcloud/webcam-manager`).
-
-```bash
-./scripts/release.sh <major.minor.patch>
-```
-
-The script needs a clean worktree and a release notes file. It sets the version in
-`app/__init__.py` and `pyproject.toml` and makes a commit if necessary. Then it makes
-an annotated tag and pushes it. The release notes are in English. The notes of older
-releases stay in German.
+`./scripts/release.sh X.Y.Z` needs a clean worktree and `docs/release-notes/vX.Y.Z.md`
+with an `## Upgrade notes` section. It sets the version, commits, tags and pushes. The
+tag starts `.github/workflows/release.yml`: tests, the multi-arch image
+`ghcr.io/reschcloud/webcam-manager` (tags `X.Y.Z`, `X.Y`, `X`, `latest`), then the GitHub
+release with the notes.
 
 ## License
 
-European Union Public Licence v1.2 only (`EUPL-1.2`), see [`LICENSE`](LICENSE).
-EUPL-1.2 is a copyleft licence. If you distribute or communicate the work or a changed
-version, the source must stay available under the EUPL or a compatible licence from
-its appendix. The source is at <https://github.com/reschcloud/webcam-manager>. The
-footer of the web GUI has a link to it.
-
-The audit of the dependency licences is in [`docs/licensing.md`](docs/licensing.md).
+Webcam Manager is licensed under the [European Union Public Licence 1.2](LICENSE)
+(EUPL-1.2). Third-party components and their licenses are listed in
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

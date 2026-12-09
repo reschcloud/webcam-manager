@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Michael Resch
+# SPDX-License-Identifier: EUPL-1.2
+
 from __future__ import annotations
 
 import asyncio
@@ -11,6 +14,7 @@ from fastapi.responses import HTMLResponse
 
 from ..config import get_settings
 from ..crypto import verify_password
+from ..i18n import t
 from .common import (
     flash,
     form_text,
@@ -137,7 +141,7 @@ async def login(request: Request):
         return render(
             request,
             "login.html",
-            error="Too many sign-in attempts. Wait one minute, then try again.",
+            error=t("Too many sign-in attempts. Wait one minute, then try again."),
             next=safe_next(form_text(form, "next")),
             status_code=429,
         )
@@ -147,7 +151,7 @@ async def login(request: Request):
         return render(
             request,
             "login.html",
-            error="The password is not correct.",
+            error=t("The password is not correct."),
             next=safe_next(form_text(form, "next")),
             status_code=400,
         )
@@ -156,7 +160,7 @@ async def login(request: Request):
     request.session["sv"] = get_settings().session_version
     request.session["iat"] = int(time.time())
     request.session["csrf"] = ""
-    flash(request, "You are signed in.")
+    flash(request, t("You are signed in."))
     return redirect_to(request, safe_next(form_text(form, "next")))
 
 

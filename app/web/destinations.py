@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Michael Resch
+# SPDX-License-Identifier: EUPL-1.2
+
 from __future__ import annotations
 
 import asyncio
@@ -10,6 +13,7 @@ from sqlalchemy.orm import Session
 from ..config import get_settings
 from ..crypto import encrypt
 from ..db import get_db
+from ..i18n import t
 from ..imaging import make_placeholder
 from ..models import Camera, CameraDestination, Destination, Snapshot, Transfer
 from ..notify import load_config, split_list
@@ -170,7 +174,7 @@ def _form_from_request(form, current: dict) -> dict:
 
 def _validate(db: Session, data: dict, destination_id: int | None) -> None:
     if not data["name"]:
-        raise FieldError("Type a name.", "name")
+        raise FieldError(t("Type a name."), "name")
     clash = db.scalar(
         select(Destination).where(
             Destination.name == data["name"],
@@ -178,20 +182,20 @@ def _validate(db: Session, data: dict, destination_id: int | None) -> None:
         )
     )
     if clash is not None:
-        raise FieldError("A destination with this name exists. Type a different name.", "name")
+        raise FieldError(t("A destination with this name exists. Type a different name."), "name")
     if data["protocol"] not in PROTOCOLS:
-        raise FieldError("Select a type from the list.", "protocol")
+        raise FieldError(t("Select a type from the list."), "protocol")
     if data["protocol"] in MESSAGE_PROTOCOLS:
         _validate_message(db, data)
     else:
         _validate_file_server(db, data, destination_id)
     if data["message_image"] not in queue.MESSAGE_IMAGES:
-        raise FieldError("Select an image from the list.", "message_image")
+        raise FieldError(t("Select an image from the list."), "message_image")
     if data["upload_mode"] not in UPLOAD_MODES:
-        raise FieldError("Select a send time from the list.", "upload_mode")
+        raise FieldError(t("Select a send time from the list."), "upload_mode")
     if data["upload_mode"] == "interval" and data["upload_interval_seconds"] < 10:
         raise FieldError(
-            "The interval must be 0.17 minutes (10 seconds) or more.",
+            t("The interval must be 0.17 minutes (10 seconds) or more."),
             "upload_interval_minutes",
         )
     if data["upload_mode"] == "schedule":
@@ -199,18 +203,21 @@ def _validate(db: Session, data: dict, destination_id: int | None) -> None:
             parse_cron(data["upload_schedule"], get_settings().zone)
         except ValueError as exc:
             raise FieldError(
-                f"Schedule: {exc}. Use five fields: minute hour day month weekday. "
-                "Example: 0 8,12,18 * * *.",
+                t(
+                    "Schedule: {exc}. Use five fields: minute hour day month weekday. Example: "
+                    "0 8,12,18 * * *.",
+                    exc=exc,
+                ),
                 "upload_schedule",
             ) from exc
     if not 1 <= data["max_batch_size"] <= 500:
-        raise FieldError("The batch size must be 1 to 500.", "max_batch_size")
+        raise FieldError(t("The batch size must be 1 to 500."), "max_batch_size")
     if not 1 <= data["max_attempts"] <= 100:
-        raise FieldError("Attempts per file must be 1 to 100.", "max_attempts")
+        raise FieldError(t("Attempts per file must be 1 to 100."), "max_attempts")
     if not 0 <= data["max_age_hours"] <= 8760:
-        raise FieldError("Give up after must be 0 to 8760 hours.", "max_age_hours")
+        raise FieldError(t("Give up after must be 0 to 8760 hours."), "max_age_hours")
     if not 1 <= data["failure_threshold"] <= 100:
-        raise FieldError("The failure threshold must be 1 to 100.", "failure_threshold")
+        raise FieldError(t("The failure threshold must be 1 to 100."), "failure_threshold")
 
 
 def _message_defaults(db: Session) -> dict:
@@ -228,39 +235,47 @@ def _validate_message(db: Session, data: dict) -> None:
     recipients = split_list(data["recipients"])
     bad = invalid_recipients(data["protocol"], recipients)
     if bad:
-        what = "email address" if data["protocol"] == "email" else "chat ID"
-        raise FieldError(f"This is not a correct {what}: {', '.join(bad[:3])}", "recipients")
+        value = ", ".join(bad[:3])
+        message = (
+            t("This is not a correct email address: {value}", value=value)
+            if data["protocol"] == "email"
+            else t("This is not a correct chat ID: {value}", value=value)
+        )
+        raise FieldError(
+            message,
+            "recipients",
+        )
     defaults = _message_defaults(db)
     if data["protocol"] == "email":
         if not defaults["smtp_ready"]:
-            raise FieldError("First, set up the mail server in Settings.", "protocol")
+            raise FieldError(t("First, set up the mail server in Settings."), "protocol")
         if not recipients and not defaults["email"]:
-            raise FieldError("Type one or more recipients.", "recipients")
+            raise FieldError(t("Type one or more recipients."), "recipients")
     else:
         if not defaults["telegram_ready"]:
-            raise FieldError("First, set up the Telegram bot in Settings.", "protocol")
+            raise FieldError(t("First, set up the Telegram bot in Settings."), "protocol")
         if not recipients and not defaults["telegram"]:
-            raise FieldError("Type one or more chat IDs.", "recipients")
+            raise FieldError(t("Type one or more chat IDs."), "recipients")
 
 
 def _validate_file_server(db: Session, data: dict, destination_id: int | None) -> None:
     if data["protocol"] == "ftps" and data["ftps_mode"] not in {"explicit", "implicit"}:
-        raise FieldError("Select an encryption from the list.", "ftps_mode")
+        raise FieldError(t("Select an encryption from the list."), "ftps_mode")
     if not data["host"]:
-        raise FieldError("Type a host.", "host")
+        raise FieldError(t("Type a host."), "host")
     if not 1 <= data["port"] <= 65535:
-        raise FieldError("The port must be 1 to 65535.", "port")
+        raise FieldError(t("The port must be 1 to 65535."), "port")
     if data["auth_type"] not in {"password", "key"}:
-        raise FieldError("Select an authentication from the list.", "auth_type")
+        raise FieldError(t("Select an authentication from the list."), "auth_type")
     if data["protocol"] == "ftps" and data["auth_type"] != "password":
-        raise FieldError("FTPS uses only password authentication.", "auth_type")
+        raise FieldError(t("FTPS uses only password authentication."), "auth_type")
     if data["protocol"] in {"sftp", "scp"} and data["auth_type"] == "key":
         if not data["private_key"] and not data["has_private_key"]:
-            raise FieldError("Paste a private key. Key authentication needs it.", "private_key")
+            raise FieldError(t("Paste a private key. Key authentication needs it."), "private_key")
     if not data["base_dir"].startswith("/"):
-        raise FieldError("The remote folder must start with /.", "base_dir")
+        raise FieldError(t("The remote folder must start with /."), "base_dir")
     if ".." in data["base_dir"].replace("\\", "/").split("/"):
-        raise FieldError("The remote folder must not contain '..'.", "base_dir")
+        raise FieldError(t("The remote folder must not contain '..'."), "base_dir")
     _check_secret_target(db, data, destination_id)
 
 
@@ -286,8 +301,10 @@ def _check_secret_target(db: Session, data: dict, destination_id: int | None) ->
         and not data["clear_password"]
     ):
         raise FieldError(
-            "The server, the port or the type changed. Type the password again, "
-            "or remove the saved password.",
+            t(
+                "The server, the port or the type changed. Type the password again, "
+                "or remove the saved password."
+            ),
             "password",
         )
     if (
@@ -297,8 +314,10 @@ def _check_secret_target(db: Session, data: dict, destination_id: int | None) ->
         and not data["clear_key"]
     ):
         raise FieldError(
-            "The server, the port or the type changed. Paste the private key again, "
-            "or remove the saved key.",
+            t(
+                "The server, the port or the type changed. Paste the private key again, "
+                "or remove the saved key."
+            ),
             "private_key",
         )
 
@@ -386,9 +405,14 @@ async def _run_destination_test(destination: Destination, db: Session) -> str:
         db.commit()
         db.refresh(destination)
     if destination.protocol in MESSAGE_PROTOCOLS:
-        return f"Test image sent via '{destination.name}'."
-    extra = f" Pinned host key: {fingerprint}." if fingerprint else ""
-    return f"Connection to '{destination.name}' succeeded.{extra}"
+        return t("Test image sent via '{name}'.", name=destination.name)
+    if fingerprint:
+        return t(
+            "Connection to '{name}' succeeded. Kept host key: {fingerprint}.",
+            name=destination.name,
+            fingerprint=fingerprint,
+        )
+    return t("Connection to '{name}' succeeded.", name=destination.name)
 
 
 @router.get("/destinations", response_class=HTMLResponse, name="destinations")
@@ -459,14 +483,17 @@ async def destination_create(request: Request, db: Session = Depends(get_db)):
         sync_destination(destination.id, destination.enabled)
         flash(
             request,
-            f"Destination '{destination.name}' is created. To use it, open a camera. "
-            "Then select this destination in “Destinations”.",
+            t(
+                "Destination '{name}' is created. To use it, open a camera. Then select this "
+                "destination in “Destinations”.",
+                name=destination.name,
+            ),
         )
         if form.get("save_and_test") is not None:
             try:
                 flash(request, await _run_destination_test(destination, db))
             except Exception as exc:
-                flash(request, f"The connection test failed: {exc}", "error")
+                flash(request, t("The connection test failed: {exc}", exc=exc), "error")
             return redirect_to(request, f"/destinations/{destination.id}/edit")
         return redirect_to(request, "/destinations")
     except ValueError as exc:
@@ -489,7 +516,7 @@ async def destination_create(request: Request, db: Session = Depends(get_db)):
 async def destination_edit(destination_id: int, request: Request, db: Session = Depends(get_db)):
     destination = db.get(Destination, destination_id)
     if destination is None:
-        raise HTTPException(404, "Destination not found")
+        raise HTTPException(404, t("Destination not found"))
     return render(
         request,
         "destination_form.html",
@@ -507,7 +534,7 @@ async def destination_edit(destination_id: int, request: Request, db: Session = 
 async def destination_update(destination_id: int, request: Request, db: Session = Depends(get_db)):
     destination = db.get(Destination, destination_id)
     if destination is None:
-        raise HTTPException(404, "Destination not found")
+        raise HTTPException(404, t("Destination not found"))
     form = await request.form()
     verify_csrf(request, form)
     current = _form_from_destination(destination)
@@ -518,12 +545,12 @@ async def destination_update(destination_id: int, request: Request, db: Session 
         _apply(destination, data)
         db.commit()
         sync_destination(destination.id, destination.enabled)
-        flash(request, f"Destination '{destination.name}' is saved.")
+        flash(request, t("Destination '{name}' is saved.", name=destination.name))
         if form.get("save_and_test") is not None:
             try:
                 flash(request, await _run_destination_test(destination, db))
             except Exception as exc:
-                flash(request, f"The connection test failed: {exc}", "error")
+                flash(request, t("The connection test failed: {exc}", exc=exc), "error")
             return redirect_to(request, f"/destinations/{destination.id}/edit")
         return redirect_to(request, "/destinations")
     except ValueError as exc:
@@ -556,17 +583,17 @@ async def destination_delete(destination_id: int, request: Request, db: Session 
     verify_csrf(request, form)
     destination = db.get(Destination, destination_id)
     if destination is None:
-        raise HTTPException(404, "Destination not found")
+        raise HTTPException(404, t("Destination not found"))
     used_by = _camera_usage(db).get(destination.id, [])
     confirm = confirmation_page(
         request,
         form,
-        title=f"Delete destination '{destination.name}'?",
+        title=t("Delete destination '{name}'?", name=destination.name),
         message=(
-            (f"These cameras use it: {', '.join(used_by)}. " if used_by else "")
-            + "The server removes the images in the queue for this destination."
+            (t("These cameras use it: {value}. ", value=", ".join(used_by)) if used_by else "")
+            + t("The server removes the images in the queue for this destination.")
         ),
-        button="Delete destination",
+        button=t("Delete destination"),
         cancel="/destinations",
     )
     if confirm is not None:
@@ -575,7 +602,7 @@ async def destination_delete(destination_id: int, request: Request, db: Session 
     sync_destination(destination.id, False)
     db.delete(destination)
     db.commit()
-    flash(request, f"Destination '{name}' is deleted.", "warn")
+    flash(request, t("Destination '{name}' is deleted.", name=name), "warn")
     return redirect_to(request, "/destinations")
 
 
@@ -585,11 +612,11 @@ async def destination_test(destination_id: int, request: Request, db: Session = 
     verify_csrf(request, form)
     destination = db.get(Destination, destination_id)
     if destination is None:
-        raise HTTPException(404, "Destination not found")
+        raise HTTPException(404, t("Destination not found"))
     try:
         flash(request, await _run_destination_test(destination, db))
     except Exception as exc:
-        flash(request, f"The connection test failed: {exc}", "error")
+        flash(request, t("The connection test failed: {exc}", exc=exc), "error")
     return redirect_to(request, f"/destinations/{destination.id}/edit")
 
 
@@ -601,14 +628,16 @@ async def destination_reset_host_key(
     verify_csrf(request, form)
     destination = db.get(Destination, destination_id)
     if destination is None:
-        raise HTTPException(404, "Destination not found")
+        raise HTTPException(404, t("Destination not found"))
     confirm = confirmation_page(
         request,
         form,
-        title="Reset the kept SSH host key?",
-        message="Do this only if you know that the key of the server changed. "
-        "At the next connection, the server keeps the key that it gets.",
-        button="Reset host key",
+        title=t("Reset the kept SSH host key?"),
+        message=t(
+            "Do this only if you know that the key of the server changed. "
+            "At the next connection, the server keeps the key that it gets."
+        ),
+        button=t("Reset host key"),
         cancel=f"/destinations/{destination.id}/edit",
         danger=False,
     )
@@ -616,7 +645,9 @@ async def destination_reset_host_key(
         return confirm
     destination.host_key_fingerprint = None
     db.commit()
-    flash(request, "The kept SSH host key is removed. The next connection keeps a new key.", "warn")
+    flash(
+        request, t("The kept SSH host key is removed. The next connection keeps a new key."), "warn"
+    )
     return redirect_to(request, f"/destinations/{destination.id}/edit")
 
 
@@ -628,9 +659,9 @@ async def destination_retry_failed(
     verify_csrf(request, form)
     destination = db.get(Destination, destination_id)
     if destination is None:
-        raise HTTPException(404, "Destination not found")
+        raise HTTPException(404, t("Destination not found"))
     count = queue.retry_failed_for_destination(db, destination.id)
     db.commit()
     wake_destinations({destination.id}, force=True)
-    flash(request, f"{count} failed image(s) are in the queue again.")
+    flash(request, t("{count} failed image(s) are in the queue again.", count=count))
     return redirect_to(request, f"/destinations/{destination.id}/edit")

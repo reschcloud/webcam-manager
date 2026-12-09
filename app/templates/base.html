@@ -1,30 +1,32 @@
 <!doctype html>
-<html lang="en">
+<html lang="{{ lang }}">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="color-scheme" content="dark light">
+  <meta name="theme-color" content="#111214">
   <title>{% block title %}Webcam Manager{% endblock %}</title>
   <link rel="icon" href="{{ root }}/static/favicon.svg" type="image/svg+xml">
   <script src="{{ root }}/static/theme.js"></script>
   <link rel="stylesheet" href="{{ root }}/static/style.css">
+  <script id="i18n-data" type="application/json">{{ js_messages()|tojson }}</script>
   <script src="{{ root }}/static/app.js" defer></script>
 </head>
 <body>
-<a class="skip-link" href="#main">Skip to content</a>
+<a class="skip-link" href="#main">{{ t("Skip to content") }}</a>
 {% if user %}
 <header class="topbar">
   <a class="brand" href="{{ root }}/">Webcam Manager</a>
-  <nav aria-label="Main">
-    <a href="{{ root }}/" class="{{ 'active' if path == '/' else '' }}" {% if path == '/' %}aria-current="page"{% endif %}>Dashboard</a>
-    {% for href, label in [('/cameras', 'Cameras'), ('/destinations', 'Destinations'), ('/events', 'Events'), ('/settings', 'Settings')] %}
+  <nav aria-label="{{ t('Main') }}">
+    <a href="{{ root }}/" class="{{ 'active' if path == '/' else '' }}" {% if path == '/' %}aria-current="page"{% endif %}>{{ t("Dashboard") }}</a>
+    {% for href, label in [('/cameras', t('Cameras')), ('/destinations', t('Destinations')), ('/events', t('Events')), ('/settings', t('Settings'))] %}
       <a href="{{ root }}{{ href }}" class="{{ 'active' if path.startswith(href) else '' }}" {% if path.startswith(href) %}aria-current="page"{% endif %}>{{ label }}</a>
     {% endfor %}
   </nav>
   <div class="topbar-right">
     <form method="post" action="{{ root }}/logout">
       <input type="hidden" name="_csrf" value="{{ csrf }}">
-      <button class="btn ghost small" type="submit">Sign out</button>
+      <button class="btn ghost small" type="submit">{{ t("Sign out") }}</button>
     </form>
   </div>
 </header>
@@ -32,7 +34,7 @@
 <header class="topbar">
   <a class="brand" href="{{ root }}/">Webcam Manager</a>
   <div class="topbar-right">
-    <a class="btn ghost small" href="{{ root }}/login">Sign in</a>
+    <a class="btn ghost small" href="{{ root }}/login">{{ t("Sign in") }}</a>
   </div>
 </header>
 {% endif %}
@@ -49,11 +51,26 @@
 
 {% if user or path == '/' %}
 <footer class="footer">
-  <span class="footer-info">{% if user %}Webcam Manager {{ app_version }} · Times in {{ tz }}{% else %}Webcam Manager{% endif %}</span>
-  {% if user %}{% set update = update_available() %}{% if update %}
-  <a class="footer-update" href="{{ update.url }}" target="_blank" rel="noopener noreferrer"
-     title="Update with ./scripts/install.sh --update">{{ mdi('update', 16) }} Version {{ update.version }} is available</a>
-  {% endif %}{% endif %}
+  {% if user %}{% set update = update_notice() %}
+  <span class="footer-info">
+    <a class="footer-version" href="{{ root }}/settings#updates_heading">Webcam Manager {{ app_version }}{% if update %}<span class="update-dot" aria-hidden="true"></span><span class="sr-only"> – {{ t("Version {version} is available", version=update.version) }}</span>{% endif %}</a>
+    · {{ t("Times in {tz}", tz=tz) }}
+  </span>
+  {% if update and not update.dismissed %}
+  <span class="footer-update" role="status">
+    <a href="{{ update.url }}" target="_blank" rel="noopener noreferrer">{{ mdi('update', 16) }} {{ t("Version {version} is available", version=update.version) }}</a>
+    <span>{{ t("Update in the installation folder:") }} <code>{{ update.command }}</code></span>
+    <form method="post" action="{{ root }}/update/dismiss" class="inline-form">
+      <input type="hidden" name="_csrf" value="{{ csrf }}">
+      <input type="hidden" name="version" value="{{ update.version }}">
+      <input type="hidden" name="next" value="{{ path }}">
+      <button class="icon-btn" type="submit" aria-label="{{ t('Hide until the next version') }}" title="{{ t('Hide until the next version') }}">{{ mdi('close', 16) }}</button>
+    </form>
+  </span>
+  {% endif %}
+  {% else %}
+  <span class="footer-info">Webcam Manager</span>
+  {% endif %}
   <span class="footer-links">
     <a href="https://resch.cloud" target="_blank" rel="noopener noreferrer">{{ mdi('web', 16) }} resch.cloud</a>
     <a href="{{ repository_url }}" target="_blank" rel="noopener noreferrer">{{ mdi('github', 16) }} GitHub</a>

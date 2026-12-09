@@ -1,0 +1,43 @@
+# SPDX-FileCopyrightText: 2026 Michael Resch
+# SPDX-License-Identifier: EUPL-1.2
+#
+# Webcam Manager – production setup. setup.sh replaces this file on every update:
+# put local changes into compose.override.yaml (merged automatically, never touched).
+# The version comes from .env: WCM_VERSION=X.Y.Z (set by setup.sh).
+name: webcam-manager
+
+services:
+  app:
+    image: ghcr.io/reschcloud/webcam-manager:${WCM_VERSION:?WCM_VERSION is missing in .env. Installations from before 0.7.0 move once with ./scripts/migrate-to-setup.sh}
+    restart: unless-stopped
+    env_file: .env
+    ports:
+      # Inside the container the app listens on 8000 (HTTPS unless WCM_TLS=off).
+      - "${WCM_BIND:-127.0.0.1}:${WCM_PORT:-8443}:8000"
+    volumes:
+      - ./data:/data
+    healthcheck:
+      # /healthz answers 200 when the app is ready (database reachable, migrations done).
+      test: ["CMD", "python", "-m", "app.healthcheck"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 120s   # migrations after an update may take a while
+    stop_grace_period: 30s
+    # The entrypoint needs root only to fix ownership and create the self-signed
+    # certificate, then drops to WCM_PUID via setpriv.
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
+      - SETUID
+      - SETGID
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"

@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Michael Resch
+# SPDX-License-Identifier: EUPL-1.2
+
 from __future__ import annotations
 
 import httpx
@@ -72,3 +75,86 @@ async def test_check_for_update_ignores_errors_and_can_be_disabled(monkeypatch):
     monkeypatch.setattr(get_settings(), "update_check", False)
     await updatecheck.check_for_update()
     assert updatecheck.update_available() is None
+
+
+@pytest.fixture()
+def github(monkeypatch):
+    """Answer the GitHub API locally and count the requests."""
+    from app.config import get_settings
+
+    monkeypatch.setattr(get_settings(), "update_check", True)
+    monkeypatch.setattr(updatecheck, "__version__", "1.0.0")
+    monkeypatch.setattr(updatecheck, "_checked_at", None)
+    monkeypatch.setattr(updatecheck, "_ui_enabled", True)
+    monkeypatch.setattr(updatecheck, "_dismissed", "")
+    requests: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        return httpx.Response(200, json={"tag_name": "v1.1.0"})
+
+    original = httpx.AsyncClient
+    monkeypatch.setattr(
+        updatecheck.httpx,
+        "AsyncClient",
+        lambda **kw: original(transport=httpx.MockTransport(handler), **kw),
+    )
+    return requests
+
+
+async def test_check_runs_at_most_once_a_day_unless_forced(github):
+    assert await updatecheck.check_for_update() == "available"
+    assert await updatecheck.check_for_update() == "recent"
+    assert len(github) == 1
+    assert await updatecheck.check_for_update(force=True) == "available"
+    assert len(github) == 2
+
+
+async def test_check_sends_only_the_user_agent(github):
+    await updatecheck.check_for_update()
+    request = github[0]
+    assert request.headers["user-agent"] == "webcam-manager/1.0.0"
+    assert request.url.query == b""
+    assert "cookie" not in request.headers and "authorization" not in request.headers
+
+
+async def test_development_build_never_checks(github, monkeypatch):
+    monkeypatch.setattr(updatecheck, "__version__", "dev")
+    assert not updatecheck.is_release_build("dev")
+    assert updatecheck.is_release_build("1.2.3")
+    assert await updatecheck.check_for_update(force=True) == "disabled"
+    assert github == []
+
+
+async def test_settings_switch_stops_timer_but_not_check_now(github, monkeypatch):
+    monkeypatch.setattr(updatecheck, "_ui_enabled", False)
+    assert await updatecheck.check_for_update() == "disabled"
+    assert await updatecheck.check_for_update(force=True) == "available"
+
+
+async def test_environment_switch_wins_over_check_now(github, monkeypatch):
+    from app.config import get_settings
+
+    monkeypatch.setattr(get_settings(), "update_check", False)
+    assert await updatecheck.check_for_update(force=True) == "disabled"
+    assert github == []
+
+
+def test_dismiss_hides_only_that_version(db, monkeypatch):
+    monkeypatch.setattr(updatecheck, "_dismissed", "")
+    updatecheck.remember(updatecheck.Release("1.1.0", "u"))
+    notice = updatecheck.notice("1.0.0")
+    assert notice is not None and not notice.dismissed
+    assert notice.command == "./setup.sh update"
+
+    updatecheck.dismiss(db, "1.1.0")
+    notice = updatecheck.notice("1.0.0")
+    assert notice is not None and notice.dismissed
+
+    updatecheck.remember(updatecheck.Release("1.2.0", "u"))
+    notice = updatecheck.notice("1.0.0")
+    assert notice is not None and not notice.dismissed
+
+    updatecheck.dismiss(db, "not-a-version")
+    assert updatecheck.load_preferences(db) is None
+    assert updatecheck._dismissed == "1.1.0"

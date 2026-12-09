@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Michael Resch
+# SPDX-License-Identifier: EUPL-1.2
+
 from __future__ import annotations
 
 import asyncio
@@ -14,6 +17,8 @@ from . import appsettings, storage, tlscheck, updatecheck
 from .camera import CameraRuntime, fetch_snapshot, runtime_from_camera
 from .config import Settings, get_settings
 from .db import SessionLocal, compact_wal
+from .eventtext import event_text
+from .i18n import N_
 from .imaging import prepare_image
 from .models import Camera, CameraVariant, Event, Snapshot
 from .notify import dispatch, retry_pending_notifications
@@ -396,8 +401,10 @@ def _record_success_rows(
             event = Event(
                 camera_id=camera.id,
                 kind="camera_stale",
-                message=(
-                    f"Camera {label} sent the same image {camera.identical_count} times in sequence"
+                **event_text(
+                    N_("Camera {camera} sent the same image {count} times in sequence"),
+                    camera=label,
+                    count=camera.identical_count,
                 ),
             )
             db.add(event)
@@ -439,9 +446,10 @@ def _record_success_rows(
         event = Event(
             camera_id=camera.id,
             kind="camera_recovery",
-            message=(
-                f"Camera {label} is online again after "
-                f"{camera.consecutive_successes} good capture(s)"
+            **event_text(
+                N_("Camera {camera} is online again after {count} good capture(s)"),
+                camera=label,
+                count=camera.consecutive_successes,
             ),
         )
         db.add(event)
@@ -535,10 +543,24 @@ def _record_failure(
             event = Event(
                 camera_id=camera.id,
                 kind="camera_offline",
-                message=(
-                    f"Camera {label} is offline after "
-                    f"{camera.consecutive_failures} failed attempt(s): {error}"
-                    + (f" (destinations: {destinations})" if destinations else "")
+                **(
+                    event_text(
+                        N_(
+                            "Camera {camera} is offline after {count} failed attempt(s): "
+                            "{error} (destinations: {destinations})"
+                        ),
+                        camera=label,
+                        count=camera.consecutive_failures,
+                        error=error,
+                        destinations=destinations,
+                    )
+                    if destinations
+                    else event_text(
+                        N_("Camera {camera} is offline after {count} failed attempt(s): {error}"),
+                        camera=label,
+                        count=camera.consecutive_failures,
+                        error=error,
+                    )
                 ),
             )
             db.add(event)
@@ -599,9 +621,12 @@ def check_disk_space() -> list[int]:
             appsettings.set_setting(db, DISK_LOW_KEY, "true")
             event = Event(
                 kind="disk_low",
-                message=(
-                    f"The data disk has only {free_mb} MB of free space. When it is full, "
-                    "captures fail. Keep the images for fewer days, or set a cache limit."
+                **event_text(
+                    N_(
+                        "The data disk has only {free} MB of free space. When it is full, "
+                        "captures fail. Keep the images for fewer days, or set a cache limit."
+                    ),
+                    free=free_mb,
                 ),
             )
             db.add(event)
@@ -610,7 +635,8 @@ def check_disk_space() -> list[int]:
         elif active and usage["free"] > threshold * 1.2:
             appsettings.set_setting(db, DISK_LOW_KEY, "false")
             event = Event(
-                kind="disk_recovery", message=f"The data disk has {free_mb} MB of free space"
+                kind="disk_recovery",
+                **event_text(N_("The data disk has {free} MB of free space"), free=free_mb),
             )
             db.add(event)
             db.flush()
@@ -670,10 +696,11 @@ async def start_scheduler(settings: Settings) -> None:
         coalesce=True,
         next_run_time=datetime.now(UTC) + timedelta(seconds=60),
     )
-    if settings.update_check:
+    if settings.update_check and updatecheck.is_release_build():
+        # Every hour; check_for_update asks GitHub only when its last answer is a day old.
         scheduler.add_job(
             updatecheck.check_for_update,
-            IntervalTrigger(hours=12),
+            IntervalTrigger(hours=1),
             id="update-check",
             replace_existing=True,
             max_instances=1,

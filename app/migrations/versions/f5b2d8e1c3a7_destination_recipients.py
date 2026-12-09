@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Michael Resch
+# SPDX-License-Identifier: EUPL-1.2
+
 """message recipients for email and Telegram destinations
 
 Revision ID: f5b2d8e1c3a7

@@ -1,6 +1,0 @@
-# Development/custom-build override. The published image is the default.
-#   docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
-services:
-  webcam-manager:
-    build: .
-    image: webcam-manager:local

@@ -1,19 +1,19 @@
 {% extends "base.html" %}
-{% block title %}{{ destination.name if destination else 'New destination' }} · Webcam Manager{% endblock %}
+{% block title %}{{ destination.name if destination else t('New destination') }} · Webcam Manager{% endblock %}
 {% block content %}
 <div class="page-head">
   <div>
-    <h1 class="with-icon">{% if destination %}{{ destination_icon(destination.protocol, 24, True) }}{% endif %}{{ destination.name if destination else 'New destination' }}</h1>
+    <h1 class="with-icon">{% if destination %}{{ destination_icon(destination.protocol, 24, True) }}{% endif %}{{ destination.name if destination else t('New destination') }}</h1>
     {% if destination %}
       {% set state = destination_state(destination) %}
       <p class="sub"><span class="badge {{ state.tone }}">{{ state.label|capitalize }}</span>
-        · {% if usage %}Used by {{ usage|join(', ') }}{% else %}No camera uses it{% endif %}</p>
+        · {% if usage %}{{ t('Used by {names}', names=usage|join(', ')) }}{% else %}{{ t('No camera uses it') }}{% endif %}</p>
     {% endif %}
   </div>
 </div>
 
 {% if destination and destination.last_error %}
-  <div class="flash warn">Last error: {{ destination.last_error }}</div>
+  <div class="flash warn">{{ t("Last error: {error}", error=destination.last_error) }}</div>
 {% endif %}
 
 <form method="post" id="destination_form" {% if not form.id %}data-new="1"{% endif %}
@@ -23,14 +23,14 @@
 
   <section class="card" aria-labelledby="server_heading">
     <div class="section-head">
-      <h2 id="server_heading">Destination</h2>
-      <label class="check"><input type="checkbox" class="switch" role="switch" name="enabled" {% if form.enabled %}checked{% endif %}> Enabled</label>
+      <h2 id="server_heading">{{ t("Destination") }}</h2>
+      <label class="check"><input type="checkbox" class="switch" role="switch" name="enabled" {% if form.enabled %}checked{% endif %}> {{ t("Enabled") }}</label>
     </div>
     <div class="grid two">
-      <label>Name<input name="name" value="{{ form.name }}" required maxlength="120" {% if not destination and not error %}autofocus{% endif %}></label>
-      <label>Type
+      <label>{{ t("Name") }}<input name="name" value="{{ form.name }}" required maxlength="120" {% if not destination and not error %}autofocus{% endif %}></label>
+      <label>{{ t("Type") }}
         <select name="protocol" id="dest_protocol">
-          {% for value, label in [('ftps','FTPS'),('sftp','SFTP'),('scp','SCP'),('email','Email'),('telegram','Telegram')] %}
+          {% for value, label in [('ftps','FTPS'),('sftp','SFTP'),('scp','SCP'),('email',t('Email')),('telegram','Telegram')] %}
             <option value="{{ value }}" {% if form.protocol == value %}selected{% endif %}>{{ label }}</option>
           {% endfor %}
         </select>
@@ -38,103 +38,103 @@
     </div>
 
     <div class="stack" data-only-protocol="email telegram">
-      <label data-only-protocol="email">Recipients<textarea name="recipients" rows="2" spellcheck="false" placeholder="{{ message_defaults.email or 'name@example.com' }}" {% if form.protocol != 'email' %}disabled{% endif %} data-recipients="email">{{ form.recipients if form.protocol == 'email' else '' }}</textarea>
-        <span class="field-help">Email addresses. Put a comma between the addresses. If this field is empty, the destination uses the recipients for notifications{% if message_defaults.email %} ({{ message_defaults.email }}){% endif %}.</span></label>
-      <label data-only-protocol="telegram">Chat IDs<textarea name="recipients" rows="2" spellcheck="false" placeholder="{{ message_defaults.telegram or '123456789' }}" {% if form.protocol != 'telegram' %}disabled{% endif %} data-recipients="telegram">{{ form.recipients if form.protocol == 'telegram' else '' }}</textarea>
-        <span class="field-help">Put a comma between the IDs. If this field is empty, the destination uses the chat IDs for notifications{% if message_defaults.telegram %} ({{ message_defaults.telegram }}){% endif %}.</span></label>
-      <p class="field-help">Sends camera images as messages. Set up the mail server and the Telegram bot in <a href="{{ root }}/settings">Settings</a>.{% if form.protocol == 'email' and not message_defaults.smtp_ready or form.protocol == 'telegram' and not message_defaults.telegram_ready %} <span class="error-text">This is not set up.</span>{% endif %}</p>
+      <label data-only-protocol="email">{{ t("Recipients") }}<textarea name="recipients" rows="2" spellcheck="false" placeholder="{{ message_defaults.email or 'name@example.com' }}" {% if form.protocol != 'email' %}disabled{% endif %} data-recipients="email">{{ form.recipients if form.protocol == 'email' else '' }}</textarea>
+        <span class="field-help">{{ t("Email addresses. Put a comma between the addresses. If this field is empty, the destination uses the recipients for notifications.") }}{% if message_defaults.email %} ({{ message_defaults.email }}){% endif %}</span></label>
+      <label data-only-protocol="telegram">{{ t("Chat IDs") }}<textarea name="recipients" rows="2" spellcheck="false" placeholder="{{ message_defaults.telegram or '123456789' }}" {% if form.protocol != 'telegram' %}disabled{% endif %} data-recipients="telegram">{{ form.recipients if form.protocol == 'telegram' else '' }}</textarea>
+        <span class="field-help">{{ t("Put a comma between the IDs. If this field is empty, the destination uses the chat IDs for notifications.") }}{% if message_defaults.telegram %} ({{ message_defaults.telegram }}){% endif %}</span></label>
+      <p class="field-help">{{ t("Sends camera images as messages. Set up the mail server and the Telegram bot in the settings.") }} <a href="{{ root }}/settings">{{ t("Settings") }}</a>{% if form.protocol == 'email' and not message_defaults.smtp_ready or form.protocol == 'telegram' and not message_defaults.telegram_ready %} <span class="error-text">{{ t("This is not set up.") }}</span>{% endif %}</p>
     </div>
 
     <div class="stack" data-only-protocol="ftps sftp scp">
       <div class="grid three">
-        <label>Host<input name="host" value="{{ form.host }}"></label>
-        <label>Port<input type="number" name="port" id="dest_port" min="1" max="65535" value="{{ form.port }}"></label>
-        <label id="dest-ftps-mode-wrap">Encryption
+        <label>{{ t("Host") }}<input name="host" value="{{ form.host }}"></label>
+        <label>{{ t("Port") }}<input type="number" name="port" id="dest_port" min="1" max="65535" value="{{ form.port }}"></label>
+        <label id="dest-ftps-mode-wrap">{{ t("Encryption") }}
           <select name="ftps_mode" id="dest_ftps_mode">
-            <option value="explicit" {% if form.ftps_mode == 'explicit' %}selected{% endif %}>Explicit TLS</option>
-            <option value="implicit" {% if form.ftps_mode == 'implicit' %}selected{% endif %}>Implicit TLS</option>
+            <option value="explicit" {% if form.ftps_mode == 'explicit' %}selected{% endif %}>{{ t('Explicit TLS') }}</option>
+            <option value="implicit" {% if form.ftps_mode == 'implicit' %}selected{% endif %}>{{ t('Implicit TLS') }}</option>
           </select>
         </label>
       </div>
       <div class="grid two">
-        <label>Remote folder<input name="base_dir" value="{{ form.base_dir }}" placeholder="Example: /webcams"></label>
-        <label>Username<input name="username" value="{{ form.username }}" autocomplete="off"></label>
-        <label data-only-protocol="sftp scp">Authentication
+        <label>{{ t("Remote folder") }}<input name="base_dir" value="{{ form.base_dir }}" placeholder="{{ t('Example: {value}', value='/webcams') }}"></label>
+        <label>{{ t("Username") }}<input name="username" value="{{ form.username }}" autocomplete="off"></label>
+        <label data-only-protocol="sftp scp">{{ t("Authentication") }}
           <select name="auth_type" id="dest_auth_type">
-            <option value="password" {% if form.auth_type == 'password' %}selected{% endif %}>Password</option>
-            <option value="key" {% if form.auth_type == 'key' %}selected{% endif %}>SSH key</option>
+            <option value="password" {% if form.auth_type == 'password' %}selected{% endif %}>{{ t('Password') }}</option>
+            <option value="key" {% if form.auth_type == 'key' %}selected{% endif %}>{{ t('SSH key') }}</option>
           </select>
         </label>
-        <label id="dest-password">Password<input type="password" name="password" autocomplete="new-password">{% if form.has_password %}<span class="field-help">A value is saved. To keep it, do not type a new value.</span>{% endif %}</label>
+        <label id="dest-password">{{ t("Password") }}<input type="password" name="password" autocomplete="new-password">{% if form.has_password %}<span class="field-help">{{ t("A value is saved. To keep it, do not type a new value.") }}</span>{% endif %}</label>
       </div>
       <div id="dest-key" class="grid two">
-        <label class="full">Private key<textarea name="private_key" rows="5" spellcheck="false"></textarea><span class="field-help">{% if form.has_private_key %}A value is saved. To keep it, do not type a new value.{% else %}OpenSSH format.{% endif %}</span></label>
-        <label>Passphrase (optional)<input type="password" name="key_passphrase" autocomplete="new-password"></label>
+        <label class="full">{{ t("Private key") }}<textarea name="private_key" rows="5" spellcheck="false"></textarea><span class="field-help">{% if form.has_private_key %}{{ t("A value is saved. To keep it, do not type a new value.") }}{% else %}{{ t("OpenSSH format.") }}{% endif %}</span></label>
+        <label>{{ t("Passphrase (optional)") }}<input type="password" name="key_passphrase" autocomplete="new-password"></label>
       </div>
-      {% if form.has_password %}<label class="check"><input type="checkbox" name="clear_password"> Remove saved password</label>{% endif %}
-      {% if form.has_private_key %}<label class="check"><input type="checkbox" name="clear_key"> Remove saved key</label>{% endif %}
+      {% if form.has_password %}<label class="check"><input type="checkbox" name="clear_password"> {{ t("Remove saved password") }}</label>{% endif %}
+      {% if form.has_private_key %}<label class="check"><input type="checkbox" name="clear_key"> {{ t("Remove saved key") }}</label>{% endif %}
     </div>
   </section>
 
   <section class="card" aria-labelledby="sending_heading">
-    <h2 id="sending_heading">Sending</h2>
+    <h2 id="sending_heading">{{ t("Sending") }}</h2>
     <div class="grid two">
-      <label>Send
+      <label>{{ t("Send") }}
         <select name="upload_mode" id="dest_upload_mode">
-          <option value="immediate" {% if form.upload_mode == 'immediate' %}selected{% endif %}>Right after capture</option>
-          <option value="interval" {% if form.upload_mode == 'interval' %}selected{% endif %}>On a fixed interval</option>
-          <option value="schedule" {% if form.upload_mode == 'schedule' %}selected{% endif %}>On a schedule (cron)</option>
+          <option value="immediate" {% if form.upload_mode == 'immediate' %}selected{% endif %}>{{ t('Right after capture') }}</option>
+          <option value="interval" {% if form.upload_mode == 'interval' %}selected{% endif %}>{{ t('On a fixed interval') }}</option>
+          <option value="schedule" {% if form.upload_mode == 'schedule' %}selected{% endif %}>{{ t('On a schedule (cron)') }}</option>
         </select>
       </label>
-      <label id="dest-interval-wrap">Every (minutes)<input type="number" name="upload_interval_minutes" min="0.17" step="any" value="{{ form.upload_interval_seconds|minutes }}"></label>
-      <label id="dest-schedule-wrap">Schedule<input name="upload_schedule" value="{{ form.upload_schedule }}" placeholder="0 8,12,18 * * *" spellcheck="false" autocomplete="off" class="mono-input">
-        <span class="field-help">Five fields: minute hour day month weekday. Time zone: {{ tz }}. <code>0 8,12,18 * * *</code> = 8:00, 12:00 and 18:00. <code>*/15 6-20 * * 1-5</code> = each 15 minutes from 6:00 to 20:59, Monday to Friday.{% set upcoming = form.upload_schedule|cron_next %}{% if form.upload_mode == 'schedule' and upcoming %}<br>Next: {{ upcoming }}{% endif %}</span></label>
+      <label id="dest-interval-wrap">{{ t("Every (minutes)") }}<input type="number" name="upload_interval_minutes" min="0.17" step="any" value="{{ form.upload_interval_seconds|minutes }}"></label>
+      <label id="dest-schedule-wrap">{{ t("Schedule") }}<input name="upload_schedule" value="{{ form.upload_schedule }}" placeholder="0 8,12,18 * * *" spellcheck="false" autocomplete="off" class="mono-input">
+        <span class="field-help">{{ t("Five fields: minute hour day month weekday. Time zone: {tz}.", tz=tz) }} <code>0 8,12,18 * * *</code> = {{ t("8:00, 12:00 and 18:00.") }} <code>*/15 6-20 * * 1-5</code> = {{ t("each 15 minutes from 6:00 to 20:59, Monday to Friday.") }}{% set upcoming = form.upload_schedule|cron_next %}{% if form.upload_mode == 'schedule' and upcoming %}<br>{{ t("Next: {times}", times=upcoming) }}{% endif %}</span></label>
     </div>
     <div data-only-protocol="email telegram">
       <div class="grid two" id="dest-message-image-wrap">
-        <label>Image
+        <label>{{ t("Image") }}
           <select name="message_image">
-            <option value="latest" {% if form.message_image == 'latest' %}selected{% endif %}>Newest image at the send time</option>
-            <option value="next" {% if form.message_image == 'next' %}selected{% endif %}>First image after the send time</option>
+            <option value="latest" {% if form.message_image == 'latest' %}selected{% endif %}>{{ t('Newest image at the send time') }}</option>
+            <option value="next" {% if form.message_image == 'next' %}selected{% endif %}>{{ t('First image after the send time') }}</option>
           </select>
         </label>
       </div>
-      <p class="field-help">The server keeps the newest image of each camera. At each send time, the destination sends one image of each camera. This is the newest image or the first image after the send time. The destination does not send the same image two times. With "Right after capture", the destination sends each image.</p>
+      <p class="field-help">{{ t('The server keeps the newest image of each camera. At each send time, the destination sends one image of each camera. This is the newest image or the first image after the send time. The destination does not send the same image two times. With "Right after capture", the destination sends each image.') }}</p>
     </div>
     <details class="advanced" {% if error_field in ['max_attempts', 'max_age_hours'] %}open{% endif %}>
-      <summary>Advanced</summary>
+      <summary>{{ t("Advanced") }}</summary>
       <label class="check" data-only-protocol="ftps"><input type="checkbox" name="verify_tls" {% if form.verify_tls %}checked{% endif %}>
-        <span>Verify TLS certificate<span class="field-help">Turn this off only for self-signed certificates.</span></span></label>
+        <span>{{ t("Verify TLS certificate") }}<span class="field-help">{{ t("Turn this off only for self-signed certificates.") }}</span></span></label>
       <div data-only-protocol="sftp scp" class="stack">
         <label class="check"><input type="checkbox" name="strict_host_key" {% if form.strict_host_key %}checked{% endif %}>
-          <span>Verify SSH host key<span class="field-help">The server keeps the first key that it gets. It refuses a different key after that.</span></span></label>
+          <span>{{ t("Verify SSH host key") }}<span class="field-help">{{ t("The server keeps the first key that it gets. It refuses a different key after that.") }}</span></span></label>
         {% if destination %}
         <p class="field-help">
-          {% if form.host_key_fingerprint %}Kept key: <code>{{ form.host_key_fingerprint }}</code>
-            <button class="btn small danger" type="submit" form="reset_host_key">Reset</button>
-          {% else %}No key is kept.{% endif %}
+          {% if form.host_key_fingerprint %}{{ t("Kept key:") }} <code>{{ form.host_key_fingerprint }}</code>
+            <button class="btn small danger" type="submit" form="reset_host_key">{{ t("Reset") }}</button>
+          {% else %}{{ t("No key is kept.") }}{% endif %}
         </p>
         {% endif %}
       </div>
-      <label class="check" data-only-protocol="ftps sftp scp"><input type="checkbox" name="atomic_upload" {% if form.atomic_upload %}checked{% endif %}> Send to a temporary file first, then rename it</label>
+      <label class="check" data-only-protocol="ftps sftp scp"><input type="checkbox" name="atomic_upload" {% if form.atomic_upload %}checked{% endif %}> {{ t("Send to a temporary file first, then rename it") }}</label>
       <div class="grid two">
-        <label>Attempts per file<input type="number" name="max_attempts" min="1" max="100" value="{{ form.max_attempts }}"><span class="field-help">An attempt counts only if the server is available.</span></label>
-        <label>Give up after (hours)<input type="number" name="max_age_hours" min="0" max="8760" value="{{ form.max_age_hours }}"><span class="field-help">0 = never. Then the server keeps each image until the destination gets it. This is also true when the destination stays offline.</span></label>
+        <label>{{ t("Attempts per file") }}<input type="number" name="max_attempts" min="1" max="100" value="{{ form.max_attempts }}"><span class="field-help">{{ t("An attempt counts only if the server is available.") }}</span></label>
+        <label>{{ t("Give up after (hours)") }}<input type="number" name="max_age_hours" min="0" max="8760" value="{{ form.max_age_hours }}"><span class="field-help">{{ t("0 = never. Then the server keeps each image until the destination gets it. This is also true when the destination stays offline.") }}</span></label>
       </div>
     </details>
   </section>
 
   <div class="form-actions">
-    <button class="btn primary" type="submit" data-busy-label="Saving…">Save</button>
-    <button class="btn" type="submit" name="save_and_test" value="1" data-busy-label="Testing…">Save and test</button>
-    <a class="btn ghost" href="{{ root }}/destinations">Cancel</a>
+    <button class="btn primary" type="submit" data-busy-label="{{ t('Saving…') }}">{{ t("Save") }}</button>
+    <button class="btn" type="submit" name="save_and_test" value="1" data-busy-label="{{ t('Testing…') }}">{{ t("Save and test") }}</button>
+    <a class="btn ghost" href="{{ root }}/destinations">{{ t("Cancel") }}</a>
   </div>
 </form>
 
 {% if destination %}
 {% if form.host_key_fingerprint %}
 <form method="post" action="{{ root }}/destinations/{{ destination.id }}/reset-host-key" id="reset_host_key"
-      data-confirm="Reset the kept SSH host key? Do this only if you know that the key of the server changed.">
+      data-confirm="{{ t('Reset the kept SSH host key? Do this only if you know that the key of the server changed.') }}">
   <input type="hidden" name="_csrf" value="{{ csrf }}">
   <input type="hidden" name="confirmed" value="">
 </form>
@@ -142,27 +142,27 @@
 
 <section aria-labelledby="transfers_heading">
   <div class="section-head">
-    <h2 id="transfers_heading">Last images sent</h2>
+    <h2 id="transfers_heading">{{ t("Last images sent") }}</h2>
     <form method="post" action="{{ root }}/destinations/{{ destination.id }}/retry-failed">
       <input type="hidden" name="_csrf" value="{{ csrf }}">
-      <button class="btn small" type="submit">Send failed images again</button>
+      <button class="btn small" type="submit">{{ t("Send failed images again") }}</button>
     </form>
   </div>
   <div class="table-wrap">
     <table>
-      <caption class="sr-only">The last 20 images for this destination</caption>
-      <thead><tr><th scope="col">Time</th><th scope="col">Camera</th><th scope="col">Status</th><th scope="col">Path</th><th scope="col" class="col-optional">Error</th></tr></thead>
+      <caption class="sr-only">{{ t("The last 20 images for this destination") }}</caption>
+      <thead><tr><th scope="col">{{ t("Time") }}</th><th scope="col">{{ t("Camera") }}</th><th scope="col">{{ t("Status") }}</th><th scope="col">{{ t("Path") }}</th><th scope="col" class="col-optional">{{ t("Error") }}</th></tr></thead>
       <tbody>
       {% for transfer, snapshot, camera in transfers %}
         <tr>
           <td class="nowrap"><time title="{{ transfer.created_at|dt }}">{{ transfer.created_at|dt_short }}</time></td>
           <td>{{ camera.name }}</td>
-          <td class="col-status"><span class="badge {{ 'ok' if transfer.status == 'ok' else ('error' if transfer.status in ['failed','expired'] else '') }}">{{ transfer.status|capitalize }}</span></td>
+          <td class="col-status"><span class="badge {{ 'ok' if transfer.status == 'ok' else ('error' if transfer.status in ['failed','expired'] else '') }}">{{ transfer.status|transfer_status }}</span></td>
           <td><code>{{ transfer.remote_path }}</code></td>
           <td class="error-text col-optional">{{ transfer.error or '' }}</td>
         </tr>
       {% else %}
-        <tr><td colspan="5" class="muted">No images.</td></tr>
+        <tr><td colspan="5" class="muted">{{ t("No images.") }}</td></tr>
       {% endfor %}
       </tbody>
     </table>

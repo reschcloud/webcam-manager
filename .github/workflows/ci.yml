@@ -2,11 +2,16 @@ name: CI
 
 on:
   push:
-    branches: ["**"]
+    branches: [main]
   pull_request:
+  workflow_call:   # release.yml runs the same checks before publishing
+
+permissions:
+  contents: read
 
 jobs:
   test:
+    name: Tests (Python ${{ matrix.python-version }})
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -16,9 +21,10 @@ jobs:
       WCM_DATA_DIR: ./data
       WCM_SECRET_KEY: ci-secret-key-0123456789
       WCM_ADMIN_PASSWORD: admin
-      WCM_TLS_MODE: "off"
+      WCM_TLS: "off"
       WCM_COOKIE_SECURE: "false"
       WCM_SCHEDULER_ENABLED: "false"
+      WCM_UPDATE_CHECK: "false"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -44,9 +50,44 @@ jobs:
           .venv/bin/alembic upgrade head
           .venv/bin/alembic check
 
+  licensing:
+    name: REUSE / licensing
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - name: reuse lint
+        run: |
+          python -m pip install --quiet reuse
+          reuse lint
+
+  shell:
+    name: Shell scripts
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: shellcheck
+        # The shebang decides the dialect: setup.sh and most scripts are POSIX sh.
+        run: shellcheck -S warning $(git ls-files '*.sh')
+
+  secrets:
+    name: Secret scan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0   # scan the whole history, not only the last commit
+      # gitleaks CLI instead of gitleaks-action: the action needs a paid license for
+      # organization repositories. False positives go into .gitleaksignore.
+      - name: gitleaks
+        run: docker run --rm -v "$PWD:/repo" ghcr.io/gitleaks/gitleaks:latest git --redact -v /repo
+
   docker:
+    name: Container image builds
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Build image
-        run: docker build -t webcam-manager:ci .
+        run: docker build --build-arg VERSION=dev -t webcam-manager:ci .

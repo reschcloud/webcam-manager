@@ -1,0 +1,25 @@
+# SPDX-FileCopyrightText: 2026 Michael Resch
+# SPDX-License-Identifier: EUPL-1.2
+
+# Opt-in protocol tests. Start with:
+#   docker compose -f compose.test.yaml up -d
+# Then run:
+#   WCM_TEST_SFTP_PORT=2222 WCM_TEST_SCP_PORT=2223 pytest -m protocol
+services:
+  sftp:
+    image: atmoz/sftp:alpine
+    command: test:testpass:1001:1001:upload
+    ports:
+      - "2222:22"
+
+  sshd:
+    image: lscr.io/linuxserver/openssh-server:latest
+    environment:
+      PUID: "1000"
+      PGID: "1000"
+      USER_NAME: test
+      USER_PASSWORD: testpass
+      PASSWORD_ACCESS: "true"
+      SUDO_ACCESS: "false"
+    ports:
+      - "2223:2222"

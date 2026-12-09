@@ -1,3 +1,6 @@
+/* SPDX-FileCopyrightText: 2026 Michael Resch */
+/* SPDX-License-Identifier: EUPL-1.2 */
+
 /*
  * Webcam Manager – calm, minimal UI.
  *
@@ -28,6 +31,13 @@
   --ok-soft: rgba(52, 199, 89, .16);
   --warn-soft: rgba(255, 138, 0, .16);
   --error-soft: rgba(232, 33, 39, .15);
+
+  /* Names from the shared DESIGN.md (project-template); the app keeps its older names. */
+  --fw: 600;
+  --err: var(--error);
+  --idle: #8e8e93;
+  --radius-ctl: var(--radius-s);
+  --ctl-h: var(--control);
 }
 
 :root,
@@ -42,7 +52,7 @@
   --muted: #9a9ca1;
   --line: rgba(255, 255, 255, .08);
   --control-border: #4a4c52;
-  --accent: #5b87f7;
+  --accent: #4d7cf5;
   --accent-hover: #7aa0fa;
   --accent-strong: #2f5fce;
   --accent-strong-hover: #264fae;
@@ -96,7 +106,9 @@ button, select, input, textarea, summary, label, p, h1, h2, h3, th, td, code {
 h1, h2, h3 { margin: 0; font-weight: 600; }
 p { margin: 0; }
 a { color: var(--accent); text-decoration: none; }
-a:hover { color: var(--accent-hover); }
+@media (hover: hover) {
+  a:hover { color: var(--accent-hover); }
+}
 code {
   font-family: var(--mono);
   background: var(--surface-2);
@@ -147,7 +159,9 @@ main:focus { outline: none; }
   background: var(--bg);
 }
 .brand { color: var(--text); font-weight: 600; white-space: nowrap; }
-.brand:hover { color: var(--text); }
+@media (hover: hover) {
+  .brand:hover { color: var(--text); }
+}
 .topbar nav { display: flex; gap: 2px; justify-content: center; }
 .topbar nav a {
   display: inline-flex;
@@ -159,8 +173,10 @@ main:focus { outline: none; }
   font-weight: 500;
   white-space: nowrap;
 }
-.topbar nav a:hover,
 .topbar nav a.active { color: var(--text); background: var(--surface-2); }
+@media (hover: hover) {
+  .topbar nav a:hover { color: var(--text); background: var(--surface-2); }
+}
 .topbar-right { display: flex; justify-content: flex-end; }
 
 /* ---------------------------------------------------------------- Layout */
@@ -184,9 +200,23 @@ main:focus { outline: none; }
   color: var(--muted);
 }
 .footer a { color: var(--muted); display: inline-flex; align-items: center; gap: 6px; }
-.footer a:hover { color: var(--text); }
-.footer .footer-update { color: var(--accent); font-weight: 600; }
-.footer .footer-update:hover { color: var(--accent); text-decoration: underline; }
+@media (hover: hover) {
+  .footer a:hover { color: var(--text); }
+}
+.footer-version { position: relative; }
+.update-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-left: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+.footer .footer-update { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; color: var(--text); }
+.footer .footer-update > a { color: var(--accent); font-weight: var(--fw); }
+.footer-update code { font-family: var(--mono); background: var(--surface-2); padding: 2px 6px; border-radius: 6px; }
+.footer-update .icon-btn { width: 32px; height: 32px; }
+.inline-form { display: inline; margin: 0; }
 .footer-links { display: inline-flex; gap: 16px; margin-left: auto; }
 .page-head {
   display: flex;
@@ -206,7 +236,9 @@ section { margin: 24px 0; }
   margin-bottom: 12px;
 }
 .section-link { color: var(--muted); }
-.section-link:hover { color: var(--text); }
+@media (hover: hover) {
+  .section-link:hover { color: var(--text); }
+}
 
 /* One level of surface only. */
 .card,
@@ -260,13 +292,21 @@ button:disabled { opacity: .4; cursor: default; }
   white-space: nowrap;
   box-shadow: inset 0 0 0 1px var(--control-border);
 }
-.btn:hover { background: var(--surface-2); color: var(--text); }
+@media (hover: hover) {
+  .btn:hover { background: var(--surface-2); color: var(--text); }
+}
 .btn.primary { background: var(--accent-strong); color: var(--on-accent); box-shadow: none; }
-.btn.primary:hover { background: var(--accent-strong-hover); color: var(--on-accent); }
+@media (hover: hover) {
+  .btn.primary:hover { background: var(--accent-strong-hover); color: var(--on-accent); }
+}
 .btn.ghost { box-shadow: none; color: var(--muted); }
-.btn.ghost:hover { color: var(--text); }
+@media (hover: hover) {
+  .btn.ghost:hover { color: var(--text); }
+}
 .btn.danger { box-shadow: none; color: var(--error-text); }
-.btn.danger:hover { background: var(--error-soft); }
+@media (hover: hover) {
+  .btn.danger:hover { background: var(--error-soft); }
+}
 .btn.danger.primary { background: var(--danger-strong); color: #fff; }
 /* One button height everywhere; "small" only narrows the padding. */
 .btn.small { padding: 0 12px; }
@@ -287,7 +327,11 @@ textarea {
   box-shadow: inset 0 0 0 1px var(--control-border);
   transition: box-shadow var(--dur) var(--ease);
 }
-input:hover, select:hover, textarea:hover { box-shadow: inset 0 0 0 1px var(--muted); }
+@media (hover: hover) {
+  input:hover,
+  select:hover,
+  textarea:hover { box-shadow: inset 0 0 0 1px var(--muted); }
+}
 textarea { min-height: 84px; padding: 10px 12px; resize: vertical; }
 select { padding-right: 30px; cursor: pointer; }
 ::placeholder { color: var(--muted); opacity: .6; }
@@ -389,8 +433,10 @@ details.advanced > summary::after {
   transform: rotate(-45deg);
   transition: transform var(--dur) var(--ease);
 }
-details.advanced > summary:hover,
 details.advanced[open] > summary { color: var(--text); }
+@media (hover: hover) {
+  details.advanced > summary:hover { color: var(--text); }
+}
 details.advanced[open] > summary { margin-bottom: 8px; }
 details.advanced[open] > summary::after { transform: rotate(45deg); }
 details.advanced > :not(summary) + :not(summary) { margin-top: 12px; }
@@ -441,7 +487,9 @@ details.advanced[open] { padding-bottom: 4px; }
   border-radius: 9px;
   color: var(--muted);
 }
-.segmented button:hover { color: var(--text); }
+@media (hover: hover) {
+  .segmented button:hover { color: var(--text); }
+}
 .segmented button[aria-pressed="true"] {
   background: var(--surface);
   color: var(--text);
@@ -517,11 +565,15 @@ tbody tr:last-child td { border-bottom: 0; }
 /* List tables: the whole row links to the item; secondary actions in one ⋯ menu. */
 .table-wrap.list { overflow: visible; }
 .list tbody tr { position: relative; transition: background var(--dur) var(--ease); }
-.list tbody tr:hover { background: var(--surface-2); }
+@media (hover: hover) {
+  .list tbody tr:hover { background: var(--surface-2); }
+}
 .list tbody tr:last-child td:first-child { border-bottom-left-radius: var(--radius); }
 .list tbody tr:last-child td:last-child { border-bottom-right-radius: var(--radius); }
 .row-link { color: var(--text); font-weight: 600; }
-.row-link:hover { color: var(--text); }
+@media (hover: hover) {
+  .row-link:hover { color: var(--text); }
+}
 .row-link::after { content: ""; position: absolute; inset: 0; }
 .row-link:focus-visible { outline: none; }
 .list tbody tr:has(.row-link:focus-visible) { outline: 2px solid var(--accent); outline-offset: -2px; }
@@ -556,8 +608,10 @@ tbody tr:last-child td { border-bottom: 0; }
   color: var(--muted);
   cursor: pointer;
 }
-.icon-btn:hover,
 .row-menu[open] > .icon-btn { background: var(--surface-3); color: var(--text); }
+@media (hover: hover) {
+  .icon-btn:hover { background: var(--surface-3); color: var(--text); }
+}
 .row-menu-panel {
   position: absolute;
   right: 0;
@@ -587,10 +641,14 @@ tbody tr:last-child td { border-bottom: 0; }
   border-radius: var(--radius-s);
   color: var(--text);
 }
-.row-menu-panel button:hover,
-.row-menu-panel a:hover { background: var(--surface-2); color: var(--text); }
+@media (hover: hover) {
+  .row-menu-panel button:hover,
+  .row-menu-panel a:hover { background: var(--surface-2); color: var(--text); }
+}
 .row-menu-panel button.danger { color: var(--error-text); }
-.row-menu-panel button.danger:hover { background: var(--error-soft); }
+@media (hover: hover) {
+  .row-menu-panel button.danger:hover { background: var(--error-soft); }
+}
 
 .filters { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
 .filters select { width: auto; min-width: 160px; }
@@ -628,7 +686,9 @@ tbody tr:last-child td { border-bottom: 0; }
   border-radius: var(--radius-s);
   color: var(--text);
 }
-.issues a:hover { background: var(--surface-2); }
+@media (hover: hover) {
+  .issues a:hover { background: var(--surface-2); }
+}
 .issues .badge { justify-self: start; }
 .issues .name { font-weight: 600; white-space: nowrap; }
 .issues .detail { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -645,7 +705,9 @@ tbody tr:last-child td { border-bottom: 0; }
   box-shadow: var(--panel-shadow);
   transition: background var(--dur) var(--ease);
 }
-a.cam:hover { background: var(--surface-2); color: var(--text); }
+@media (hover: hover) {
+  a.cam:hover { background: var(--surface-2); color: var(--text); }
+}
 .cam-img {
   display: block;
   width: 100%;
@@ -681,8 +743,10 @@ a.cam:hover { background: var(--surface-2); color: var(--text); }
   opacity: .85;
   transition: opacity var(--dur) var(--ease), background var(--dur) var(--ease);
 }
-.cam-zoom:hover,
 .cam-zoom:focus-visible { opacity: 1; background: rgba(0, 0, 0, .75); }
+@media (hover: hover) {
+  .cam-zoom:hover { opacity: 1; background: rgba(0, 0, 0, .75); }
+}
 .cam-zoom:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 .lightbox {
@@ -733,7 +797,9 @@ a.cam:hover { background: var(--surface-2); color: var(--text); }
   background: rgba(255, 255, 255, .1);
   cursor: pointer;
 }
-.lightbox-btn:hover { background: rgba(255, 255, 255, .2); }
+@media (hover: hover) {
+  .lightbox-btn:hover { background: rgba(255, 255, 255, .2); }
+}
 .lightbox-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .lightbox-btn[hidden] { display: none; }
 .lightbox-count { text-align: center; }
@@ -803,8 +869,10 @@ a.cam:hover { background: var(--surface-2); color: var(--text); }
   color: var(--muted);
   box-shadow: inset 0 0 0 1px var(--line);
 }
-.chip:hover,
 .chip[aria-pressed="true"] { background: var(--surface-2); color: var(--text); }
+@media (hover: hover) {
+  .chip:hover { background: var(--surface-2); color: var(--text); }
+}
 
 .preset-conflict {
   display: flex;
@@ -939,6 +1007,14 @@ a.cam:hover { background: var(--surface-2); color: var(--text); }
   .remote-preview dt { color: var(--text); font-weight: 600; }
   .filters select { flex: 1; min-width: 0; }
 }
+
+/* Touch feedback: hover styles apply only where a pointer can hover (DESIGN.md). */
+button:active,
+.btn:active,
+.icon-btn:active,
+.segmented button:active,
+a.cam:active,
+.chip:active { filter: brightness(.88); }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition-duration: .01ms !important; animation-duration: .01ms !important; }

@@ -1,48 +1,57 @@
+# Release on tag vX.Y.Z: checks → multi-arch image on GHCR → GitHub release.
+# The GitHub release comes last: setup.sh and the update check trust releases/latest,
+# so a release must never point to an image that does not exist yet.
 name: Release
 
 on:
   push:
-    tags:
-      - "v*"
+    tags: ["v[0-9]+.[0-9]+.[0-9]+"]
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-  release:
-    name: GitHub release
+  checks:
+    uses: ./.github/workflows/ci.yml
+
+  verify:
+    name: Version and release notes
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      minor: ${{ steps.v.outputs.minor }}
+      major: ${{ steps.v.outputs.major }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Determine version
-        id: version
-        run: echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
-
-      - name: Verify release notes
-        run: test -f "docs/release-notes/${{ steps.version.outputs.version }}.md"
-
-      - name: Create GitHub release
-        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
-        with:
-          name: "Webcam Manager ${{ steps.version.outputs.version }}"
-          body_path: docs/release-notes/${{ steps.version.outputs.version }}.md
-          draft: false
-          prerelease: false
+      - id: v
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "minor=${version%.*}" >> "$GITHUB_OUTPUT"
+          echo "major=${version%%.*}" >> "$GITHUB_OUTPUT"
+      - name: Release notes exist and have upgrade notes
+        run: |
+          notes="docs/release-notes/${GITHUB_REF_NAME}.md"
+          test -f "$notes" || { echo "::error::$notes is missing"; exit 1; }
+          grep -Eq '^## (Upgrade notes|Beim Update beachten)' "$notes" \
+            || { echo "::error::$notes has no '## Upgrade notes'"; exit 1; }
+      - name: Tag matches the version in the code
+        run: |
+          code_version="$(sed -n 's/^__version__ = "\(.*\)"$/\1/p' app/__init__.py)"
+          test "$code_version" = "${{ steps.v.outputs.version }}" \
+            || { echo "::error::tag ${GITHUB_REF_NAME} but code says $code_version"; exit 1; }
+      - name: setup.sh, compose.yaml and .env.example are present
+        run: test -f setup.sh && test -f compose.yaml && test -f .env.example
 
   image:
     name: Container image
+    needs: [checks, verify]
     runs-on: ubuntu-latest
     permissions:
       contents: read
       packages: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Determine version
-        id: version
-        run: echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
-
       - name: Set up QEMU
         uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3
       - name: Set up Buildx
@@ -53,16 +62,37 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-
       - name: Build and push
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           push: true
           platforms: linux/amd64,linux/arm64
+          build-args: VERSION=${{ needs.verify.outputs.version }}
           tags: |
-            ghcr.io/${{ github.repository }}:${{ steps.version.outputs.version }}
-            ghcr.io/${{ github.repository }}:${{ github.ref_name }}
+            ghcr.io/${{ github.repository }}:${{ needs.verify.outputs.version }}
+            ghcr.io/${{ github.repository }}:${{ needs.verify.outputs.minor }}
+            ghcr.io/${{ github.repository }}:${{ needs.verify.outputs.major }}
             ghcr.io/${{ github.repository }}:latest
+          labels: |
+            org.opencontainers.image.version=${{ needs.verify.outputs.version }}
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.licenses=EUPL-1.2
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+  release:
+    name: GitHub release
+    needs: [verify, image]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Create GitHub release
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
+        with:
+          name: "Webcam Manager ${{ needs.verify.outputs.version }}"
+          body_path: docs/release-notes/${{ github.ref_name }}.md
+          draft: false
+          prerelease: false

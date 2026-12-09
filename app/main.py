@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Michael Resch
+# SPDX-License-Identifier: EUPL-1.2
+
 from __future__ import annotations
 
 import logging
@@ -17,10 +20,11 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.sessions import SessionMiddleware
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from . import __version__, appsettings, tlscheck
+from . import __version__, appsettings, i18n, tlscheck, updatecheck
 from .config import get_settings
 from .crypto import session_secret
 from .db import SessionLocal, get_db, run_migrations
+from .i18n import N_, t
 from .logging_utils import configure_logging
 from .notify import stop_dispatch
 from .scheduler import scheduler, start_scheduler, stop_scheduler
@@ -131,12 +135,12 @@ def is_fetch(request: Request) -> bool:
 
 
 ERROR_TEXT = {
-    400: ("Bad request", "The server cannot process the request."),
-    403: ("Not permitted", "You cannot do this action."),
-    404: ("Not found", "The page or the item does not exist."),
-    405: ("Not permitted", "This address does not accept this type of request."),
-    413: ("Too large", "The data that you sent is too large."),
-    500: ("Something went wrong", "An unexpected error occurred. Details are in the log."),
+    400: (N_("Bad request"), N_("The server cannot process the request.")),
+    403: (N_("Not permitted"), N_("You cannot do this action.")),
+    404: (N_("Not found"), N_("The page or the item does not exist.")),
+    405: (N_("Not permitted"), N_("This address does not accept this type of request.")),
+    413: (N_("Too large"), N_("The data that you sent is too large.")),
+    500: (N_("Something went wrong"), N_("An unexpected error occurred. Details are in the log.")),
 }
 
 
@@ -156,6 +160,7 @@ async def lifespan(app: FastAPI):
     run_migrations(settings)
     with SessionLocal() as db:
         appsettings.seed_defaults(db)
+        updatecheck.load_preferences(db)
     await transfer_worker.start_transfer_workers(settings)
     await start_scheduler(settings)
     log.info("webcam-manager %s started", __version__)
@@ -227,6 +232,15 @@ def create_app() -> FastAPI:
     )
 
     @app.middleware("http")
+    async def language_auth_and_headers(request: Request, call_next):
+        token = i18n.activate(
+            i18n.negotiate(request.cookies.get(i18n.COOKIE), request.headers.get("accept-language"))
+        )
+        try:
+            return await auth_and_headers(request, call_next)
+        finally:
+            i18n.deactivate(token)
+
     async def auth_and_headers(request: Request, call_next):
         root = request.scope.get("root_path", "") or ""
         path = request.url.path
@@ -251,7 +265,7 @@ def create_app() -> FastAPI:
         if not is_public and not session_user:
             if is_fetch(request):
                 return JSONResponse(
-                    {"error": "Your session is expired. Load the page again and sign in."},
+                    {"error": i18n.t("Your session is expired. Load the page again and sign in.")},
                     status_code=401,
                 )
             target = f"{root}/login" if root else "/login"
@@ -293,7 +307,7 @@ def create_app() -> FastAPI:
         detail = str(exc.detail) if exc.detail else None
         csrf_failed = exc.status_code == 403 and detail == "CSRF validation failed"
         if csrf_failed:
-            detail = (
+            detail = t(
                 "The form was not current. This occurs, for example, after you sign in "
                 "again in a different tab. Type your changes again and save."
             )
@@ -308,12 +322,12 @@ def create_app() -> FastAPI:
             if back:
                 flash(request, detail or "", "error")
                 return redirect_to(request, back)
-        title, message = ERROR_TEXT.get(exc.status_code, ("Error", "The request failed."))
+        title, message = ERROR_TEXT.get(exc.status_code, (N_("Error"), N_("The request failed.")))
         return render(
             request,
             "error.html",
-            title=title,
-            message=detail or message,
+            title=t(title),
+            message=detail or t(message),
             back=_same_origin_referer(request),
             status_code=exc.status_code,
         )
@@ -325,7 +339,7 @@ def create_app() -> FastAPI:
             return JSONResponse({"error": "internal error"}, status_code=500)
         title, message = ERROR_TEXT[500]
         return render(
-            request, "error.html", title=title, message=message, back=None, status_code=500
+            request, "error.html", title=t(title), message=t(message), back=None, status_code=500
         )
 
     app.mount("/static", StaticFiles(directory=str(BASE_DIR / "static")), name="static")
@@ -371,12 +385,12 @@ def run() -> None:
         ):
             raise SystemExit(
                 "TLS is enabled but the certificate/key files are missing. "
-                "Run scripts/gen-certs.sh or set WCM_TLS_MODE=off behind a proxy."
+                "Run scripts/gen-certs.sh or set WCM_TLS=off behind a proxy."
             )
     uvicorn.run(
         app,
         host=settings.host,
-        port=settings.port,
+        port=settings.listen_port,
         ssl_certfile=str(ssl_certfile) if settings.tls_mode != "off" else None,
         ssl_keyfile=str(ssl_keyfile) if settings.tls_mode != "off" else None,
         root_path=settings.root_path,

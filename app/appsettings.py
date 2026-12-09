@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Michael Resch
+# SPDX-License-Identifier: EUPL-1.2
+
 from __future__ import annotations
 
 from sqlalchemy import select
@@ -30,6 +33,8 @@ DEFAULTS: dict[str, str] = {
     "event_retention_days": "90",
     "stats_retention_days": "400",
     "cache_quota_mb": "0",
+    "update_check": "true",
+    "update_dismissed": "",
 }
 
 

@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Michael Resch
+# SPDX-License-Identifier: EUPL-1.2
+
 from __future__ import annotations
 
 import os
@@ -12,7 +15,7 @@ os.environ["WCM_ADMIN_PASSWORD_HASH"] = ""
 os.environ["WCM_COOKIE_SECURE"] = "false"
 os.environ["WCM_SCHEDULER_ENABLED"] = "false"
 os.environ["WCM_UPDATE_CHECK"] = "false"
-os.environ["WCM_TLS_MODE"] = "off"
+os.environ["WCM_TLS"] = "off"
 os.environ["WCM_TZ"] = "UTC"
 os.environ["WCM_LOG_LEVEL"] = "WARNING"
 os.environ["WCM_ALLOW_INSECURE_DEFAULTS"] = "true"

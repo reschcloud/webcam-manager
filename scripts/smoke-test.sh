@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# SPDX-FileCopyrightText: 2026 Michael Resch
+# SPDX-License-Identifier: EUPL-1.2
+#
 # Start the configured container image and verify the health and login endpoints.
 set -euo pipefail
 
@@ -18,7 +21,7 @@ Options:
   -h, --help       Show this help and exit
 
 Environment:
-  WCM_PUBLISH_PORT Port to probe (default: 8443)
+  WCM_PORT         Published port to probe (default: from .env, else 8443)
 EOF
 }
 
@@ -38,30 +41,29 @@ command -v docker >/dev/null 2>&1 || { echo "error: docker is required" >&2; exi
 docker compose version >/dev/null 2>&1 || { echo "error: docker compose v2 is required" >&2; exit 1; }
 command -v curl >/dev/null 2>&1 || { echo "error: curl is required" >&2; exit 1; }
 
-if [ "$BUILD" -eq 0 ] && [ "$(grep -m1 '^WCM_BUILD=' .env 2>/dev/null | cut -d= -f2-)" = "1" ]; then
-    BUILD=1
+if [ "$BUILD" -eq 1 ]; then
+    docker compose -f compose.yaml -f compose.dev.yaml up -d --build
+else
+    docker compose up -d
 fi
 
-if [ "$BUILD" -eq 1 ] && [ -f docker-compose.build.yml ]; then
-    docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
-elif [ "$BUILD" -eq 1 ]; then
-    docker build -t webcam-manager:local .
-    docker compose up -d --no-build
-else
-    docker compose up -d --no-build
-fi
+env_value() { sed -n "s/^$1=//p" .env 2>/dev/null | tail -n 1; }
 
 status="unknown"
 for _ in $(seq 1 60); do
-    status="$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' webcam-manager 2>/dev/null || true)"
+    id="$(docker compose ps -q app 2>/dev/null | head -n 1)"
+    status="$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$id" 2>/dev/null || true)"
     [ "$status" = "healthy" ] && break
     sleep 2
 done
 [ "$status" = "healthy" ] || { echo "container is not healthy: $status" >&2; exit 1; }
 
-port="${WCM_PUBLISH_PORT:-8443}"
+port="${WCM_PORT:-$(env_value WCM_PORT)}"
+port="${port:-8443}"
 scheme="https"
-if grep -q '^WCM_TLS_MODE=off' .env 2>/dev/null; then
+tls="$(env_value WCM_TLS)"
+[ -n "$tls" ] || tls="$(env_value WCM_TLS_MODE)"
+if [ "$tls" = "off" ]; then
     scheme="http"
 fi
 

@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Michael Resch
+# SPDX-License-Identifier: EUPL-1.2
+
 from __future__ import annotations
 
 import ipaddress
@@ -5,7 +8,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
-from pydantic import field_validator, model_validator
+from pydantic import AliasChoices, Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -21,8 +24,13 @@ class Settings(BaseSettings):
     admin_password_hash: str | None = None
 
     host: str = "0.0.0.0"
-    port: int = 8443
-    tls_mode: Literal["self-signed", "custom", "off"] = "self-signed"
+    # The port inside the container is fixed (project standard): compose publishes
+    # WCM_PORT on the host to it. WCM_LISTEN_PORT exists for runs outside a container.
+    listen_port: int = 8000
+    # WCM_TLS; WCM_TLS_MODE is the name used up to 0.6 and still accepted.
+    tls_mode: Literal["self-signed", "custom", "off"] = Field(
+        default="self-signed", validation_alias=AliasChoices("WCM_TLS", "WCM_TLS_MODE")
+    )
     ssl_certfile: Path | None = None
     ssl_keyfile: Path | None = None
     known_hosts: Path | None = None
@@ -74,7 +82,7 @@ class Settings(BaseSettings):
     @model_validator(mode="after")
     def _custom_tls_has_paths(self) -> Settings:
         if self.tls_mode == "custom" and (not self.ssl_certfile or not self.ssl_keyfile):
-            raise ValueError("WCM_TLS_MODE=custom requires WCM_SSL_CERTFILE and WCM_SSL_KEYFILE")
+            raise ValueError("WCM_TLS=custom requires WCM_SSL_CERTFILE and WCM_SSL_KEYFILE")
         return self
 
     @property

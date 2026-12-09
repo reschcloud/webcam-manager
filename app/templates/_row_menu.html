@@ -1,7 +1,7 @@
 {# Overflow menu for a list row. Caller sets `label` and fills the panel via `caller()`. #}
 {% macro row_menu(label) %}
 <details class="row-menu">
-  <summary class="icon-btn" aria-label="More actions for {{ label }}">
+  <summary class="icon-btn" aria-label="{{ t('More actions for {name}', name=label) }}">
     {{ mdi('dots-horizontal') }}
   </summary>
   <div class="row-menu-panel">{{ caller() }}</div>

@@ -1,0 +1,28 @@
+# Webcam Manager X.Y.Z
+
+{{ONE_SENTENCE_SUMMARY_FROM_THE_USERS_POINT_OF_VIEW}}
+
+## New
+
+- {{WHAT_USERS_CAN_DO_NOW}}
+
+## Changed
+
+- {{WHAT_BEHAVES_DIFFERENTLY}}
+
+## Fixed
+
+- {{WHAT_WAS_BROKEN}}
+
+## Upgrade notes
+
+None.
+
+<!--
+Mandatory section; setup.sh shows it before an update. Write "None." or list what operators
+must know or do, for example:
+- New setting `APP_FOO` in `.env.example`; setup.sh adds it with the default.
+- `compose.yaml` changed: setup.sh replaces it; port the change into
+  `compose.override.yaml` if you had edited the old file.
+- The first start migrates the database and takes a few minutes.
+-->

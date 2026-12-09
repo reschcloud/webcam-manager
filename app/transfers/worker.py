@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Michael Resch
+# SPDX-License-Identifier: EUPL-1.2
+
 from __future__ import annotations
 
 import asyncio
@@ -12,6 +15,8 @@ from sqlalchemy import func, select
 from .. import storage
 from ..config import Settings, get_settings
 from ..db import SessionLocal
+from ..eventtext import event_text
+from ..i18n import N_
 from ..imaging import make_placeholder
 from ..models import Camera, Destination, Event, Snapshot, Transfer
 from ..stats import add_destination_stat
@@ -386,9 +391,14 @@ def _claim(
             event = Event(
                 destination_id=destination.id,
                 kind="uploads_expired",
-                message=(
-                    f"Destination '{destination.name}' did not send {expired} image(s). "
-                    f"They were older than {destination.max_age_hours} h"
+                **event_text(
+                    N_(
+                        "Destination '{destination}' did not send {count} image(s). "
+                        "They were older than {hours} h"
+                    ),
+                    destination=destination.name,
+                    count=expired,
+                    hours=destination.max_age_hours,
                 ),
             )
             db.add(event)
@@ -464,9 +474,14 @@ def _record_open_failure(items: list[WorkItem], destination_id: int, error: str)
             event = Event(
                 destination_id=destination.id,
                 kind="fallback_failed",
-                message=(
-                    f"Destination '{destination.name}' did not send {failed_fallbacks} "
-                    f"placeholder image(s) because of a connection error: {error}"
+                **event_text(
+                    N_(
+                        "Destination '{destination}' did not send {count} placeholder image(s) "
+                        "because of a connection error: {error}"
+                    ),
+                    destination=destination.name,
+                    count=failed_fallbacks,
+                    error=error,
                 ),
             )
             db.add(event)
@@ -476,9 +491,14 @@ def _record_open_failure(items: list[WorkItem], destination_id: int, error: str)
             event = Event(
                 destination_id=destination.id,
                 kind="uploads_expired",
-                message=(
-                    f"Destination '{destination.name}' did not send {expired - failed_fallbacks} "
-                    f"image(s). It had no connection for {destination.max_age_hours} h"
+                **event_text(
+                    N_(
+                        "Destination '{destination}' did not send {count} image(s). "
+                        "It had no connection for {hours} h"
+                    ),
+                    destination=destination.name,
+                    count=expired - failed_fallbacks,
+                    hours=destination.max_age_hours,
                 ),
             )
             db.add(event)
@@ -562,7 +582,10 @@ def _record_results(
                 event = Event(
                     destination_id=destination.id,
                     kind="destination_recovery",
-                    message=f"Destination '{destination.name}' is available again",
+                    **event_text(
+                        N_("Destination '{destination}' is available again"),
+                        destination=destination.name,
+                    ),
                 )
                 db.add(event)
                 db.flush()
@@ -579,9 +602,10 @@ def _record_results(
             event = Event(
                 destination_id=destination.id,
                 kind="fallback_failed",
-                message=(
-                    f"Destination '{destination.name}' did not send {failed_fallbacks} "
-                    "placeholder image(s)"
+                **event_text(
+                    N_("Destination '{destination}' did not send {count} placeholder image(s)"),
+                    destination=destination.name,
+                    count=failed_fallbacks,
                 ),
             )
             db.add(event)
@@ -591,9 +615,15 @@ def _record_results(
             event = Event(
                 destination_id=destination.id,
                 kind="uploads_expired",
-                message=(
-                    f"Destination '{destination.name}' did not send {given_up} image(s) after "
-                    f"{destination.max_attempts} attempts: {last_error or 'sending failed'}"
+                **event_text(
+                    N_(
+                        "Destination '{destination}' did not send {count} image(s) after "
+                        "{attempts} attempts: {error}"
+                    ),
+                    destination=destination.name,
+                    count=given_up,
+                    attempts=destination.max_attempts,
+                    error=last_error or "sending failed",
                 ),
             )
             db.add(event)
@@ -623,9 +653,14 @@ def _destination_failure(db, destination: Destination, now, error: str) -> int |
         event = Event(
             destination_id=destination.id,
             kind="destination_offline",
-            message=(
-                f"Destination '{destination.name}' is offline after "
-                f"{destination.consecutive_failures} failed attempt(s): {error}"
+            **event_text(
+                N_(
+                    "Destination '{destination}' is offline after {count} failed attempt(s): "
+                    "{error}"
+                ),
+                destination=destination.name,
+                count=destination.consecutive_failures,
+                error=error,
             ),
         )
         db.add(event)

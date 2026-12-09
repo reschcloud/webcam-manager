@@ -1,8 +1,30 @@
+// SPDX-FileCopyrightText: 2026 Michael Resch
+// SPDX-License-Identifier: EUPL-1.2
+
 (function () {
   "use strict";
 
+  // Texts in the page language: base.html puts them into #i18n-data (see app/i18n.py).
+  var I18N = (function () {
+    var node = document.getElementById("i18n-data");
+    try {
+      return node ? JSON.parse(node.textContent) : {};
+    } catch (e) {
+      return {};
+    }
+  })();
+  function t(message, params) {
+    var text = Object.prototype.hasOwnProperty.call(I18N, message) ? I18N[message] : message;
+    if (params) {
+      Object.keys(params).forEach(function (key) {
+        text = text.split("{" + key + "}").join(String(params[key]));
+      });
+    }
+    return text;
+  }
+
   var THEME_KEY = "webcam-manager.theme";
-  var THEMES = ["system", "light", "dark"];
+  var THEMES = ["auto", "light", "dark"];
   var memoryTheme = null;
   var lightQuery = window.matchMedia
     ? window.matchMedia("(prefers-color-scheme: light)")
@@ -16,15 +38,17 @@
     } catch (e) {
       /* storage blocked */
     }
-    return THEMES.indexOf(value) >= 0 ? value : "system";
+    return THEMES.indexOf(value) >= 0 ? value : "auto"; // also the old value "system"
   }
 
   function applyTheme() {
     var pref = themePreference();
     var resolved =
-      pref === "system" ? (lightQuery && lightQuery.matches ? "light" : "dark") : pref;
+      pref === "auto" ? (lightQuery && lightQuery.matches ? "light" : "dark") : pref;
     document.documentElement.dataset.theme = resolved;
     document.documentElement.style.colorScheme = resolved;
+    var meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.setAttribute("content", resolved === "light" ? "#eceef1" : "#111214");
 
     document
       .querySelectorAll("#themeSeg [data-theme-pref]")
@@ -37,7 +61,7 @@
   }
 
   function setTheme(pref) {
-    memoryTheme = THEMES.indexOf(pref) >= 0 ? pref : "system";
+    memoryTheme = THEMES.indexOf(pref) >= 0 ? pref : "auto";
     try {
       window.localStorage.setItem(THEME_KEY, memoryTheme);
     } catch (e) {
@@ -57,7 +81,7 @@
       });
     if (lightQuery) {
       lightQuery.addEventListener("change", function () {
-        if (themePreference() === "system") applyTheme();
+        if (themePreference() === "auto") applyTheme();
       });
     }
   }
@@ -78,7 +102,7 @@
         token.hidden = !(value === "bearer" || value === "header" || value === "query");
       if (paramWrap) paramWrap.hidden = value === "bearer" || value === "none";
       if (paramLabel) {
-        paramLabel.textContent = value === "header" ? "Header name" : "Query parameter";
+        paramLabel.textContent = value === "header" ? t("Header name") : t("Query parameter");
       }
       if (paramInput) {
         paramInput.placeholder = value === "header" ? "X-Api-Key" : "token";
@@ -217,7 +241,7 @@
     var url = variantUrlFromForm(slot);
     summary.innerHTML = "";
     if (!url) {
-      summary.textContent = "Enter IP / domain above.";
+      summary.textContent = t("Enter IP / domain above.");
       return;
     }
     var code = document.createElement("code");
@@ -279,10 +303,10 @@
       var url = variantUrlFromForm(slot);
       if (!url) {
         status.dataset.state = "error";
-        status.textContent = "Enter the camera address and a path for this set first.";
+        status.textContent = t("Enter the camera address and a path for this set first.");
         return;
       }
-      status.textContent = "Fetching snapshot…";
+      status.textContent = t("Fetching snapshot…");
       button.disabled = true;
       result.setAttribute("aria-busy", "true");
 
@@ -308,11 +332,11 @@
       })
         .then(function (response) {
           if (response.redirected || response.status === 401) {
-            throw new Error("Your session has expired. Reload the page and sign in again.");
+            throw new Error(t("Your session has expired. Reload the page and sign in again."));
           }
           if (!response.ok) {
             if (response.status === 403) {
-              throw new Error("The page is out of date. Reload it and try again.");
+              throw new Error(t("The page is out of date. Reload it and try again."));
             }
             return response
               .json()
@@ -325,7 +349,7 @@
           }
           var type = response.headers.get("Content-Type") || "";
           if (type.indexOf("image/") !== 0) {
-            throw new Error("The server did not return an image. Reload the page and try again.");
+            throw new Error(t("The server did not return an image. Reload the page and try again."));
           }
           return response.blob().then(function (blob) {
             objectUrl = URL.createObjectURL(blob);
@@ -336,7 +360,7 @@
             var httpStatus = response.headers.get("X-WCM-Status");
             var bytes = parseInt(response.headers.get("X-WCM-Bytes") || "0", 10);
             status.textContent =
-              "Test successful" +
+              t("Test successful") +
               (httpStatus ? " · HTTP " + httpStatus : "") +
               (ms ? " · " + ms + " ms" : "");
             if (meta) {
@@ -350,8 +374,8 @@
           status.dataset.state = "error";
           status.textContent =
             error && error.name === "AbortError"
-              ? "Test timed out."
-              : (error && error.message) || "Snapshot test failed.";
+              ? t("Test timed out.")
+              : (error && error.message) || t("Snapshot test failed.");
         })
         .finally(function () {
           window.clearTimeout(timer);
@@ -404,12 +428,15 @@
 
     function renderSummary() {
       if (!summary) return;
-      var label = nameInput && nameInput.value.trim() ? nameInput.value.trim() : "Set " + slot;
-      var text = label + " captures every " + formatMinutes(interval.value);
+      var label = nameInput && nameInput.value.trim() ? nameInput.value.trim() : t("Set {n}", { n: slot });
+      var text = t("{name} captures every {interval}", {
+        name: label,
+        interval: formatMinutes(interval.value),
+      });
       var jitterValue = jitter ? parseInt(jitter.value, 10) || 0 : 0;
-      if (jitterValue) text += ", random spread 0–" + jitterValue + " s";
+      if (jitterValue) text += t(", random spread 0–{seconds} s", { seconds: jitterValue });
       if (windowToggle && windowToggle.checked && from && until && from.value && until.value) {
-        text += ", only between " + from.value + " and " + until.value;
+        text += t(", only between {from} and {until}", { from: from.value, until: until.value });
       }
       summary.textContent = text + ".";
     }
@@ -465,17 +492,17 @@
 
     var notes = {
       axis:
-        "Axis VAPIX: resolution and compression are per request. Higher compression means smaller/lower quality.",
+        t("Axis VAPIX: resolution and compression are per request. Higher compression means smaller/lower quality."),
       hikvision:
-        "Hikvision ISAPI: optional resolution, which many devices ignore. JPEG quality is configured on the device.",
+        t("Hikvision ISAPI: optional resolution, which many devices ignore. JPEG quality is configured on the device."),
       reolink:
-        "Reolink Snap: channel is 0-based. Resolution and quality follow the main stream.",
+        t("Reolink Snap: channel is 0-based. Resolution and quality follow the main stream."),
       dahua:
-        "Dahua snapshot follows the configured snapshot format; no per-request size or quality.",
+        t("Dahua snapshot follows the configured snapshot format; no per-request size or quality."),
       amcrest:
-        "Amcrest uses the Dahua CGI family: snapshot size/quality are device settings.",
+        t("Amcrest uses the Dahua CGI family: snapshot size/quality are device settings."),
       uniview:
-        "Uniview LAPI: stream 0 = main, 1 = sub. Size/quality are device settings.",
+        t("Uniview LAPI: stream 0 = main, 1 = sub. Size/quality are device settings."),
     };
     var selected = "";
     var lastGenerated = null;
@@ -496,7 +523,7 @@
     function updateNote() {
       note.textContent = selected
         ? notes[selected]
-        : "Choose a brand to fill this set's path and parameters.";
+        : t("Choose a brand to fill this set's path and parameters.");
     }
 
     function compressionValue() {
@@ -623,7 +650,7 @@
       if (!selected) return;
       if (normalizedPath(path.value) !== lastGenerated) {
         note.textContent =
-          "Preset customized — changing resolution or compression no longer updates the path.";
+          t("Preset customized — changing resolution or compression no longer updates the path.");
         return;
       }
       applyPath(buildPath(selected), selected);
@@ -684,7 +711,7 @@
           container.innerHTML = "";
           var message = document.createElement("span");
           message.className = "error-text";
-          message.textContent = "Preview unavailable: " + data.error;
+          message.textContent = t("Preview unavailable: {error}", { error: data.error });
           container.appendChild(message);
         });
         return;
@@ -733,7 +760,7 @@
       })
         .then(function (response) {
           if (response.redirected || response.status === 401) {
-            throw new Error("session expired, reload the page and sign in again");
+            throw new Error(t("Your session has expired. Reload the page and sign in again."));
           }
           return response.json().then(function (payload) {
             if (!response.ok) {
@@ -750,7 +777,9 @@
             var message = document.createElement("span");
             message.className = "error-text";
             message.textContent =
-              "Preview unavailable: " + (error.message || "could not render remote paths");
+              t("Preview unavailable: {error}", {
+                error: error.message || t("could not render remote paths"),
+              });
             container.appendChild(message);
           });
         })
@@ -779,13 +808,13 @@
     // After a failed save, the form contains data that is not saved.
     if (form.dataset.dirty === "1") {
       dirty = true;
-      if (state) state.textContent = "Unsaved changes";
+      if (state) state.textContent = t("Unsaved changes");
     }
 
     function markDirty() {
       if (dirty) return;
       dirty = true;
-      if (state) state.textContent = "Unsaved changes";
+      if (state) state.textContent = t("Unsaved changes");
     }
 
     form.addEventListener("input", markDirty);
@@ -1133,7 +1162,9 @@
     if (isNaN(minutes)) return "";
     var seconds = Math.round(minutes * 60);
     if (seconds < 60) return seconds + " s";
-    if (seconds % 86400 === 0) return seconds / 86400 + (seconds === 86400 ? " day" : " days");
+    if (seconds % 86400 === 0) {
+      return seconds === 86400 ? t("1 day") : t("{n} days", { n: seconds / 86400 });
+    }
     if (seconds % 3600 === 0) return seconds / 3600 + " h";
     var rest = seconds % 60;
     return Math.floor(seconds / 60) + " min" + (rest ? " " + rest + " s" : "");
@@ -1152,10 +1183,10 @@
         var every = card.querySelector("summary .muted");
         function sync() {
           if (badge && enabled) badge.hidden = enabled.checked;
-          if (title && name) title.textContent = name.value.trim() || "Set " + slot;
+          if (title && name) title.textContent = name.value.trim() || t("Set {n}", { n: slot });
           if (every && interval) {
             var text = formatInterval(interval.value);
-            every.textContent = text ? "every " + text : "";
+            every.textContent = text ? t("every {interval}", { interval: text }) : "";
           }
           card.querySelectorAll("[data-variant-interval]").forEach(function (chip) {
             chip.setAttribute(
@@ -1232,7 +1263,7 @@
           if (!target) return;
           if (input.type === "checkbox") target.checked = input.checked;
           else target.value = input.value;
-          if (field === "name") target.value = (input.value.trim() || "Set " + from) + " copy";
+          if (field === "name") target.value = t("{name} copy", { name: input.value.trim() || t("Set {n}", { n: from }) });
           target.dispatchEvent(new Event("input", { bubbles: true }));
           target.dispatchEvent(new Event("change", { bubbles: true }));
         });

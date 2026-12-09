@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Michael Resch
+# SPDX-License-Identifier: EUPL-1.2
+
 from __future__ import annotations
 
 import asyncio
@@ -16,6 +19,7 @@ from ..camera import CameraRuntime, fetch_snapshot
 from ..config import get_settings
 from ..crypto import encrypt
 from ..db import get_db
+from ..i18n import t
 from ..imaging import PreparedImage, prepare_image
 from ..models import Camera, CameraDestination, CameraVariant, Destination, Snapshot
 from ..scheduler import (
@@ -100,11 +104,11 @@ def _parse_extra_headers(raw: str) -> dict[str, str]:
     try:
         headers = json.loads(raw or "{}")
     except json.JSONDecodeError as exc:
-        raise ValueError(f"Extra headers must be valid JSON: {exc}") from exc
+        raise ValueError(t("Extra headers must be valid JSON: {exc}", exc=exc)) from exc
     if not isinstance(headers, dict) or not all(
         isinstance(key, str) and isinstance(value, str) for key, value in headers.items()
     ):
-        raise ValueError("Extra headers must be a JSON object with string values.")
+        raise ValueError(t("Extra headers must be a JSON object with string values."))
     return headers
 
 
@@ -494,36 +498,36 @@ def _validate(
     db: Session, data: dict, camera_id: int | None
 ) -> tuple[dict, dict[int, Destination]]:
     if not data["name"]:
-        raise FieldError("Type a name.", "name")
+        raise FieldError(t("Type a name."), "name")
     clash = db.scalar(
         select(Camera).where(Camera.name == data["name"], Camera.id != (camera_id or -1))
     )
     if clash is not None:
-        raise FieldError("A camera with this name exists. Type a different name.", "name")
+        raise FieldError(t("A camera with this name exists. Type a different name."), "name")
     if data["auth_type"] not in AUTH_TYPES:
-        raise FieldError("Select an authentication from the list.", "auth_type")
+        raise FieldError(t("Select an authentication from the list."), "auth_type")
     if data["auth_type"] in {"basic", "digest"} and not data["username"]:
-        raise FieldError("Type a username. Basic and digest authentication need it.", "username")
+        raise FieldError(t("Type a username. Basic and digest authentication need it."), "username")
     if data["auth_type"] in {"bearer", "header", "query"}:
         if not data["auth_param_name"] and data["auth_type"] != "bearer":
             raise FieldError(
-                "Type the name of the header or the query parameter.", "auth_param_name"
+                t("Type the name of the header or the query parameter."), "auth_param_name"
             )
         if not data["token"] and not data["has_token"]:
-            raise FieldError("Type a token. This authentication needs it.", "token")
+            raise FieldError(t("Type a token. This authentication needs it."), "token")
     if data["clear_token"]:
         data["has_token"] = False
 
     if not 1 <= data["failure_threshold"] <= 100:
-        raise FieldError("The failure threshold must be 1 to 100.", "failure_threshold")
+        raise FieldError(t("The failure threshold must be 1 to 100."), "failure_threshold")
     if not 1 <= data["recovery_threshold"] <= 100:
-        raise FieldError("The recovery threshold must be 1 to 100.", "recovery_threshold")
+        raise FieldError(t("The recovery threshold must be 1 to 100."), "recovery_threshold")
     if not 0 <= data["stale_threshold"] <= 10000:
-        raise FieldError("The unchanged threshold must be 0 to 10000.", "stale_threshold")
+        raise FieldError(t("The unchanged threshold must be 0 to 10000."), "stale_threshold")
     if data["fallback_mode"] not in FALLBACK_MODES:
-        raise FieldError("Select an offline choice from the list.", "fallback_mode")
+        raise FieldError(t("Select an offline choice from the list."), "fallback_mode")
     if not 1 <= data["timeout_seconds"] <= 30:
-        raise FieldError("The timeout must be 1 to 30 seconds.", "timeout_seconds")
+        raise FieldError(t("The timeout must be 1 to 30 seconds."), "timeout_seconds")
 
     try:
         data["extra_headers_obj"] = _parse_extra_headers(data["extra_headers"])
@@ -532,11 +536,13 @@ def _validate(
 
     enabled_variants = [variant for variant in data["variants"] if variant["enabled"]]
     if not enabled_variants:
-        raise FieldError("Make one or more parameter sets active.", "variant_1_enabled")
+        raise FieldError(t("Make one or more parameter sets active."), "variant_1_enabled")
     if len(data["variants"]) > MAX_VARIANTS:
-        raise ValueError(f"At most {MAX_VARIANTS} parameter sets are allowed.")
+        raise ValueError(
+            t("At most {MAX_VARIANTS} parameter sets are allowed.", MAX_VARIANTS=MAX_VARIANTS)
+        )
     if data["url_scheme"] not in {"http", "https"} or not data["url_host"]:
-        raise FieldError("Type the IP address or the host name of the camera.", "url_host")
+        raise FieldError(t("Type the IP address or the host name of the camera."), "url_host")
     base_origin = _url_origin(compose_camera_url(data["url_scheme"], data["url_host"], "/"))
     _check_secret_origin(db, data, camera_id, base_origin)
 
@@ -549,38 +555,58 @@ def _validate(
         prefix = f"variant_{variant['slot']}_"
         variant_name = variant["name"].strip()
         if not variant_name:
-            raise FieldError("Type a name for each active parameter set.", prefix + "name")
+            raise FieldError(t("Type a name for each active parameter set."), prefix + "name")
         key = variant_name.casefold()
         if key in seen_names:
             raise FieldError(
-                f"A parameter set with the name '{variant_name}' exists.", prefix + "name"
+                t(
+                    "A parameter set with the name '{variant_name}' exists.",
+                    variant_name=variant_name,
+                ),
+                prefix + "name",
             )
         seen_names.add(key)
         parts = urlsplit(variant["url"])
         if parts.scheme not in {"http", "https"} or not parts.netloc:
             raise FieldError(
-                f"Parameter set '{variant_name}': use a full http:// or https:// URL.",
+                t(
+                    "Parameter set '{variant_name}': use a full http:// or https:// URL.",
+                    variant_name=variant_name,
+                ),
                 prefix + "path",
             )
         if parts.username or parts.password:
             raise FieldError(
-                f"Parameter set '{variant_name}': do not put a user name or password in the URL.",
+                t(
+                    "Parameter set '{variant_name}': do not put a user name or password in the "
+                    "URL.",
+                    variant_name=variant_name,
+                ),
                 prefix + "path",
             )
         if _url_origin(variant["url"]) != base_origin:
             raise FieldError(
-                f"Parameter set '{variant_name}': use the camera address above.",
+                t(
+                    "Parameter set '{variant_name}': use the camera address above.",
+                    variant_name=variant_name,
+                ),
                 prefix + "path",
             )
         interval_seconds = int(variant["interval_seconds"])
         if interval_seconds < 10:
             raise FieldError(
-                f"Parameter set '{variant_name}': the interval must be 10 seconds or more.",
+                t(
+                    "Parameter set '{variant_name}': the interval must be 10 seconds or more.",
+                    variant_name=variant_name,
+                ),
                 prefix + "interval_minutes",
             )
         if variant["offset_seconds"] < 0 or variant["offset_seconds"] >= interval_seconds:
             raise FieldError(
-                f"Parameter set '{variant_name}': the offset must be less than the interval.",
+                t(
+                    "Parameter set '{variant_name}': the offset must be less than the interval.",
+                    variant_name=variant_name,
+                ),
                 prefix + "offset_seconds",
             )
         if (
@@ -588,24 +614,36 @@ def _validate(
             or variant["random_offset_seconds"] >= interval_seconds
         ):
             raise FieldError(
-                f"Parameter set '{variant_name}': the random delay must be less than the interval.",
+                t(
+                    "Parameter set '{variant_name}': the random delay must be less than the "
+                    "interval.",
+                    variant_name=variant_name,
+                ),
                 prefix + "random_offset_seconds",
             )
         if data["timeout_seconds"] + variant["random_offset_seconds"] >= interval_seconds:
             # Else a slow capture continues into the next slot. The scheduler then skips that
             # slot without a message.
             raise FieldError(
-                f"Parameter set '{variant_name}': the timeout "
-                f"({data['timeout_seconds']} s) plus the random delay "
-                f"({variant['random_offset_seconds']} s) must be less than the "
-                f"interval ({interval_seconds} s).",
+                t(
+                    "Parameter set '{variant_name}': the timeout ({value} s) plus the random "
+                    "delay ({value2} s) must be less than the interval ({interval_seconds} s).",
+                    variant_name=variant_name,
+                    value=data["timeout_seconds"],
+                    value2=variant["random_offset_seconds"],
+                    interval_seconds=interval_seconds,
+                ),
                 prefix + "random_offset_seconds"
                 if variant["random_offset_seconds"]
                 else prefix + "interval_minutes",
             )
         if bool(variant["active_from"]) != bool(variant["active_until"]):
             raise FieldError(
-                f"Parameter set '{variant_name}': type the two times From and Until, or no time.",
+                t(
+                    "Parameter set '{variant_name}': type the two times From and Until, or no "
+                    "time.",
+                    variant_name=variant_name,
+                ),
                 prefix + "active_from",
             )
         if variant["active_from"]:
@@ -614,7 +652,10 @@ def _validate(
                 or timeslots.parse_hhmm(variant["active_until"]) is None
             ):
                 raise FieldError(
-                    f"Parameter set '{variant_name}': type the times as HH:MM.",
+                    t(
+                        "Parameter set '{variant_name}': type the times as HH:MM.",
+                        variant_name=variant_name,
+                    ),
                     prefix + "active_from",
                 )
 
@@ -629,7 +670,7 @@ def _validate(
                 continue
             destination = destinations.get(destination_id)
             if destination is None:
-                raise ValueError("Unknown destination in link list.")
+                raise ValueError(t("Unknown destination in link list."))
             if destination.protocol in MESSAGE_PROTOCOLS:
                 continue  # no files: the newest image is sent as a message
             if not item["archive_filename_template"] and not item["latest_filename"]:
@@ -662,7 +703,12 @@ def _validate(
                 )
             except ValueError as exc:
                 raise FieldError(
-                    f"Parameter set '{variant_name}' / destination '{destination.name}': {exc}",
+                    t(
+                        "Parameter set '{variant_name}' / destination '{name}': {exc}",
+                        variant_name=variant_name,
+                        name=destination.name,
+                        exc=exc,
+                    ),
                     f"link_{destination_id}_remote",
                 ) from exc
             for kind, path in (("archive", archive), ("latest", latest)):
@@ -671,9 +717,15 @@ def _validate(
                 other = remote_paths.get((destination_id, path))
                 if other is not None:
                     raise FieldError(
-                        f"Parameter sets '{other}' and '{variant_name}' write to the same "
-                        f"{kind} file on '{destination.name}' ({path}). Add "
-                        "{variant_slug} to the file name, or give each set its own file name.",
+                        t(
+                            "Parameter sets '{other}' and '{variant_name}' write to the same "
+                            "file on '{name}' ({path}). Add {{variant_slug}} to the "
+                            "file name, or give each set its own file name.",
+                            other=other,
+                            variant_name=variant_name,
+                            name=destination.name,
+                            path=path,
+                        ),
                         f"link_{destination_id}_{kind}",
                     )
                 remote_paths[(destination_id, path)] = variant_name
@@ -697,12 +749,12 @@ def _check_secret_origin(
         return
     if camera.password_enc and not data["password"] and not data["clear_password"]:
         raise FieldError(
-            "The camera address changed. Type the password again, or remove the saved password.",
+            t("The camera address changed. Type the password again, or remove the saved password."),
             "password",
         )
     if camera.token_enc and not data["token"] and not data["clear_token"]:
         raise FieldError(
-            "The camera address changed. Type the token again, or remove the saved token.",
+            t("The camera address changed. Type the token again, or remove the saved token."),
             "token",
         )
 
@@ -755,9 +807,11 @@ def _link_previews(
                 if not path or row["error"]:
                     continue
                 if path in seen:
-                    row["error"] = (
-                        f"{kind} file {path} is the same as for '{seen[path]}'; "
-                        "add {variant_slug} or set a per-set filename"
+                    row["error"] = t(
+                        "The file {path} is the same as for '{value}'. Add {{variant_slug}} "
+                        "or give each set its own file name.",
+                        path=path,
+                        value=seen[path],
                     )
                 else:
                     seen[path] = row["variant"]
@@ -849,7 +903,7 @@ async def read_fallback_upload(form) -> PreparedImage | None:
         return None
     raw = await upload.read(MAX_FALLBACK_BYTES + 1)
     if len(raw) > MAX_FALLBACK_BYTES:
-        raise FieldError("The placeholder image must be smaller than 10 MB.", "fallback_image")
+        raise FieldError(t("The placeholder image must be smaller than 10 MB."), "fallback_image")
     try:
         async with image_limit():
             return await asyncio.to_thread(prepare_image, raw)
@@ -880,21 +934,21 @@ def _preview_runtime(db: Session, form) -> CameraRuntime:
         )
     parts = urlsplit(url)
     if parts.scheme not in {"http", "https"} or not parts.netloc:
-        raise ValueError("URL must be an absolute http:// or https:// URL.")
+        raise ValueError(t("URL must be an absolute http:// or https:// URL."))
     if parts.username or parts.password:
-        raise ValueError("Do not put credentials in the URL; use Authentication instead.")
+        raise ValueError(t("Do not put credentials in the URL; use Authentication instead."))
 
     auth_type = form_text(form, "auth_type", "none")
     if auth_type not in AUTH_TYPES:
-        raise ValueError("Select an authentication from the list.")
+        raise ValueError(t("Select an authentication from the list."))
     username = form_text(form, "username") or None
     token = str(form.get("token", ""))
     password = str(form.get("password", ""))
     auth_param_name = form_text(form, "auth_param_name") or None
     if auth_type in {"basic", "digest"} and not username:
-        raise ValueError("Type a username. Basic and digest authentication need it.")
+        raise ValueError(t("Type a username. Basic and digest authentication need it."))
     if auth_type in {"header", "query"} and not auth_param_name:
-        raise ValueError("Type the name of the header or the query parameter.")
+        raise ValueError(t("Type the name of the header or the query parameter."))
 
     camera = None
     raw_id = str(form.get("camera_id", "")).strip()
@@ -915,16 +969,16 @@ def _preview_runtime(db: Session, form) -> CameraRuntime:
     elif camera is not None and same_origin and not form_bool(form, "clear_password"):
         password_enc = camera.password_enc
     elif camera is not None and camera.password_enc and not form_bool(form, "clear_password"):
-        raise ValueError("Camera address changed; re-enter the stored password.")
+        raise ValueError(t("Camera address changed; re-enter the stored password."))
     token_enc = None
     if token:
         token_enc = encrypt(settings, token)
     elif camera is not None and same_origin and not form_bool(form, "clear_token"):
         token_enc = camera.token_enc
     elif camera is not None and camera.token_enc and not form_bool(form, "clear_token"):
-        raise ValueError("Camera address changed; re-enter the stored token.")
+        raise ValueError(t("Camera address changed; re-enter the stored token."))
     if auth_type in {"bearer", "header", "query"} and not token_enc:
-        raise ValueError("Type a token. This authentication needs it.")
+        raise ValueError(t("Type a token. This authentication needs it."))
 
     return CameraRuntime(
         id=camera.id if camera is not None else 0,
@@ -966,7 +1020,7 @@ async def camera_link_preview(request: Request, db: Session = Depends(get_db)):
     except Exception:
         log.exception("could not render camera link preview")
         return JSONResponse(
-            {"error": "Could not render preview paths. Check the patterns."},
+            {"error": t("Could not render preview paths. Check the patterns.")},
             status_code=400,
         )
     return JSONResponse(
@@ -1056,7 +1110,7 @@ async def camera_create(request: Request, db: Session = Depends(get_db)):
             _start_capture(camera)
         flash(
             request,
-            f"Camera '{camera.name}' is created."
+            t("Camera '{name}' is created.", name=camera.name)
             + (
                 " The first capture is in progress. Its image shows below." if first_capture else ""
             ),
@@ -1080,9 +1134,11 @@ def _warn_root_paths(request: Request, data: dict) -> None:
     if names:
         flash(
             request,
-            f"Parameter set {', '.join(repr(name) for name in names)} uses the root path '/' "
-            "of the camera. Most cameras give images on a different path. "
-            "Click “Test” to make sure.",
+            t(
+                "Parameter set {value} uses the root path '/' of the camera. Most cameras give "
+                "images on a different path. Click “Test” to make sure.",
+                value=", ".join(repr(name) for name in names),
+            ),
             "warn",
         )
 
@@ -1091,7 +1147,7 @@ def _warn_root_paths(request: Request, data: dict) -> None:
 async def camera_edit(camera_id: int, request: Request, db: Session = Depends(get_db)):
     camera = db.get(Camera, camera_id)
     if camera is None:
-        raise HTTPException(404, "Camera not found")
+        raise HTTPException(404, t("Camera not found"))
     destinations = _all_destinations(db)
     form_data = _form_from_camera(camera, destinations)
     return render(
@@ -1111,7 +1167,7 @@ async def camera_edit(camera_id: int, request: Request, db: Session = Depends(ge
 async def camera_update(camera_id: int, request: Request, db: Session = Depends(get_db)):
     camera = db.get(Camera, camera_id)
     if camera is None:
-        raise HTTPException(404, "Camera not found")
+        raise HTTPException(404, t("Camera not found"))
     form = await request.form()
     verify_csrf(request, form)
     destinations = _all_destinations(db)
@@ -1125,7 +1181,7 @@ async def camera_update(camera_id: int, request: Request, db: Session = Depends(
         _apply_fallback_upload(form, camera, fallback)
         db.commit()
         reschedule_camera(camera.id)
-        flash(request, f"Camera '{camera.name}' is saved.")
+        flash(request, t("Camera '{name}' is saved.", name=camera.name))
         _warn_root_paths(request, data)
         return redirect_to(request, "/cameras")
     except ValueError as exc:
@@ -1163,14 +1219,16 @@ async def camera_delete(camera_id: int, request: Request, db: Session = Depends(
     verify_csrf(request, form)
     camera = db.get(Camera, camera_id)
     if camera is None:
-        raise HTTPException(404, "Camera not found")
+        raise HTTPException(404, t("Camera not found"))
     confirm = confirmation_page(
         request,
         form,
-        title=f"Delete camera '{camera.name}'?",
-        message="The server deletes the camera, its parameter sets, its local images "
-        "and its images in the queue.",
-        button="Delete camera",
+        title=t("Delete camera '{name}'?", name=camera.name),
+        message=t(
+            "The server deletes the camera, its parameter sets, its local images "
+            "and its images in the queue."
+        ),
+        button=t("Delete camera"),
         cancel="/cameras",
     )
     if confirm is not None:
@@ -1185,7 +1243,7 @@ async def camera_delete(camera_id: int, request: Request, db: Session = Depends(
         storage.delete_local_file(settings, relative)
     storage.delete_fallback_image(settings, camera.id)
     storage.delete_preview_image(settings, camera.id)
-    flash(request, f"Camera '{name}' is deleted.", "warn")
+    flash(request, t("Camera '{name}' is deleted.", name=name), "warn")
     return redirect_to(request, "/cameras")
 
 
@@ -1195,15 +1253,23 @@ async def camera_test(camera_id: int, request: Request, db: Session = Depends(ge
     verify_csrf(request, form)
     camera = db.get(Camera, camera_id)
     if camera is None:
-        raise HTTPException(404, "Camera not found")
+        raise HTTPException(404, t("Camera not found"))
     count = _start_capture(camera)
-    suffix = f" ({count} parameter sets)" if count > 1 else ""
     next_path = safe_next(str(form.get("next", "")) or f"/cameras/{camera.id}/edit")
-    flash(
-        request,
-        f"The capture for '{camera.name}' started{suffix}. "
-        "Wait some seconds. Then load the page again to see the new image.",
-    )
+    if count > 1:
+        message = t(
+            "The capture for '{name}' started ({count} parameter sets). Wait some seconds. "
+            "Then load the page again to see the new images.",
+            name=camera.name,
+            count=count,
+        )
+    else:
+        message = t(
+            "The capture for '{name}' started. Wait some seconds. Then load the page "
+            "again to see the new image.",
+            name=camera.name,
+        )
+    flash(request, message)
     return redirect_to(request, next_path)
 
 
@@ -1223,7 +1289,7 @@ async def camera_duplicate(camera_id: int, request: Request, db: Session = Depen
     verify_csrf(request, form)
     original = db.get(Camera, camera_id)
     if original is None:
-        raise HTTPException(404, "Camera not found")
+        raise HTTPException(404, t("Camera not found"))
     name = _unique_name(db, f"{original.name} copy")
     clone = Camera(
         name=name,
@@ -1301,7 +1367,7 @@ async def camera_duplicate(camera_id: int, request: Request, db: Session = Depen
             )
         )
     db.commit()
-    flash(request, f"The copy of the camera is '{clone.name}'. It is not active.")
+    flash(request, t("The copy of the camera is '{name}'. It is not active.", name=clone.name))
     return redirect_to(request, f"/cameras/{clone.id}/edit")
 
 
@@ -1318,7 +1384,7 @@ def _unique_name(db: Session, base: str) -> str:
 async def camera_placeholder(camera_id: int, db: Session = Depends(get_db)):
     camera = db.get(Camera, camera_id)
     if camera is None:
-        raise HTTPException(404, "Camera not found")
+        raise HTTPException(404, t("Camera not found"))
     name, fallback = camera.name, camera.fallback_image
     db.close()
     return await placeholder_response(name, fallback)
@@ -1329,7 +1395,7 @@ async def camera_latest(camera_id: int, db: Session = Depends(get_db)):
     settings = get_settings()
     snapshot = latest_snapshot(db, camera_id)
     if snapshot is None:
-        raise HTTPException(404, "No image is available")
+        raise HTTPException(404, t("No image is available"))
     # The preview copy stays after the upload cleanup. Older installations use the local file.
     path = storage.preview_path(settings, camera_id)
     if not path.exists():
@@ -1341,5 +1407,5 @@ async def camera_latest(camera_id: int, db: Session = Depends(get_db)):
         ).first()
         path = storage.local_file_path(settings, cached)
     if path is None or not path.exists():
-        raise HTTPException(404, "The image file is not available")
+        raise HTTPException(404, t("The image file is not available"))
     return FileResponse(path, media_type="image/jpeg")
