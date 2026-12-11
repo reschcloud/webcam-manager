@@ -20,6 +20,9 @@ class Settings(BaseSettings):
     data_dir: Path = Path("/data")
     secret_key: str = "insecure-change-me"
     secret_key_previous: str | None = None
+    # The GUI password, in plain text, read on every start (ADR 0037). Up to 0.7 setup.sh
+    # stored only a scrypt hash: WCM_ADMIN_PASSWORD_HASH is still accepted while
+    # WCM_ADMIN_PASSWORD is empty, so those installations keep working until switched.
     admin_password: str = "admin"
     admin_password_hash: str | None = None
 
@@ -137,8 +140,9 @@ class Settings(BaseSettings):
         return self.secret_key in {"insecure-change-me", "change-me-to-a-long-random-string"}
 
     @property
-    def using_default_admin(self) -> bool:
-        return not self.admin_password_hash and self.admin_password == "admin"
+    def using_legacy_password_hash(self) -> bool:
+        """Only the 0.7 hash is set: it applies until WCM_ADMIN_PASSWORD is filled in."""
+        return not self.admin_password and bool(self.admin_password_hash)
 
     @property
     def insecure_reasons(self) -> list[str]:
@@ -148,12 +152,12 @@ class Settings(BaseSettings):
                 "WCM_SECRET_KEY is a default or shorter than 32 characters; "
                 "sessions and stored credentials are not protected"
             )
-        if not self.admin_password_hash and (
+        if not self.using_legacy_password_hash and (
             self.admin_password == "admin" or len(self.admin_password) < 12
         ):
             reasons.append(
-                "WCM_ADMIN_PASSWORD is 'admin' or shorter than 12 characters; "
-                "set WCM_ADMIN_PASSWORD or WCM_ADMIN_PASSWORD_HASH"
+                "WCM_ADMIN_PASSWORD is empty, 'admin' or shorter than 12 characters; "
+                "set a strong WCM_ADMIN_PASSWORD"
             )
         return reasons
 

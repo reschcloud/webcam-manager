@@ -125,20 +125,9 @@ for key in $(sed -n 's/^\([A-Z_][A-Z0-9_]*\)=.*/\1/p' .env.example); do
   grep -q "^$key=" "$NEW/.env" || grep "^$key=" .env.example | head -n 1 >>"$NEW/.env"
 done
 
-# The admin password: keep it, but store only its hash.
-plain=$(env_value WCM_ADMIN_PASSWORD "$NEW/.env")
-hash=$(env_value WCM_ADMIN_PASSWORD_HASH "$NEW/.env")
-if [ -z "$hash" ] && [ -n "$plain" ]; then
-  if hash=$(printf '%s\n' "$plain" | $DOCKER run --rm -i --network none --entrypoint python "$IMAGE" \
-      -m app.cli hash-password --stdin) && [ "${hash#scrypt\$}" != "$hash" ]; then
-    awk -v h="'$hash'" '
-      /^WCM_ADMIN_PASSWORD_HASH=/ { print "WCM_ADMIN_PASSWORD_HASH=" h; next }
-      /^WCM_ADMIN_PASSWORD=/ { print "WCM_ADMIN_PASSWORD="; next }
-      { print }' "$NEW/.env" >"$NEW/.env.tmp" && mv "$NEW/.env.tmp" "$NEW/.env"
-    info "The admin password stays the same; .env now keeps only its hash."
-  else
-    warn "Could not hash the admin password; it stays in .env as plain text."
-  fi
+# The admin password stays in plain text (ADR 0037); a hash next to it would be ignored.
+if [ -n "$(env_value WCM_ADMIN_PASSWORD "$NEW/.env")" ]; then
+  grep -v '^WCM_ADMIN_PASSWORD_HASH=' "$NEW/.env" >"$NEW/.env.tmp" && mv "$NEW/.env.tmp" "$NEW/.env"
 fi
 chmod 600 "$NEW/.env"
 

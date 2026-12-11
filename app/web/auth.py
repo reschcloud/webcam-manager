@@ -13,7 +13,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse
 
 from ..config import get_settings
-from ..crypto import verify_password
+from ..crypto import password_fingerprint, verify_password
 from ..i18n import t
 from .common import (
     flash,
@@ -113,8 +113,8 @@ ADMIN_SESSION_USER = "admin"
 
 def _check_password(password: str) -> bool:
     settings = get_settings()
-    if settings.admin_password_hash:
-        return verify_password(password, settings.admin_password_hash)
+    if settings.using_legacy_password_hash:
+        return verify_password(password, settings.admin_password_hash or "")
     # compare_digest() refuses non-ASCII str. Compare UTF-8 bytes.
     return hmac.compare_digest(password.encode("utf-8"), settings.admin_password.encode("utf-8"))
 
@@ -158,6 +158,7 @@ async def login(request: Request):
     request.session.clear()
     request.session["user"] = ADMIN_SESSION_USER
     request.session["sv"] = get_settings().session_version
+    request.session["pw"] = password_fingerprint(get_settings())
     request.session["iat"] = int(time.time())
     request.session["csrf"] = ""
     flash(request, t("You are signed in."))

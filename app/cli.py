@@ -8,26 +8,18 @@ import getpass
 import os
 import sys
 
-from .crypto import decrypt, encrypt_with_keys, hash_password
+from .crypto import decrypt, encrypt_with_keys
 
-# The database modules are imported only by the commands that need them: hash-password
-# runs in a throwaway container without data/ (setup.sh) and must not create files there.
+# The database modules are imported only by the commands that need them.
 
 
 def _hash_password() -> None:
-    parser = argparse.ArgumentParser(prog="hash-password")
-    parser.add_argument("password", nargs="?")
-    parser.add_argument(
-        "--stdin", action="store_true", help="read the password from the first line of stdin"
+    # Removed with ADR 0037; kept as a command so old instructions end with a pointer.
+    raise SystemExit(
+        "hash-password is no longer needed: the GUI password is WCM_ADMIN_PASSWORD in .env "
+        "(plain text, at least 12 characters). Change it there, remove WCM_ADMIN_PASSWORD_HASH, "
+        "then run: docker compose up -d"
     )
-    args = parser.parse_args()
-    if args.stdin:
-        password = sys.stdin.readline().rstrip("\r\n")
-    else:
-        password = args.password or getpass.getpass("Password: ")
-    if not password:
-        raise SystemExit("error: empty password")
-    print(hash_password(password))
 
 
 MIN_KEY_LENGTH = 32

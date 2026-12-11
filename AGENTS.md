@@ -78,7 +78,11 @@ docker compose -f compose.yaml -f compose.dev.yaml up -d --build
   duplicate captures and uploads.
 - **Startup fails closed** on default/short secrets or the default admin password;
   `WCM_ALLOW_INSECURE_DEFAULTS=true` is development-only. Sessions carry
-  `WCM_SESSION_VERSION`; bump it to invalidate all sessions.
+  `WCM_SESSION_VERSION` and a fingerprint of the password; changing either invalidates
+  all sessions.
+- **The GUI password is `WCM_ADMIN_PASSWORD` in `.env`, in plain text** (ADR 0037).
+  `WCM_ADMIN_PASSWORD_HASH` is a legacy fallback for 0.7 installations, used only while
+  the plain text is empty; do not document or extend it.
 - **The dashboard is public** (`/` and `/cameras/<id>/latest.jpg`, `PUBLIC_PATHS` in
   `app/main.py`). Without a session it must not show issue details, events, disk space
   or admin links (`{% if user %}` in `dashboard.html`). Sign-in is password only; there

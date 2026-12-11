@@ -1,6 +1,6 @@
 # 0032 – Install and update with setup.sh
 
-- Status: accepted
+- Status: accepted (admin password changed by ADR 0037)
 - Date: 2026-12-09
 
 ## Context

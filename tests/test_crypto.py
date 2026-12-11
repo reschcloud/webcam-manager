@@ -74,6 +74,28 @@ def test_insecure_defaults_are_reported():
     )
     assert secure.insecure_reasons == []
 
+    empty = Settings(_env_file=None, secret_key="x" * 64, admin_password="")
+    assert any("WCM_ADMIN_PASSWORD" in reason for reason in empty.insecure_reasons)
+
+    legacy = Settings(
+        _env_file=None,
+        secret_key="x" * 64,
+        admin_password="",
+        admin_password_hash=hash_password("a-strong-password"),
+    )
+    assert legacy.using_legacy_password_hash
+    assert legacy.insecure_reasons == []
+
+    # A weak plain-text password is not rescued by a hash next to it: the plain text applies.
+    weak = Settings(
+        _env_file=None,
+        secret_key="x" * 64,
+        admin_password="short",
+        admin_password_hash=hash_password("a-strong-password"),
+    )
+    assert not weak.using_legacy_password_hash
+    assert any("WCM_ADMIN_PASSWORD" in reason for reason in weak.insecure_reasons)
+
 
 def test_settings_helpers():
     settings = SimpleNamespace(secret_key="key-one", secret_key_previous=None)

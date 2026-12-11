@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import hmac
 import os
 from typing import TYPE_CHECKING
 
@@ -30,6 +31,17 @@ def derive_key(secret: str, purpose: str, length: int = 32) -> bytes:
 
 def session_secret(secret: str) -> str:
     return derive_key(secret, "session-signing").hex()
+
+
+def password_fingerprint(settings: Settings) -> str:
+    """Short keyed tag of the GUI password, stored in each session (ADR 0037).
+
+    A changed WCM_ADMIN_PASSWORD (or legacy hash) changes the tag, so every existing session
+    ends at its next request. The keyed HMAC reveals nothing about the password.
+    """
+    credential = settings.admin_password or settings.admin_password_hash or ""
+    key = derive_key(settings.secret_key, "password-fingerprint")
+    return hmac.new(key, credential.encode("utf-8"), hashlib.sha256).hexdigest()[:16]
 
 
 def _fernet(secret: str) -> Fernet:

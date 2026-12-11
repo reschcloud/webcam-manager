@@ -22,7 +22,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from . import __version__, appsettings, i18n, tlscheck, updatecheck
 from .config import get_settings
-from .crypto import session_secret
+from .crypto import password_fingerprint, session_secret
 from .db import SessionLocal, get_db, run_migrations
 from .i18n import N_, t
 from .logging_utils import configure_logging
@@ -155,6 +155,13 @@ async def lifespan(app: FastAPI):
                 message + " (set WCM_ALLOW_INSECURE_DEFAULTS=true only for local development)"
             )
         log.warning("%s (allowed by WCM_ALLOW_INSECURE_DEFAULTS)", message)
+    if settings.using_legacy_password_hash:
+        log.warning(
+            "WCM_ADMIN_PASSWORD_HASH is deprecated: set WCM_ADMIN_PASSWORD in .env to the "
+            "password in plain text and remove the hash line"
+        )
+    elif settings.admin_password_hash:
+        log.warning("WCM_ADMIN_PASSWORD_HASH is ignored: WCM_ADMIN_PASSWORD applies; remove it")
     settings.ensure_dirs()
     tlscheck.remember_served_certificate(settings)
     run_migrations(settings)
@@ -256,10 +263,11 @@ def create_app() -> FastAPI:
         had_session = bool(session_user)
         if session_user and (
             request.session.get("sv") != settings.session_version
+            or request.session.get("pw") != password_fingerprint(settings)
             or not _session_fresh(request.session.get("iat"), settings.session_max_age)
         ):
-            # The version changed, or the session reached its maximum life. The cookie expiry
-            # moves with each response, so it is not sufficient alone.
+            # The version or the password changed, or the session reached its maximum life.
+            # The cookie expiry moves with each response, so it is not sufficient alone.
             request.session.clear()
             session_user = None
         if not is_public and not session_user:

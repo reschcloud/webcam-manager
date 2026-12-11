@@ -42,3 +42,4 @@ rewritten; a changed decision gets a new ADR that supersedes the old one.
 | [0034](0034-german-and-english-gui.md) | German and English GUI | accepted |
 | [0035](0035-design-principles.md) | Follow the shared design principles | accepted |
 | [0036](0036-signed-out-tiles-open-lightbox.md) | Signed-out dashboard tiles open the lightbox | accepted |
+| [0037](0037-admin-password-in-plain-text.md) | The GUI password is a plain-text value in .env | accepted |

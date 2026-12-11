@@ -36,7 +36,7 @@ KEEP_BACKUPS=3           # automatic pre-update backups to keep (each holds all 
 WAIT_SECONDS=600         # how long to wait for "healthy" (migrations can be slow)
 FALLBACK_VERSION="0.7.1"      # only if GitHub cannot be asked (rate limit); scripts/release.sh keeps it current
 
-ADMIN_PASSWORD=""        # generated on install, shown once in hook_after_install
+PASSWORD_CHOSEN=""       # set by hook_configure_env, read by hook_after_install
 
 hook_before_install() {      # install, before anything is written: e.g. check for leftovers
   :
@@ -50,38 +50,59 @@ host_timezone() {
   printf '%s' "${tz:-UTC}"
 }
 
-# The GUI password: random, shown once after the first start, stored in .env only as a
-# scrypt hash. The hash is made with the release image (no Python needed on the host).
+# The GUI password is WCM_ADMIN_PASSWORD in .env, in plain text, read on every start
+# (ADR 0037): chosen here or random.
 hook_configure_env() {       # install, after .env was created: ask for settings, more secrets
   env_set WCM_TZ "$(ask "Time zone for filenames and the GUI [$(host_timezone)]:" "$(host_timezone)")"
   host=$(hostname -f 2>/dev/null || hostname 2>/dev/null || echo localhost)
   env_set WCM_CERT_HOST "$(ask "Name of this server for the HTTPS certificate [$host]:" "$host")"
 
-  [ -z "$(env_get WCM_ADMIN_PASSWORD_HASH)" ] || return 0
-  ADMIN_PASSWORD=$(LC_ALL=C tr -dc 'A-Za-z0-9' </dev/urandom | head -c 20)
-  image="ghcr.io/$REPO:$(env_get "$VERSION_KEY")"
-  info "Loading $image to create the password hash …"
-  hash=$(printf '%s\n' "$ADMIN_PASSWORD" \
-    | $ENGINE run --rm -i --network none --entrypoint python "$image" -m app.cli hash-password --stdin) \
-    || die "Could not create the password hash with $image."
-  case "$hash" in scrypt\$*) ;; *) die "Unexpected answer when creating the password hash." ;; esac
-  env_set WCM_ADMIN_PASSWORD_HASH "'$hash'"
-  env_set WCM_ADMIN_PASSWORD ""
+  [ -z "$(env_get WCM_ADMIN_PASSWORD)" ] || return 0
+  if [ -n "$TTY" ]; then
+    while :; do
+      printf 'Password for the GUI (at least 12 characters: letters, digits, . _ -; empty = generate one): ' >/dev/tty
+      stty -echo </dev/tty 2>/dev/null || true
+      read -r pw </dev/tty || pw=""
+      stty echo </dev/tty 2>/dev/null || true
+      printf '\n' >/dev/tty
+      [ -n "$pw" ] || break
+      if [ "${#pw}" -ge 12 ] && printf '%s' "$pw" | grep -Eq '^[A-Za-z0-9._-]+$'; then
+        env_set WCM_ADMIN_PASSWORD "$pw"; PASSWORD_CHOSEN=1; return 0
+      fi
+      warn "At least 12 characters, only letters, digits, dot, underscore and minus."
+    done
+  fi
+  env_set WCM_ADMIN_PASSWORD "$(LC_ALL=C tr -dc 'A-Za-z0-9' </dev/urandom | head -c 20)"
 }
 hook_before_first_start() {  # install, right before the first start
   :
 }
 hook_after_install() {       # install, after the first healthy start: e.g. create the first admin
-  if [ -n "$ADMIN_PASSWORD" ]; then
-    printf '\n  Password for the GUI: %s\n' "$ADMIN_PASSWORD"
-    printf '  Shown only now; .env keeps only a hash. Write it down. A new password:\n'
-    printf '    %s exec app python -m app.cli hash-password\n' "$COMPOSE"
-    printf "  and put the result into .env as WCM_ADMIN_PASSWORD_HASH='…', then: %s up -d\n" "$COMPOSE"
+  if [ -n "$PASSWORD_CHOSEN" ]; then
+    info "Sign in with the password you chose (WCM_ADMIN_PASSWORD in .env)."
+  else
+    printf '\n  Password for the GUI: %s\n' "$(env_get WCM_ADMIN_PASSWORD)"
   fi
+  info "To change it: edit WCM_ADMIN_PASSWORD in .env, then: $COMPOSE up -d (this signs everyone out)"
   [ "$(env_get WCM_TLS)" = off ] || printf '\n  The certificate is self-signed: the browser asks once on the first visit.\n'
 }
 hook_after_update() {        # update, after the app is healthy again
-  :
+  # Up to 0.7 .env kept only WCM_ADMIN_PASSWORD_HASH (ADR 0037).
+  if [ -n "$(env_get WCM_ADMIN_PASSWORD_HASH)" ]; then
+    if [ -n "$(env_get WCM_ADMIN_PASSWORD)" ]; then
+      tmp=$(mktemp)
+      # the hash line and the comment lines of the 0.7 .env.example that describe it
+      grep -v -e '^WCM_ADMIN_PASSWORD_HASH=' \
+        -e '^# GUI password as a scrypt hash in single quotes' \
+        -e '^# the password once. New hash: docker compose exec app python -m app.cli hash-password' \
+        -e '^# Plain-text password instead of the hash' .env >"$tmp" && cat "$tmp" >.env
+      rm -f "$tmp"
+      info "Removed WCM_ADMIN_PASSWORD_HASH from .env: WCM_ADMIN_PASSWORD applies."
+    else
+      warn "The GUI password is still the old hash (WCM_ADMIN_PASSWORD_HASH), which will be removed."
+      info "Put a password into .env as WCM_ADMIN_PASSWORD (at least 12 characters), delete the hash line, then: $COMPOSE up -d"
+    fi
+  fi
 }
 app_url() {                  # address shown to the user
   port=$(env_get "${PREFIX}_PORT"); port="${port:-$DEFAULT_PORT}"

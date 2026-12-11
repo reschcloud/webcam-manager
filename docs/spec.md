@@ -284,8 +284,8 @@ Deletes cascade for snapshots/transfers/links; event references are set to NULL.
 
 ## 10. Web GUI
 
-- Login, logout; single admin from env (`WCM_ADMIN_PASSWORD` or
-  `WCM_ADMIN_PASSWORD_HASH`, PBKDF2/scrypt format, preferred).
+- Login, logout; single admin, password only, from env (`WCM_ADMIN_PASSWORD`, plain text,
+  read at each start; a change ends all sessions). See ADR 0037.
 - Dashboard: online/offline/stale counts, availability 24 h / 7 d / 30 d per camera,
   upload success rate and volume per destination, queue length, oldest pending item,
   free disk space with warning < 1 GB, recent events, next runs, latest thumbnail
@@ -363,17 +363,18 @@ Deletes cascade for snapshots/transfers/links; event references are set to NULL.
 - `setup.sh install` (also `curl … | sh`): checks Docker/Compose (offers to install
   Docker), creates the folder, downloads `compose.yaml` and `.env.example` of the latest
   release, writes `.env` with random secrets and `WCM_VERSION`, asks for `WCM_TZ` and
-  `WCM_CERT_HOST`, generates the admin password and stores only its hash (made with the
-  release image), starts, waits for health, prints URL and password once.
+  `WCM_CERT_HOST`, asks for the admin password or generates one (`WCM_ADMIN_PASSWORD`,
+  plain text), starts, waits for health and prints URL and password.
 - `setup.sh update [X.Y.Z]`: shows the upgrade notes of all skipped releases, archives
   `data/`, `.env` and `compose.yaml` into `backups/` (container stopped meanwhile), takes
   the new `compose.yaml`/`.env.example` and adds new keys, pulls the image while the old
   container runs, recreates it and waits for health; if it does not become healthy it
-  offers a rollback to the archive. `setup.sh rollback` returns to the state of the newest archive.
+  offers a rollback to the archive. After the update it removes a 0.7 password hash that
+  is next to a plain-text password and warns when only the hash is left. `setup.sh rollback` returns to the state of the newest archive.
   Three automatic backups are kept.
 - `setup.sh backup` writes the same archive on demand.
 - `scripts/migrate-to-setup.sh` moves a 0.6 git checkout once into this layout (renamed
-  `.env` keys, password hash, `certs/` → `data/certs/`), with a backup first and a full
+  `.env` keys, `certs/` → `data/certs/`), with a backup first and a full
   revert on failure.
 - Migrations run on container start (`alembic upgrade head`), after an automatic
   pre-migration backup when a migration is pending.

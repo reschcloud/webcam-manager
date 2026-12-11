@@ -18,9 +18,9 @@ curl -fsSL https://raw.githubusercontent.com/reschcloud/webcam-manager/main/setu
 ```
 
 The script creates the folder `webcam-manager`, generates `.env` with random secrets,
-asks for the time zone and the server name for the certificate, starts the latest release
-and shows the address and the GUI password. The password is shown only once; `.env`
-keeps only its hash.
+asks for the time zone, the server name for the certificate and the GUI password (or makes
+a random one), starts the latest release and shows the address. The password is in `.env`
+as `WCM_ADMIN_PASSWORD`; to change it, edit it there and run `docker compose up -d`.
 
 Open `https://<server>:8443/` and accept the warning about the self-signed certificate.
 The dashboard is visible without sign-in. To change the configuration, select **Sign in**
@@ -99,8 +99,7 @@ change: `docker compose up -d`.
 | `WCM_UPDATE_CHECK` | `true` | Asks GitHub once a day for a newer release. `false` switches it off, also in the GUI. |
 | `WCM_SECRET_KEY` | random | Encrypts saved credentials and signs sessions. If you change it, the service cannot read the saved secrets. |
 | `WCM_SECRET_KEY_PREVIOUS` | empty | Old key for decryption only, during a key rotation. |
-| `WCM_ADMIN_PASSWORD_HASH` | set by `setup.sh` | scrypt hash of the GUI password. New hash: `docker compose exec app python -m app.cli hash-password`. |
-| `WCM_ADMIN_PASSWORD` | empty | GUI password in plain text, only if no hash is set. It must be strong. |
+| `WCM_ADMIN_PASSWORD` | set by `setup.sh` | GUI password, at least 12 characters. Read at each start; a change signs everyone out. |
 | `WCM_SESSION_VERSION` | `1` | If you change it, all sessions stop. |
 | `WCM_TLS` | `self-signed` | `self-signed`, `custom` or `off` (plain HTTP behind a reverse proxy). |
 | `WCM_SSL_CERTFILE` / `WCM_SSL_KEYFILE` | `/data/certs/server.crt\|key` | Certificate paths in the container (`data/certs/` on the host). |
@@ -410,9 +409,9 @@ docker compose logs --tail 100 app
   admin password. Use `setup.sh`, or set a `WCM_SECRET_KEY` with 32 or more
   characters and a strong admin password. `WCM_ALLOW_INSECURE_DEFAULTS=true` is only
   for local development.
-- There is one admin account. Sign-in needs only its password. Use
-  `WCM_ADMIN_PASSWORD_HASH`, not a password in plain text. Each session contains `WCM_SESSION_VERSION`. If you change it, all sessions
-  stop.
+- There is one admin account. Sign-in needs only its password, `WCM_ADMIN_PASSWORD` in
+  `.env`. If you change it, all sessions stop; the same happens when you change
+  `WCM_SESSION_VERSION`.
 - The dashboard and the newest image of each camera are public (read only). Without
   sign-in, the dashboard does not show error details, events or the free disk space.
   Do not expose the service if the camera images must stay private.
@@ -427,8 +426,8 @@ docker compose logs --tail 100 app
 - The service follows a camera redirect only to the same origin. It never changes from
   HTTPS to HTTP. Thus, it does not send credentials to a different host.
 - SSH host keys are strict by default. You can turn this off for each destination.
-- `setup.sh` makes `.env` and the backups with mode `0600`. It shows the generated admin
-  password once and stores only its hash.
+- `setup.sh` makes `.env` and the backups with mode `0600`. `.env` holds the admin
+  password in plain text and `WCM_SECRET_KEY`: treat it like a password.
 - The container process runs as `WCM_PUID:WCM_PGID` (default 1000). The container
   corrects the owner of the volumes at start. It does not do a recursive `chown` at
   each start.

@@ -108,6 +108,38 @@ def test_login_needs_only_the_password(client):
     assert client.get("/cameras", follow_redirects=False).status_code == 200
 
 
+def test_changed_password_ends_existing_sessions(client, monkeypatch):
+    login(client)
+    assert client.get("/cameras", follow_redirects=False).status_code == 200
+    monkeypatch.setattr(get_settings(), "admin_password", "a-new-password-2026")
+    response = client.get("/cameras", follow_redirects=False)
+    assert response.status_code == 303
+    assert "/login" in response.headers["location"]
+
+
+def test_plain_password_wins_over_legacy_hash(client, monkeypatch):
+    from app.crypto import hash_password
+
+    settings = get_settings()
+    monkeypatch.setattr(settings, "admin_password_hash", hash_password("the-old-hashed-one"))
+    client.cookies.clear()
+    token = token_from(client.get("/login").text)
+    old = client.post(
+        "/login", data={"password": "the-old-hashed-one", "_csrf": token}, follow_redirects=False
+    )
+    assert old.status_code == 400
+    login(client)
+
+    # Only the 0.7 hash left: it still signs in until WCM_ADMIN_PASSWORD is set.
+    monkeypatch.setattr(settings, "admin_password", "")
+    client.cookies.clear()
+    token = token_from(client.get("/login").text)
+    ok = client.post(
+        "/login", data={"password": "the-old-hashed-one", "_csrf": token}, follow_redirects=False
+    )
+    assert ok.status_code == 303
+
+
 def test_dashboard_is_public_and_hides_admin_details(client):
     login(client)
     token = token_from(client.get("/cameras").text)
