@@ -9,6 +9,14 @@
   <form method="post" action="{{ root }}/login">
     <input type="hidden" name="_csrf" value="{{ csrf }}">
     <input type="hidden" name="next" value="{{ next }}">
+    {# iOS AutoFill (iCloud Keychain, Strongbox and other password managers) only offers
+       credentials when the form has a user name field. Sign-in is password-only, so this
+       field stays invisible and out of the tab order; the server ignores its value. #}
+    <div class="autofill-only" aria-hidden="true">
+      <label for="username">{{ t("Username") }}</label>
+      <input id="username" name="username" type="text" value="admin"
+             autocomplete="username" tabindex="-1">
+    </div>
     <label>{{ t("Password") }}
       <input type="password" name="password" autocomplete="current-password" autofocus required>
     </label>

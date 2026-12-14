@@ -285,7 +285,9 @@ Deletes cascade for snapshots/transfers/links; event references are set to NULL.
 ## 10. Web GUI
 
 - Login, logout; single admin, password only, from env (`WCM_ADMIN_PASSWORD`, plain text,
-  read at each start; a change ends all sessions). See ADR 0037.
+  read at each start; a change ends all sessions). See ADR 0037. The form carries a
+  hidden user name field so browser and iOS password managers (e.g. Strongbox) offer
+  AutoFill; the server ignores it.
 - Dashboard: online/offline/stale counts, availability 24 h / 7 d / 30 d per camera,
   upload success rate and volume per destination, queue length, oldest pending item,
   free disk space with warning < 1 GB, recent events, next runs, latest thumbnail
