@@ -98,7 +98,7 @@ def test_login_checks_configured_username_and_password(client):
     client.cookies.clear()
     page = client.get("/login")
     assert 'name="username"' in page.text
-    assert 'value="admin"' in page.text
+    assert 'value="admin"' not in page.text
     assert 'autocomplete="username"' in page.text
     assert 'autocomplete="current-password"' in page.text
     assert "autofill-only" not in page.text
@@ -129,7 +129,7 @@ def test_admin_username_is_configurable(client, monkeypatch):
     monkeypatch.setattr(get_settings(), "admin_user", "operator")
     client.cookies.clear()
     page = client.get("/login")
-    assert 'value="operator"' in page.text
+    assert 'value="operator"' not in page.text
     token = token_from(page.text)
     wrong = client.post(
         "/login",

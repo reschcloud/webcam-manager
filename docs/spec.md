@@ -286,8 +286,9 @@ Deletes cascade for snapshots/transfers/links; event references are set to NULL.
 
 - Login, logout; single admin from env (`WCM_ADMIN_USER`, default `admin`, and
   `WCM_ADMIN_PASSWORD`, both plain text, read at each start; a change to either ends all
-  sessions). See ADR 0037 and ADR 0040. The form shows and checks the user name so browser
-  and iOS password managers (e.g. Strongbox) recognise it and offer AutoFill. The optional checkbox
+  sessions). See ADR 0037, ADR 0040 and ADR 0041. The form has empty user name and
+  password fields and checks both values so browser and iOS password managers
+  (e.g. Strongbox) recognise it and offer AutoFill. The optional checkbox
   *Stay signed in* keeps the sign-in for `WCM_REMEMBER_MAX_AGE` (30 days) instead of
   `WCM_SESSION_MAX_AGE` (12 hours). See ADR 0039.
 - Dashboard: online/offline/stale counts, availability 24 h / 7 d / 30 d per camera,

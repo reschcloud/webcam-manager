@@ -1,6 +1,6 @@
 # 0040 – The admin user name is configurable via WCM_ADMIN_USER
 
-- Status: accepted
+- Status: accepted (prefill changed by 0041)
 - Date: 2026-12-15
 
 ## Context

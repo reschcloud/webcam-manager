@@ -204,7 +204,6 @@ async def login_page(request: Request):
         next=next_value,
         expired=request.query_params.get("expired") == "1",
         remember=False,
-        admin_user=get_settings().admin_user,
     )
 
 
@@ -222,7 +221,6 @@ async def login(request: Request):
             error=t("Too many sign-in attempts. Wait one minute, then try again."),
             next=safe_next(form_text(form, "next")),
             remember=remember,
-            admin_user=settings.admin_user,
             status_code=429,
         )
     username = form_text(form, "username")
@@ -237,7 +235,6 @@ async def login(request: Request):
             error=t("The user name or password is not correct."),
             next=safe_next(form_text(form, "next")),
             remember=remember,
-            admin_user=settings.admin_user,
             status_code=400,
         )
     request.session.clear()

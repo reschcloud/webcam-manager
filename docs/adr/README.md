@@ -45,4 +45,5 @@ rewritten; a changed decision gets a new ADR that supersedes the old one.
 | [0037](0037-admin-password-in-plain-text.md) | The GUI password is a plain-text value in .env | accepted |
 | [0038](0038-sign-in-shows-the-admin-user-name.md) | The sign-in form shows the user name admin | superseded by 0040 |
 | [0039](0039-stay-signed-in.md) | "Stay signed in" extends the sign-in with a separate cookie | accepted |
-| [0040](0040-configurable-admin-user-name.md) | The admin user name is configurable via WCM_ADMIN_USER | accepted |
+| [0040](0040-configurable-admin-user-name.md) | The admin user name is configurable via WCM_ADMIN_USER | accepted (prefill changed by 0041) |
+| [0041](0041-sign-in-does-not-prefill-the-user-name.md) | The sign-in form does not prefill the user name | accepted |
