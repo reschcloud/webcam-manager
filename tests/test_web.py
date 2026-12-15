@@ -96,11 +96,12 @@ def test_unauthenticated_redirect_and_csrf(client):
 def test_login_needs_only_the_password(client):
     client.cookies.clear()
     page = client.get("/login")
-    # Password managers need a user name field to recognise the form. It is hidden and ignored.
+    # The form shows the fixed user name so password managers match it; the server ignores it.
     assert 'name="username"' in page.text
+    assert 'value="admin"' in page.text
     assert 'autocomplete="username"' in page.text
     assert 'autocomplete="current-password"' in page.text
-    assert "autofill-only" in page.text
+    assert "autofill-only" not in page.text
     token = token_from(page.text)
     wrong = client.post(
         "/login", data={"password": "wrong", "_csrf": token}, follow_redirects=False

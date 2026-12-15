@@ -34,7 +34,7 @@ rewritten; a changed decision gets a new ADR that supersedes the old one.
 | [0026](0026-audit-hardening.md) | Hardening after the security, stability and UX audit | accepted |
 | [0027](0027-email-and-telegram-destinations.md) | Email and Telegram destinations | accepted |
 | [0028](0028-message-destinations-send-at-run-time.md) | Email and Telegram destinations send at run time; fixed local file names | accepted |
-| [0029](0029-public-dashboard-and-password-only-sign-in.md) | Public dashboard and password-only sign-in | accepted |
+| [0029](0029-public-dashboard-and-password-only-sign-in.md) | Public dashboard and password-only sign-in | accepted (sign-in form shows a user name, changed by ADR 0038) |
 | [0030](0030-dashboard-lightbox-and-update-check.md) | Dashboard lightbox and release update check | accepted (update check superseded by 0033, signed-out tiles changed by 0036) |
 | [0031](0031-follow-project-standard-1-0.md) | Follow the reschcloud project standard 1.0 | accepted |
 | [0032](0032-install-and-update-with-setup-sh.md) | Install and update with setup.sh | accepted |
@@ -43,3 +43,4 @@ rewritten; a changed decision gets a new ADR that supersedes the old one.
 | [0035](0035-design-principles.md) | Follow the shared design principles | accepted |
 | [0036](0036-signed-out-tiles-open-lightbox.md) | Signed-out dashboard tiles open the lightbox | accepted |
 | [0037](0037-admin-password-in-plain-text.md) | The GUI password is a plain-text value in .env | accepted |
+| [0038](0038-sign-in-shows-the-admin-user-name.md) | The sign-in form shows the user name admin | accepted |
