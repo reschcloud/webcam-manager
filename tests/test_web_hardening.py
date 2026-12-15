@@ -313,6 +313,65 @@ def test_session_has_an_absolute_lifetime(client, monkeypatch):
     assert "expired=1" in response.headers["location"]
 
 
+def _login_with_remember(client: TestClient, remember: bool) -> object:
+    client.cookies.clear()
+    token = token_from(client.get("/login").text)
+    data = {"password": "admin", "_csrf": token, "next": "/"}
+    if remember:
+        data["remember"] = "1"
+    response = client.post("/login", data=data, follow_redirects=False)
+    assert response.status_code == 303
+    return response
+
+
+def test_login_form_offers_stay_signed_in(client):
+    client.cookies.clear()
+    page = client.get("/login")
+    assert 'name="remember"' in page.text
+    assert "Stay signed in" in page.text
+
+
+def test_stay_signed_in_restores_session_after_session_cookie_is_lost(client):
+    response = _login_with_remember(client, remember=True)
+    assert "Max-Age=2592000" in response.headers.get("set-cookie", "")
+    remember = client.cookies.get("wcm_remember")
+    assert remember
+    client.cookies.delete("wcm_session")
+    assert client.cookies.get("wcm_session") is None
+    page = client.get("/cameras")
+    assert page.status_code == 200
+    assert token_from(page.text)
+
+
+def test_remember_session_has_an_absolute_lifetime(client, monkeypatch):
+    _login_with_remember(client, remember=True)
+    assert client.get("/cameras", follow_redirects=False).status_code == 200
+    monkeypatch.setattr(get_settings(), "remember_max_age", -1)
+    response = client.get("/cameras", follow_redirects=False)
+    assert response.status_code == 303
+    assert "expired=1" in response.headers["location"]
+
+
+def test_login_without_remember_clears_an_old_remember_cookie(client):
+    _login_with_remember(client, remember=True)
+    token = token_from(client.get("/cameras").text)
+    response = client.post(
+        "/login",
+        data={"password": "admin", "_csrf": token, "next": "/"},
+        follow_redirects=False,
+    )
+    assert response.status_code == 303
+    assert client.cookies.get("wcm_remember") is None
+
+
+def test_logout_clears_the_remember_cookie(client):
+    _login_with_remember(client, remember=True)
+    token = token_from(client.get("/cameras").text)
+    response = client.post("/logout", data={"_csrf": token}, follow_redirects=False)
+    assert response.status_code == 303
+    assert client.cookies.get("wcm_remember") is None
+
+
 def test_login_body_is_limited(client):
     client.cookies.clear()
     response = client.post(

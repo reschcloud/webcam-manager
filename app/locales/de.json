@@ -362,6 +362,7 @@
   "Source": "Quelle",
   "Stats retention must be between 0 and 3650 days.": "Die Aufbewahrung der Statistik muss zwischen 0 und 3650 Tagen liegen.",
   "Status": "Status",
+  "Stay signed in": "Angemeldet bleiben",
   "Storage": "Speicher",
   "TLS certificate expired": "TLS-Zertifikat abgelaufen",
   "TLS certificate expires soon": "TLS-Zertifikat läuft bald ab",

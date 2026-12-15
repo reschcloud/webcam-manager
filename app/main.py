@@ -261,28 +261,50 @@ def create_app() -> FastAPI:
         settings = get_settings()
         session_user = request.session.get("user")
         had_session = bool(session_user)
-        if session_user and (
-            request.session.get("sv") != settings.session_version
-            or request.session.get("pw") != password_fingerprint(settings)
-            or not _session_fresh(request.session.get("iat"), settings.session_max_age)
-        ):
-            # The version or the password changed, or the session reached its maximum life.
-            # The cookie expiry moves with each response, so it is not sufficient alone.
-            request.session.clear()
-            session_user = None
+        if session_user:
+            lifetime = (
+                settings.remember_max_age
+                if request.session.get("remember")
+                else settings.session_max_age
+            )
+            if (
+                request.session.get("sv") != settings.session_version
+                or request.session.get("pw") != password_fingerprint(settings)
+                or not _session_fresh(request.session.get("iat"), lifetime)
+            ):
+                # The version or the password changed, or the session reached its maximum
+                # life. The cookie expiry moves with each response, so it is not sufficient
+                # alone.
+                request.session.clear()
+                session_user = None
+        if not session_user and auth.restore_remember(request):
+            session_user = request.session.get("user")
+        clear_remember = (
+            bool(request.cookies.get(auth.REMEMBER_COOKIE))
+            and not session_user
+            and not (path == "/login" and request.method == "POST")
+        )
         if not is_public and not session_user:
             if is_fetch(request):
-                return JSONResponse(
+                response = JSONResponse(
                     {"error": i18n.t("Your session is expired. Load the page again and sign in.")},
                     status_code=401,
                 )
+                if clear_remember:
+                    auth.clear_remember_cookie(response)
+                return response
             target = f"{root}/login" if root else "/login"
             query = request.url.query
             params = {"next": path + (f"?{query}" if query else "")}
             if had_session or request.method != "GET":
                 params["expired"] = "1"
-            return RedirectResponse(f"{target}?{urlencode(params)}", status_code=303)
+            response = RedirectResponse(f"{target}?{urlencode(params)}", status_code=303)
+            if clear_remember:
+                auth.clear_remember_cookie(response)
+            return response
         response = await call_next(request)
+        if clear_remember:
+            auth.clear_remember_cookie(response)
         response.headers.setdefault(
             "Content-Security-Policy",
             "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; "

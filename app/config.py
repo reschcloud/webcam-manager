@@ -41,6 +41,7 @@ class Settings(BaseSettings):
     root_path: str = ""
     cookie_secure: bool = True
     session_max_age: int = 12 * 3600
+    remember_max_age: int = 30 * 24 * 3600
 
     trusted_proxies: str = ""
     max_fetch_concurrency: int = 8

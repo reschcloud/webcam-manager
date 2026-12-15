@@ -44,3 +44,4 @@ rewritten; a changed decision gets a new ADR that supersedes the old one.
 | [0036](0036-signed-out-tiles-open-lightbox.md) | Signed-out dashboard tiles open the lightbox | accepted |
 | [0037](0037-admin-password-in-plain-text.md) | The GUI password is a plain-text value in .env | accepted |
 | [0038](0038-sign-in-shows-the-admin-user-name.md) | The sign-in form shows the user name admin | accepted |
+| [0039](0039-stay-signed-in.md) | "Stay signed in" extends the sign-in with a separate cookie | accepted |

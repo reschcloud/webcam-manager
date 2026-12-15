@@ -16,6 +16,7 @@
     <label>{{ t("Password") }}
       <input type="password" name="password" autocomplete="current-password" autofocus required>
     </label>
+    <label class="check"><input type="checkbox" name="remember" value="1" {% if remember %}checked{% endif %}> {{ t("Stay signed in") }}</label>
     <button class="btn primary" type="submit">{{ t("Sign in") }}</button>
   </form>
 </div>

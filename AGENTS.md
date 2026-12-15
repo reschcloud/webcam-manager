@@ -79,7 +79,8 @@ docker compose -f compose.yaml -f compose.dev.yaml up -d --build
 - **Startup fails closed** on default/short secrets or the default admin password;
   `WCM_ALLOW_INSECURE_DEFAULTS=true` is development-only. Sessions carry
   `WCM_SESSION_VERSION` and a fingerprint of the password; changing either invalidates
-  all sessions.
+  all sessions. "Stay signed in" adds a signed `wcm_remember` cookie that restores the
+  session until `WCM_REMEMBER_MAX_AGE` (ADR 0039).
 - **The GUI password is `WCM_ADMIN_PASSWORD` in `.env`, in plain text** (ADR 0037).
   `WCM_ADMIN_PASSWORD_HASH` is a legacy fallback for 0.7 installations, used only while
   the plain text is empty; do not document or extend it.

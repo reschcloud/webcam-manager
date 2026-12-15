@@ -10,10 +10,11 @@ from collections import deque
 from ipaddress import IPv6Address, ip_address, ip_network
 
 from fastapi import APIRouter, Request
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, Response
+from itsdangerous import BadSignature, URLSafeTimedSerializer
 
-from ..config import get_settings
-from ..crypto import password_fingerprint, verify_password
+from ..config import Settings, get_settings
+from ..crypto import derive_key, password_fingerprint, verify_password
 from ..i18n import t
 from .common import (
     flash,
@@ -109,6 +110,70 @@ async def _rate_limited(ip: str) -> bool:
 
 
 ADMIN_SESSION_USER = "admin"
+REMEMBER_COOKIE = "wcm_remember"
+
+
+def _remember_serializer(settings: Settings) -> URLSafeTimedSerializer:
+    return URLSafeTimedSerializer(
+        derive_key(settings.secret_key, "remember-login").hex(),
+        salt="webcam-manager-remember",
+    )
+
+
+def set_remember_cookie(response: Response, settings: Settings) -> None:
+    """Keep the sign-in alive after the normal session expires (ADR 0039)."""
+    token = _remember_serializer(settings).dumps(
+        {
+            "pw": password_fingerprint(settings),
+            "sv": settings.session_version,
+        }
+    )
+    response.set_cookie(
+        REMEMBER_COOKIE,
+        token,
+        max_age=settings.remember_max_age,
+        path="/",
+        httponly=True,
+        secure=settings.cookie_secure,
+        samesite="lax",
+    )
+
+
+def clear_remember_cookie(response: Response) -> None:
+    response.delete_cookie(REMEMBER_COOKIE, path="/")
+
+
+def restore_remember(request: Request) -> bool:
+    """Rebuild the session from a valid "Stay signed in" cookie."""
+    settings = get_settings()
+    raw = request.cookies.get(REMEMBER_COOKIE)
+    if not raw:
+        return False
+    try:
+        data, issued = _remember_serializer(settings).loads(
+            raw,
+            max_age=settings.remember_max_age,
+            return_timestamp=True,
+        )
+    except BadSignature:
+        return False
+    if not isinstance(data, dict):
+        return False
+    fingerprint = password_fingerprint(settings)
+    if data.get("pw") != fingerprint or data.get("sv") != settings.session_version:
+        return False
+    issued_at = issued.timestamp()
+    age = time.time() - issued_at
+    if age < 0 or age > settings.remember_max_age:
+        return False
+    request.session.clear()
+    request.session["user"] = ADMIN_SESSION_USER
+    request.session["sv"] = settings.session_version
+    request.session["pw"] = fingerprint
+    request.session["iat"] = int(issued_at)
+    request.session["csrf"] = ""
+    request.session["remember"] = True
+    return True
 
 
 def _check_password(password: str) -> bool:
@@ -129,6 +194,7 @@ async def login_page(request: Request):
         "login.html",
         next=next_value,
         expired=request.query_params.get("expired") == "1",
+        remember=False,
     )
 
 
@@ -137,12 +203,14 @@ async def login(request: Request):
     form = await request.form()
     verify_csrf(request, form)
     ip = client_ip(request)
+    remember = form_text(form, "remember") == "1"
     if await _rate_limited(ip):
         return render(
             request,
             "login.html",
             error=t("Too many sign-in attempts. Wait one minute, then try again."),
             next=safe_next(form_text(form, "next")),
+            remember=remember,
             status_code=429,
         )
     password = str(form.get("password", ""))
@@ -153,16 +221,24 @@ async def login(request: Request):
             "login.html",
             error=t("The password is not correct."),
             next=safe_next(form_text(form, "next")),
+            remember=remember,
             status_code=400,
         )
+    settings = get_settings()
     request.session.clear()
     request.session["user"] = ADMIN_SESSION_USER
-    request.session["sv"] = get_settings().session_version
-    request.session["pw"] = password_fingerprint(get_settings())
+    request.session["sv"] = settings.session_version
+    request.session["pw"] = password_fingerprint(settings)
     request.session["iat"] = int(time.time())
     request.session["csrf"] = ""
+    request.session["remember"] = remember
     flash(request, t("You are signed in."))
-    return redirect_to(request, safe_next(form_text(form, "next")))
+    response = redirect_to(request, safe_next(form_text(form, "next")))
+    if remember:
+        set_remember_cookie(response, settings)
+    else:
+        clear_remember_cookie(response)
+    return response
 
 
 @router.post("/logout", name="logout")
@@ -171,4 +247,6 @@ async def logout(request: Request):
     verify_csrf(request, form)
     request.session.clear()
     # The dashboard is public. Show it after sign-out.
-    return redirect_to(request, "/")
+    response = redirect_to(request, "/")
+    clear_remember_cookie(response)
+    return response

@@ -101,6 +101,8 @@ change: `docker compose up -d`.
 | `WCM_SECRET_KEY_PREVIOUS` | empty | Old key for decryption only, during a key rotation. |
 | `WCM_ADMIN_PASSWORD` | set by `setup.sh` | GUI password, at least 12 characters. Read at each start; a change signs everyone out. |
 | `WCM_SESSION_VERSION` | `1` | If you change it, all sessions stop. |
+| `WCM_SESSION_MAX_AGE` | `43200` | Lifetime of a sign-in in seconds (12 hours). |
+| `WCM_REMEMBER_MAX_AGE` | `2592000` | Lifetime with "Stay signed in" checked, in seconds (30 days). |
 | `WCM_TLS` | `self-signed` | `self-signed`, `custom` or `off` (plain HTTP behind a reverse proxy). |
 | `WCM_SSL_CERTFILE` / `WCM_SSL_KEYFILE` | `/data/certs/server.crt\|key` | Certificate paths in the container (`data/certs/` on the host). |
 | `WCM_CERT_HOST` | asked by `setup.sh` | Host name in the generated certificate. |
@@ -409,9 +411,10 @@ docker compose logs --tail 100 app
   admin password. Use `setup.sh`, or set a `WCM_SECRET_KEY` with 32 or more
   characters and a strong admin password. `WCM_ALLOW_INSECURE_DEFAULTS=true` is only
   for local development.
-- There is one admin account. Sign-in needs only its password, `WCM_ADMIN_PASSWORD` in
-  `.env`. If you change it, all sessions stop; the same happens when you change
-  `WCM_SESSION_VERSION`.
+- There is one admin account, user name `admin`. Sign-in needs only its password,
+  `WCM_ADMIN_PASSWORD` in `.env`. If you change it, all sessions stop; the same happens
+  when you change `WCM_SESSION_VERSION`. A session ends after 12 hours unless the user
+  checks *Stay signed in*; then it lasts 30 days (both configurable, see the table above).
 - The dashboard and the newest image of each camera are public (read only). Without
   sign-in, the dashboard does not show error details, events or the free disk space.
   Do not expose the service if the camera images must stay private.
