@@ -43,7 +43,7 @@ def login(client: TestClient) -> str:
     token = token_from(client.get("/login").text)
     response = client.post(
         "/login",
-        data={"password": "admin", "_csrf": token, "next": "/"},
+        data={"username": "admin", "password": "admin", "_csrf": token, "next": "/"},
         follow_redirects=False,
     )
     assert response.status_code == 303
@@ -316,7 +316,7 @@ def test_session_has_an_absolute_lifetime(client, monkeypatch):
 def _login_with_remember(client: TestClient, remember: bool) -> object:
     client.cookies.clear()
     token = token_from(client.get("/login").text)
-    data = {"password": "admin", "_csrf": token, "next": "/"}
+    data = {"username": "admin", "password": "admin", "_csrf": token, "next": "/"}
     if remember:
         data["remember"] = "1"
     response = client.post("/login", data=data, follow_redirects=False)
@@ -343,6 +343,17 @@ def test_stay_signed_in_restores_session_after_session_cookie_is_lost(client):
     assert token_from(page.text)
 
 
+def test_changed_username_ends_a_remembered_session(client, monkeypatch):
+    _login_with_remember(client, remember=True)
+    assert client.get("/cameras", follow_redirects=False).status_code == 200
+    client.cookies.delete("wcm_session")
+    monkeypatch.setattr(get_settings(), "admin_user", "operator")
+    response = client.get("/cameras", follow_redirects=False)
+    assert response.status_code == 303
+    assert "/login" in response.headers["location"]
+    assert client.cookies.get("wcm_remember") is None
+
+
 def test_remember_session_has_an_absolute_lifetime(client, monkeypatch):
     _login_with_remember(client, remember=True)
     assert client.get("/cameras", follow_redirects=False).status_code == 200
@@ -357,7 +368,7 @@ def test_login_without_remember_clears_an_old_remember_cookie(client):
     token = token_from(client.get("/cameras").text)
     response = client.post(
         "/login",
-        data={"password": "admin", "_csrf": token, "next": "/"},
+        data={"username": "admin", "password": "admin", "_csrf": token, "next": "/"},
         follow_redirects=False,
     )
     assert response.status_code == 303

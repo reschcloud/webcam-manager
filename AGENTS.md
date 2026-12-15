@@ -81,13 +81,14 @@ docker compose -f compose.yaml -f compose.dev.yaml up -d --build
   `WCM_SESSION_VERSION` and a fingerprint of the password; changing either invalidates
   all sessions. "Stay signed in" adds a signed `wcm_remember` cookie that restores the
   session until `WCM_REMEMBER_MAX_AGE` (ADR 0039).
-- **The GUI password is `WCM_ADMIN_PASSWORD` in `.env`, in plain text** (ADR 0037).
+- **The GUI login is `WCM_ADMIN_USER` and `WCM_ADMIN_PASSWORD` in `.env`, in plain text**
+  (ADR 0037, ADR 0040).
   `WCM_ADMIN_PASSWORD_HASH` is a legacy fallback for 0.7 installations, used only while
   the plain text is empty; do not document or extend it.
 - **The dashboard is public** (`/` and `/cameras/<id>/latest.jpg`, `PUBLIC_PATHS` in
   `app/main.py`). Without a session it must not show issue details, events, disk space
-  or admin links (`{% if user %}` in `dashboard.html`). Sign-in is password only; there
-  is no user name (ADR 0029).
+  or admin links (`{% if user %}` in `dashboard.html`). Sign-in checks the configured
+  `WCM_ADMIN_USER` (default `admin`) and `WCM_ADMIN_PASSWORD` (ADR 0040).
 - **Update check** (`app/updatecheck.py`, ADR 0033): at most one request a day, never in
   a `dev` build, link built from the version, hint and version admin-only (the dashboard
   is public); `WCM_UPDATE_CHECK=false` in tests.

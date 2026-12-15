@@ -109,7 +109,6 @@ async def _rate_limited(ip: str) -> bool:
         return False
 
 
-ADMIN_SESSION_USER = "admin"
 REMEMBER_COOKIE = "wcm_remember"
 
 
@@ -124,6 +123,7 @@ def set_remember_cookie(response: Response, settings: Settings) -> None:
     """Keep the sign-in alive after the normal session expires (ADR 0039)."""
     token = _remember_serializer(settings).dumps(
         {
+            "user": settings.admin_user,
             "pw": password_fingerprint(settings),
             "sv": settings.session_version,
         }
@@ -160,14 +160,18 @@ def restore_remember(request: Request) -> bool:
     if not isinstance(data, dict):
         return False
     fingerprint = password_fingerprint(settings)
-    if data.get("pw") != fingerprint or data.get("sv") != settings.session_version:
+    if (
+        data.get("user") != settings.admin_user
+        or data.get("pw") != fingerprint
+        or data.get("sv") != settings.session_version
+    ):
         return False
     issued_at = issued.timestamp()
     age = time.time() - issued_at
     if age < 0 or age > settings.remember_max_age:
         return False
     request.session.clear()
-    request.session["user"] = ADMIN_SESSION_USER
+    request.session["user"] = settings.admin_user
     request.session["sv"] = settings.session_version
     request.session["pw"] = fingerprint
     request.session["iat"] = int(issued_at)
@@ -184,6 +188,11 @@ def _check_password(password: str) -> bool:
     return hmac.compare_digest(password.encode("utf-8"), settings.admin_password.encode("utf-8"))
 
 
+def _check_username(username: str) -> bool:
+    settings = get_settings()
+    return hmac.compare_digest(username.encode("utf-8"), settings.admin_user.encode("utf-8"))
+
+
 @router.get("/login", response_class=HTMLResponse, name="login")
 async def login_page(request: Request):
     if request.session.get("user"):
@@ -195,6 +204,7 @@ async def login_page(request: Request):
         next=next_value,
         expired=request.query_params.get("expired") == "1",
         remember=False,
+        admin_user=get_settings().admin_user,
     )
 
 
@@ -204,6 +214,7 @@ async def login(request: Request):
     verify_csrf(request, form)
     ip = client_ip(request)
     remember = form_text(form, "remember") == "1"
+    settings = get_settings()
     if await _rate_limited(ip):
         return render(
             request,
@@ -211,22 +222,26 @@ async def login(request: Request):
             error=t("Too many sign-in attempts. Wait one minute, then try again."),
             next=safe_next(form_text(form, "next")),
             remember=remember,
+            admin_user=settings.admin_user,
             status_code=429,
         )
+    username = form_text(form, "username")
     password = str(form.get("password", ""))
+    username_ok = _check_username(username)
     # scrypt is slow by design. Do not run it on the event loop.
-    if not await asyncio.to_thread(_check_password, password):
+    password_ok = await asyncio.to_thread(_check_password, password)
+    if not (username_ok and password_ok):
         return render(
             request,
             "login.html",
-            error=t("The password is not correct."),
+            error=t("The user name or password is not correct."),
             next=safe_next(form_text(form, "next")),
             remember=remember,
+            admin_user=settings.admin_user,
             status_code=400,
         )
-    settings = get_settings()
     request.session.clear()
-    request.session["user"] = ADMIN_SESSION_USER
+    request.session["user"] = settings.admin_user
     request.session["sv"] = settings.session_version
     request.session["pw"] = password_fingerprint(settings)
     request.session["iat"] = int(time.time())

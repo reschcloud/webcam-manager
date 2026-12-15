@@ -402,7 +402,7 @@
   "The last 20 images for this destination": "Die letzten 20 Bilder für dieses Ziel",
   "The page is out of date. Reload it and try again.": "Die Seite ist veraltet. Laden Sie sie neu und versuchen Sie es erneut.",
   "The page or the item does not exist.": "Die Seite oder der Eintrag existiert nicht.",
-  "The password is not correct.": "Das Passwort ist nicht richtig.",
+  "The user name or password is not correct.": "Benutzername oder Passwort ist nicht korrekt.",
   "The placeholder image must be smaller than 10 MB.": "Das Platzhalterbild muss kleiner als 10 MB sein.",
   "The port must be 1 to 65535.": "Der Port muss zwischen 1 und 65535 liegen.",
   "The recovery threshold must be 1 to 100.": "Die Erholungsschwelle muss zwischen 1 und 100 liegen.",

@@ -23,6 +23,7 @@ class Settings(BaseSettings):
     # The GUI password, in plain text, read on every start (ADR 0037). Up to 0.7 setup.sh
     # stored only a scrypt hash: WCM_ADMIN_PASSWORD_HASH is still accepted while
     # WCM_ADMIN_PASSWORD is empty, so those installations keep working until switched.
+    admin_user: str = "admin"
     admin_password: str = "admin"
     admin_password_hash: str | None = None
 
@@ -73,6 +74,16 @@ class Settings(BaseSettings):
             ZoneInfo(value)
         except Exception as exc:
             raise ValueError(f"unknown timezone {value!r}") from exc
+        return value
+
+    @field_validator("admin_user")
+    @classmethod
+    def _valid_admin_user(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("WCM_ADMIN_USER must not be empty")
+        if len(value) > 128 or any(ord(char) < 32 for char in value):
+            raise ValueError("WCM_ADMIN_USER contains invalid characters")
         return value
 
     @field_validator("root_path")

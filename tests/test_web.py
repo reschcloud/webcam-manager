@@ -48,6 +48,7 @@ def login(client: TestClient) -> str:
     response = client.post(
         "/login",
         data={
+            "username": "admin",
             "password": "admin",
             "_csrf": token,
             "next": "/",
@@ -93,28 +94,64 @@ def test_unauthenticated_redirect_and_csrf(client):
     assert response.status_code == 403
 
 
-def test_login_needs_only_the_password(client):
+def test_login_checks_configured_username_and_password(client):
     client.cookies.clear()
     page = client.get("/login")
-    # The form shows the fixed user name so password managers match it; the server ignores it.
     assert 'name="username"' in page.text
     assert 'value="admin"' in page.text
     assert 'autocomplete="username"' in page.text
     assert 'autocomplete="current-password"' in page.text
     assert "autofill-only" not in page.text
     token = token_from(page.text)
-    wrong = client.post(
-        "/login", data={"password": "wrong", "_csrf": token}, follow_redirects=False
+    wrong_password = client.post(
+        "/login",
+        data={"username": "admin", "password": "wrong", "_csrf": token},
+        follow_redirects=False,
     )
-    assert wrong.status_code == 400
-    assert "password is not correct" in wrong.text
-    ok = client.post(
+    assert wrong_password.status_code == 400
+    assert "user name or password is not correct" in wrong_password.text
+    wrong_user = client.post(
         "/login",
         data={"username": "someone-else", "password": "admin", "_csrf": token},
         follow_redirects=False,
     )
+    assert wrong_user.status_code == 400
+    ok = client.post(
+        "/login",
+        data={"username": "admin", "password": "admin", "_csrf": token},
+        follow_redirects=False,
+    )
     assert ok.status_code == 303
     assert client.get("/cameras", follow_redirects=False).status_code == 200
+
+
+def test_admin_username_is_configurable(client, monkeypatch):
+    monkeypatch.setattr(get_settings(), "admin_user", "operator")
+    client.cookies.clear()
+    page = client.get("/login")
+    assert 'value="operator"' in page.text
+    token = token_from(page.text)
+    wrong = client.post(
+        "/login",
+        data={"username": "admin", "password": "admin", "_csrf": token},
+        follow_redirects=False,
+    )
+    assert wrong.status_code == 400
+    ok = client.post(
+        "/login",
+        data={"username": "operator", "password": "admin", "_csrf": token},
+        follow_redirects=False,
+    )
+    assert ok.status_code == 303
+
+
+def test_changed_username_ends_existing_sessions(client, monkeypatch):
+    login(client)
+    assert client.get("/cameras", follow_redirects=False).status_code == 200
+    monkeypatch.setattr(get_settings(), "admin_user", "operator")
+    response = client.get("/cameras", follow_redirects=False)
+    assert response.status_code == 303
+    assert "expired=1" in response.headers["location"]
 
 
 def test_changed_password_ends_existing_sessions(client, monkeypatch):
@@ -134,7 +171,9 @@ def test_plain_password_wins_over_legacy_hash(client, monkeypatch):
     client.cookies.clear()
     token = token_from(client.get("/login").text)
     old = client.post(
-        "/login", data={"password": "the-old-hashed-one", "_csrf": token}, follow_redirects=False
+        "/login",
+        data={"username": "admin", "password": "the-old-hashed-one", "_csrf": token},
+        follow_redirects=False,
     )
     assert old.status_code == 400
     login(client)
@@ -144,7 +183,9 @@ def test_plain_password_wins_over_legacy_hash(client, monkeypatch):
     client.cookies.clear()
     token = token_from(client.get("/login").text)
     ok = client.post(
-        "/login", data={"password": "the-old-hashed-one", "_csrf": token}, follow_redirects=False
+        "/login",
+        data={"username": "admin", "password": "the-old-hashed-one", "_csrf": token},
+        follow_redirects=False,
     )
     assert ok.status_code == 303
 

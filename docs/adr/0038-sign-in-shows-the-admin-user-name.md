@@ -1,6 +1,6 @@
 # 0038 – The sign-in form shows the user name admin
 
-- Status: accepted
+- Status: superseded by 0040
 - Date: 2026-12-15
 
 ## Context

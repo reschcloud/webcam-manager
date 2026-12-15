@@ -24,7 +24,7 @@ as `WCM_ADMIN_PASSWORD`; to change it, edit it there and run `docker compose up 
 
 Open `https://<server>:8443/` and accept the warning about the self-signed certificate.
 The dashboard is visible without sign-in. To change the configuration, select **Sign in**
-and type the password. There is no user name.
+and type the user name (`admin` by default, `WCM_ADMIN_USER` in `.env`) and the password.
 
 ## Update
 
@@ -99,6 +99,7 @@ change: `docker compose up -d`.
 | `WCM_UPDATE_CHECK` | `true` | Asks GitHub once a day for a newer release. `false` switches it off, also in the GUI. |
 | `WCM_SECRET_KEY` | random | Encrypts saved credentials and signs sessions. If you change it, the service cannot read the saved secrets. |
 | `WCM_SECRET_KEY_PREVIOUS` | empty | Old key for decryption only, during a key rotation. |
+| `WCM_ADMIN_USER` | `admin` | GUI user name. Read at each start; a change signs everyone out. |
 | `WCM_ADMIN_PASSWORD` | set by `setup.sh` | GUI password, at least 12 characters. Read at each start; a change signs everyone out. |
 | `WCM_SESSION_VERSION` | `1` | If you change it, all sessions stop. |
 | `WCM_SESSION_MAX_AGE` | `43200` | Lifetime of a sign-in in seconds (12 hours). |
@@ -411,10 +412,11 @@ docker compose logs --tail 100 app
   admin password. Use `setup.sh`, or set a `WCM_SECRET_KEY` with 32 or more
   characters and a strong admin password. `WCM_ALLOW_INSECURE_DEFAULTS=true` is only
   for local development.
-- There is one admin account, user name `admin`. Sign-in needs only its password,
-  `WCM_ADMIN_PASSWORD` in `.env`. If you change it, all sessions stop; the same happens
-  when you change `WCM_SESSION_VERSION`. A session ends after 12 hours unless the user
-  checks *Stay signed in*; then it lasts 30 days (both configurable, see the table above).
+- There is one admin account, user name `WCM_ADMIN_USER` (default `admin`) and password
+  `WCM_ADMIN_PASSWORD` in `.env`. If you change either, all sessions stop; the same
+  happens when you change `WCM_SESSION_VERSION`. A session ends after 12 hours unless
+  the user checks *Stay signed in*; then it lasts 30 days (both configurable, see the
+  table above).
 - The dashboard and the newest image of each camera are public (read only). Without
   sign-in, the dashboard does not show error details, events or the free disk space.
   Do not expose the service if the camera images must stay private.
