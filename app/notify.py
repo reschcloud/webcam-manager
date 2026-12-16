@@ -143,10 +143,48 @@ def send_email(config: NotificationConfig, subject: str, body: str) -> None:
         server.send_message(message)
 
 
-def send_telegram(config: NotificationConfig, subject: str, body: str) -> None:
+STATUS_EMOJI = {
+    "error": "❌",
+    "warn": "⚠️",
+    "ok": "✅",
+    "info": "ℹ️",
+}
+
+EVENT_STATUS = {
+    "camera_offline": "error",
+    "camera_recovery": "ok",
+    "camera_stale": "warn",
+    "destination_offline": "error",
+    "destination_recovery": "ok",
+    "fallback_failed": "error",
+    "uploads_expired": "error",
+    "disk_low": "error",
+    "disk_recovery": "ok",
+    "tls_expiring": "warn",
+    "tls_renewed": "ok",
+    "notification_failed": "warn",
+    "error": "error",
+}
+
+
+def format_telegram_message(status: str, message: str, timestamp: str) -> str:
+    """Telegram HTML in the standard format: app name, status emoji, message, timestamp."""
+    emoji = STATUS_EMOJI.get(status, STATUS_EMOJI["info"])
+    return (
+        "<b>Webcam Manager</b>\n\n"
+        f"{emoji} {html.escape(message, quote=False)}\n\n"
+        f"{html.escape(timestamp, quote=False)}"
+    )
+
+
+def _telegram_message(event: Event) -> str:
+    status = EVENT_STATUS.get(event.kind, "info")
+    return format_telegram_message(status, event.message, format_datetime(event.created_at))
+
+
+def send_telegram(config: NotificationConfig, text: str) -> None:
     if not config.telegram_token or not config.telegram_chat_ids:
         raise ValueError("Type the Telegram token and the chat IDs")
-    text = f"<b>{html.escape(subject)}</b>\n\n{html.escape(body)}"
     errors: list[str] = []
     for chat_id in config.telegram_chat_ids:
         try:
@@ -198,7 +236,7 @@ def _body(event: Event) -> str:
     return "\n".join(lines)
 
 
-def deliver(config: NotificationConfig, subject: str, body: str) -> list[str]:
+def deliver(config: NotificationConfig, subject: str, body: str, telegram_text: str) -> list[str]:
     errors: list[str] = []
     if config.smtp_enabled:
         try:
@@ -208,7 +246,7 @@ def deliver(config: NotificationConfig, subject: str, body: str) -> list[str]:
             log.warning("email notification failed: %s", exc)
     if config.telegram_enabled:
         try:
-            _with_retries(lambda: send_telegram(config, subject, body))
+            _with_retries(lambda: send_telegram(config, telegram_text))
         except Exception as exc:
             errors.append(f"telegram: {exc}")
             log.warning("telegram notification failed: %s", exc)
@@ -231,7 +269,7 @@ def _mark_notified(event_id: int) -> None:
             db.commit()
 
 
-def _prepare(event_id: int) -> tuple[NotificationConfig, str, str] | None:
+def _prepare(event_id: int) -> tuple[NotificationConfig, str, str, str] | None:
     """Load the data for one delivery. Return None if there is nothing to send."""
     with SessionLocal() as db:
         event = db.get(Event, event_id)
@@ -254,8 +292,9 @@ def _prepare(event_id: int) -> tuple[NotificationConfig, str, str] | None:
         event.notify_attempts = (event.notify_attempts or 0) + 1
         subject = _subject(event)
         body = _body(event)
+        telegram_text = _telegram_message(event)
         db.commit()
-    return config, subject, body
+    return config, subject, body, telegram_text
 
 
 def _record_delivery(event_id: int, errors: list[str]) -> None:
@@ -287,8 +326,8 @@ async def notify_event(event_id: int) -> bool:
         prepared = await asyncio.to_thread(_prepare, event_id)
         if prepared is None:
             return True
-        config, subject, body = prepared
-        errors = await asyncio.to_thread(deliver, config, subject, body)
+        config, subject, body, telegram_text = prepared
+        errors = await asyncio.to_thread(deliver, config, subject, body, telegram_text)
         await asyncio.to_thread(_record_delivery, event_id, errors)
         return not errors
     finally:
@@ -385,11 +424,5 @@ async def send_test_telegram() -> None:
     # Test the bot also when the notifications are off. Telegram destinations also use it.
     with SessionLocal() as db:
         config = load_config(db, _settings())
-    await asyncio.to_thread(
-        _with_retries,
-        lambda: send_telegram(
-            config,
-            "[Webcam Manager] Test message",
-            f"This is a test message sent at {format_datetime(utcnow())}.",
-        ),
-    )
+    text = format_telegram_message("info", "Test message", format_datetime(utcnow()))
+    await asyncio.to_thread(_with_retries, lambda: send_telegram(config, text))

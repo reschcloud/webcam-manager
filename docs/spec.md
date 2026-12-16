@@ -273,6 +273,9 @@ Deletes cascade for snapshots/transfers/links; event references are set to NULL.
 
 - Channels: SMTP (multiple recipients, STARTTLS/SSL/plain) and Telegram (bot token,
   multiple chat IDs, HTML parse mode with escaping).
+- Telegram message format (project standard section 12): line 1 bold `Webcam Manager`,
+  line 2 empty, line 3 status emoji and message, line 4 empty, line 5 timestamp.
+  Emojis: `❌` error, `⚠️` warning, `✅` recovery/ok, `ℹ️` neutral/test.
 - Triggers: camera offline/recovery, camera stale, destination offline/recovery,
   fallback upload failure. Each toggleable. Only on state transitions.
 - Per-camera `muted` flag (maintenance) suppresses notifications, not detection.

@@ -288,10 +288,11 @@ turn on or off each event:
 - placeholder not sent, images not sent
 - data disk almost full
 
-If a notification fails, the server tries again each 5 minutes for up to 24 hours. The
-server sends a notification only when the state changes. A muted camera continues to
-find outages, but it does not send notifications. Use the test buttons to make sure
-that the notifications arrive.
+Telegram messages show a status emoji before the text (`❌` error, `⚠️` warning, `✅`
+recovered, `ℹ️` test), followed by the timestamp. If a notification fails, the server
+tries again each 5 minutes for up to 24 hours. The server sends a notification only when
+the state changes. A muted camera continues to find outages, but it does not send
+notifications. Use the test buttons to make sure that the notifications arrive.
 
 ## TLS and reverse proxy
 

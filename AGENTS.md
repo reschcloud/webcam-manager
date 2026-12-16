@@ -111,6 +111,10 @@ docker compose -f compose.yaml -f compose.dev.yaml up -d --build
   committed chunks so the writer lock is held only briefly.
 - **Notifications never block captures or uploads.** Use `notify.dispatch(event_ids)`;
   failed deliveries are retried every 5 min for 24 h (`Event.notify_attempts`).
+- **Telegram notifications use the standard format**: bold `Webcam Manager`, blank line,
+  status emoji + message, blank line, timestamp. Emojis follow the event tone in
+  `notify.EVENT_STATUS` (`❌` error, `⚠️` warn, `✅` ok, `ℹ️` info/test). See the
+  reschcloud project standard section 12 (`snippets/telegram/`).
 - **A camera has up to three parameter sets** (`CameraVariant`). Protocol and IP/domain
   belong to the camera; each set adds only its path/parameters, schedule and filenames.
   Legacy camera fields mirror the first enabled set. An empty variant list uses the
