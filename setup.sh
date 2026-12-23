@@ -106,7 +106,7 @@ hook_after_update() {        # update, after the app is healthy again
 }
 app_url() {                  # address shown to the user
   port=$(env_get "${PREFIX}_PORT"); port="${port:-$DEFAULT_PORT}"
-  bind=$(env_get "${PREFIX}_BIND"); bind="${bind:-0.0.0.0}"
+  bind=$(env_get "${PREFIX}_BIND"); bind="${bind:-127.0.0.1}"
   if [ "$bind" = 127.0.0.1 ]; then host=127.0.0.1
   else host=$(hostname -I 2>/dev/null | awk '{ print $1 }'); host="${host:-localhost}"
   fi

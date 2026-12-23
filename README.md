@@ -93,7 +93,7 @@ change: `docker compose up -d`.
 | Variable | Default | Purpose |
 |---|---|---|
 | `WCM_VERSION` | set by `setup.sh` | Installed release. |
-| `WCM_BIND` | `0.0.0.0` | Published address. `127.0.0.1` for a reverse proxy on the same server. |
+| `WCM_BIND` | `0.0.0.0` in `.env.example` | Published address. `127.0.0.1` for a reverse proxy on the same server, and when the line is missing. |
 | `WCM_PORT` | `8443` | Published port. |
 | `WCM_TZ` | `UTC` | Time zone for file names, active hours and the GUI. The database keeps UTC. |
 | `WCM_UPDATE_CHECK` | `true` | Asks GitHub once a day for a newer release. `false` switches it off, also in the GUI. |

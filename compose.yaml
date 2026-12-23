@@ -13,7 +13,7 @@ services:
     env_file: .env
     ports:
       # Inside the container the app listens on 8000 (HTTPS unless WCM_TLS=off).
-      - "${WCM_BIND:-0.0.0.0}:${WCM_PORT:-8443}:8000"
+      - "${WCM_BIND:-127.0.0.1}:${WCM_PORT:-8443}:8000"
     volumes:
       - ./data:/data
     healthcheck:
