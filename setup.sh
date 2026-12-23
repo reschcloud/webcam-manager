@@ -11,7 +11,7 @@
 #   ./setup.sh update [X.Y.Z]  update to the latest or a given release
 #   ./setup.sh rollback        previous version with the data from before the last update
 #   ./setup.sh status          containers, health, installed and latest version
-#   ./setup.sh backup          backup of the data, .env and compose.yaml into backups/
+#   ./setup.sh backup          backup of the data, .env and the compose files into backups/
 #   ./setup.sh help
 #   --yes                      answer every question with its default (cron, automation)
 #   --no-start                 install: create .env and folders, but do not start yet
@@ -106,7 +106,7 @@ hook_after_update() {        # update, after the app is healthy again
 }
 app_url() {                  # address shown to the user
   port=$(env_get "${PREFIX}_PORT"); port="${port:-$DEFAULT_PORT}"
-  bind=$(env_get "${PREFIX}_BIND"); bind="${bind:-127.0.0.1}"
+  bind=$(env_get "${PREFIX}_BIND"); bind="${bind:-0.0.0.0}"
   if [ "$bind" = 127.0.0.1 ]; then host=127.0.0.1
   else host=$(hostname -I 2>/dev/null | awk '{ print $1 }'); host="${host:-localhost}"
   fi
@@ -114,7 +114,7 @@ app_url() {                  # address shown to the user
   printf '%s://%s:%s' "$scheme" "$host" "$port"
 }
 backup_create() {            # backup_create NAME → prints the path of the archive in backups/
-  tar_backup "$1"            # default: data dirs, .env and compose.yaml, containers stopped meanwhile
+  tar_backup "$1"            # default: data dirs, .env and compose files, containers stopped meanwhile
 }
 backup_restore() {           # backup_restore ARCHIVE: back to the state in the archive (version included)
   tar_restore "$1"
@@ -364,10 +364,13 @@ with_root_fallback() {  # run a command; on failure (files owned by containers) 
 tar_backup() {  # tar_backup NAME → prints the archive path; stops the containers while copying
   mkdir -p backups
   file="backups/$1-$(date +%Y%m%d-%H%M%S).tar.gz"
+  # The archive holds .env: nobody else may read it, also not while tar writes it.
+  rm -f "$file"
+  (umask 077 && : >"$file")
   running=$($COMPOSE ps -q 2>/dev/null || true)
   [ -z "$running" ] || $COMPOSE stop >/dev/null 2>&1
   paths=".env compose.yaml"
-  for d in $DATA_DIRS; do [ -e "$d" ] && paths="$paths $d"; done
+  for p in compose.override.yaml $DATA_DIRS; do [ ! -e "$p" ] || paths="$paths $p"; done
   # shellcheck disable=SC2086  # paths is a list
   if ! with_root_fallback tar czpf "$file" $paths; then
     rm -f "$file"
@@ -380,10 +383,23 @@ tar_backup() {  # tar_backup NAME → prints the archive path; stops the contain
   printf '%s' "$file"
 }
 
-tar_restore() {  # tar_restore ARCHIVE: data dirs, .env and compose.yaml as they were
-  $COMPOSE down
-  for d in $DATA_DIRS; do [ ! -e "$d" ] || with_root_fallback rm -rf "$d"; done
-  with_root_fallback tar xzpf "$1"
+tar_restore() {  # tar_restore ARCHIVE: data dirs, .env and compose files as they were
+  tar tzf "$1" >/dev/null || return 1     # a damaged archive must not cost the current data
+  # Only root can give files back to another user (WCM_PUID): without it, tar would make all
+  # files belong to the user who runs this script.
+  owners=$(tar tzvf "$1" --numeric-owner | awk '{ split($2, o, "/"); print o[1] }' | sort -u)
+  as_root=""
+  if [ "$owners" != "$(id -u)" ] && [ -n "$AS_ROOT" ]; then
+    need_root "restoring the owners of the files"; as_root=1
+  fi
+  $COMPOSE down || return 1
+  if [ -n "$as_root" ]; then
+    for d in $DATA_DIRS; do $AS_ROOT rm -rf "$d" || return 1; done
+    $AS_ROOT tar xzpf "$1" --same-owner --numeric-owner
+  else
+    for d in $DATA_DIRS; do [ ! -e "$d" ] || with_root_fallback rm -rf "$d" || return 1; done
+    tar xzpf "$1" --numeric-owner
+  fi
 }
 
 prune_backups() {
@@ -471,6 +487,16 @@ cmd_install() {
   printf '  Update later, in %s:  ./setup.sh update\n' "$(pwd)"
 }
 
+undo_update() {  # the new version did not start yet: back to the files and the version before
+  trap - INT TERM
+  for f in .env compose.yaml .env.example; do
+    [ ! -f "$f.before-update" ] || mv "$f.before-update" "$f"
+  done
+  $COMPOSE up -d >/dev/null 2>&1 || true
+  # Nothing changed since this backup. As the newest one, it would mislead "rollback".
+  rm -f "$archive"
+}
+
 cmd_update() {
   [ -f .env ] || die "No installation here (.env missing). Install: ./setup.sh install"
   refuse_checkout
@@ -498,28 +524,34 @@ cmd_update() {
 
   cp .env .env.before-update && chmod 600 .env.before-update
   cp compose.yaml compose.yaml.before-update
+  [ ! -f .env.example ] || cp .env.example .env.example.before-update
+  trap 'undo_update; die "Interrupted – restored the previous state."' INT TERM
   mv compose.yaml.new compose.yaml
   mv .env.example.new .env.example
   merge_env_example
   env_set "$VERSION_KEY" "$target"
   if ! $COMPOSE config -q; then
-    mv .env.before-update .env; mv compose.yaml.before-update compose.yaml
-    $COMPOSE up -d >/dev/null 2>&1 || true
+    undo_update
     die "The new compose.yaml is not valid with this .env – restored the previous state."
   fi
+  if ! $COMPOSE pull "$SERVICE"; then
+    undo_update
+    die "The image of $target could not be loaded – $installed keeps running. Try again later."
+  fi
+  trap - INT TERM
   renew_self "$target" || warn "setup.sh of $target could not be loaded; the current script stays."
 
-  $COMPOSE pull "$SERVICE"
-  $COMPOSE up -d --remove-orphans
-  if wait_healthy; then
-    rm -f .env.before-update compose.yaml.before-update
+  if $COMPOSE up -d --remove-orphans && wait_healthy; then
+    rm -f .env.before-update compose.yaml.before-update .env.example.before-update
     hook_after_update
     prune_backups
     printf '\n✓ Updated to %s: %s\n' "$target" "$(app_url)"
     return 0
   fi
   warn "$APP_NAME $target is not healthy."
-  if confirm "Roll back to $installed with the backup from before the update?" y; then cmd_rollback --confirmed; fi
+  if confirm "Roll back to $installed with the backup from before the update?" y; then cmd_rollback --confirmed
+  else info "Later: ./setup.sh rollback"
+  fi
   exit 1
 }
 
@@ -545,8 +577,8 @@ cmd_rollback() {
   fi
   backup_restore "$archive" || die "Could not restore $archive – the backup of the current state is in backups/."
   mv "$archive" "$archive.rolled-back"
-  rm -f .env.before-update compose.yaml.before-update
-  $COMPOSE pull "$SERVICE"
+  rm -f .env.before-update compose.yaml.before-update .env.example.before-update
+  $COMPOSE pull "$SERVICE" || warn "The image could not be loaded – trying the local one."
   $COMPOSE up -d --remove-orphans
   wait_healthy || die "$APP_NAME $previous is not healthy either. Logs: $COMPOSE logs $SERVICE"
   printf '\n✓ Rolled back to %s: %s\n' "$previous" "$(app_url)"

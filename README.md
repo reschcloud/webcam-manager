@@ -379,9 +379,10 @@ docker compose pull && docker compose up -d
 
 Local changes to the compose setup go into `compose.override.yaml`; updates never touch it.
 
-An update first archives `data/`, `.env` and `compose.yaml` into `backups/` (the container
+An update first archives `data/`, `.env` and the compose files into `backups/` (the container
 is stopped while the archive is written), then pulls the new image while the old
-container runs again, starts the new version and waits until it is healthy. If it does not
+container runs again, starts the new version and waits until it is healthy. If the image
+cannot be loaded, the old version keeps running and nothing changes. If the new version does not
 become healthy, `setup.sh` offers to roll back. The pause grows with the size of `data/`; for a
 very large cache, delete old images before the update. `setup.sh` keeps the newest three
 automatic backups.
@@ -391,11 +392,12 @@ a copy of the SQLite database to `data/backups/pre-migration-*.sqlite3`.
 
 ### Backup and restore
 
-`./setup.sh backup` writes `backups/webcam-manager-<timestamp>.tar.gz` with `data/`, `.env`
-and `compose.yaml`; the container is stopped while the archive is written. Copy it to
+`./setup.sh backup` writes `backups/webcam-manager-<timestamp>.tar.gz` with `data/`, `.env`,
+`compose.yaml` and `compose.override.yaml`; the container is stopped while the archive is written. Copy it to
 another system as well: without `.env` (the secret key) the saved credentials cannot be
 read. Restore on a new server: install, stop with `docker compose down`, unpack the
-archive in the installation folder, start with `docker compose up -d`.
+archive in the installation folder as root (`sudo tar xzpf …`, so that the files keep
+their owner), start with `docker compose up -d`.
 
 ### Troubleshooting
 
