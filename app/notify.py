@@ -5,11 +5,13 @@ from __future__ import annotations
 
 import asyncio
 import html
+import json
 import logging
 import smtplib
 import ssl
 import time
-from dataclasses import dataclass
+from collections.abc import Collection
+from dataclasses import dataclass, field, replace
 from datetime import timedelta
 from email.message import EmailMessage
 
@@ -54,6 +56,17 @@ class NotificationConfig:
     telegram_enabled: bool
     telegram_token: str | None
     telegram_chat_ids: list[str]
+    # A stored secret that cannot be decrypted is an error, not an empty password.
+    smtp_error: str | None = None
+    telegram_error: str | None = None
+
+
+class DeliveryError(RuntimeError):
+    """A message was not sent. A permanent error stays the same with each attempt."""
+
+    def __init__(self, message: str, *, permanent: bool = False) -> None:
+        super().__init__(message)
+        self.permanent = permanent
 
 
 def split_list(value: str | None) -> list[str]:
@@ -67,16 +80,18 @@ def split_list(value: str | None) -> list[str]:
 
 
 def load_config(db: Session, settings: Settings) -> NotificationConfig:
+    smtp_password = telegram_token = None
+    smtp_error = telegram_error = None
     try:
         smtp_password = decrypt(settings, appsettings.get_setting(db, "smtp_password_enc"))
-    except ValueError:
-        log.exception("cannot decrypt SMTP password")
-        smtp_password = None
+    except ValueError as exc:
+        log.error("SMTP password: %s", exc)
+        smtp_error = str(exc)
     try:
         telegram_token = decrypt(settings, appsettings.get_setting(db, "telegram_bot_token_enc"))
-    except ValueError:
-        log.exception("cannot decrypt Telegram token")
-        telegram_token = None
+    except ValueError as exc:
+        log.error("Telegram token: %s", exc)
+        telegram_error = str(exc)
     return NotificationConfig(
         smtp_enabled=appsettings.get_bool(db, "smtp_enabled"),
         smtp_host=appsettings.get_setting(db, "smtp_host") or "",
@@ -89,7 +104,16 @@ def load_config(db: Session, settings: Settings) -> NotificationConfig:
         telegram_enabled=appsettings.get_bool(db, "telegram_enabled"),
         telegram_token=telegram_token,
         telegram_chat_ids=split_list(appsettings.get_setting(db, "telegram_chat_ids")),
+        smtp_error=smtp_error,
+        telegram_error=telegram_error,
     )
+
+
+def _is_permanent(exc: Exception) -> bool:
+    if isinstance(exc, DeliveryError):
+        return exc.permanent
+    # SMTP: 5xx is a final answer (for example, an incorrect password or an unknown sender).
+    return isinstance(exc, smtplib.SMTPResponseException) and 500 <= exc.smtp_code < 600
 
 
 def _with_retries(func, attempts: int = 3):
@@ -99,6 +123,8 @@ def _with_retries(func, attempts: int = 3):
             return func()
         except Exception as exc:
             last_error = exc
+            if _is_permanent(exc):
+                break
             if index < attempts - 1:
                 time.sleep(2**index)
     raise last_error  # type: ignore[misc]
@@ -108,6 +134,8 @@ def open_smtp(config: NotificationConfig, timeout: int = 20) -> smtplib.SMTP:
     """SMTP session after connection and sign-in (for notifications and email destinations)."""
     if not config.smtp_host:
         raise ValueError("SMTP host is required")
+    if config.smtp_user and config.smtp_error:
+        raise DeliveryError(config.smtp_error)
     context = ssl.create_default_context()
     if config.smtp_mode == "ssl":
         server: smtplib.SMTP = smtplib.SMTP_SSL(
@@ -130,7 +158,10 @@ def smtp_sender(config: NotificationConfig) -> str:
     return config.smtp_from or config.smtp_user
 
 
-def send_email(config: NotificationConfig, subject: str, body: str) -> None:
+def send_email(
+    config: NotificationConfig, subject: str, body: str
+) -> dict[str, tuple[int, bytes]] | None:
+    """Send one message to all recipients. Return the recipients that the server refused."""
     if not config.smtp_host or not config.smtp_to:
         raise ValueError("SMTP host and recipients are required")
     message = EmailMessage()
@@ -140,7 +171,10 @@ def send_email(config: NotificationConfig, subject: str, body: str) -> None:
     message.set_content(body)
 
     with open_smtp(config) as server:
-        server.send_message(message)
+        try:
+            return server.send_message(message)
+        except smtplib.SMTPRecipientsRefused as exc:
+            return exc.recipients
 
 
 STATUS_EMOJI = {
@@ -182,10 +216,17 @@ def _telegram_message(event: Event) -> str:
     return format_telegram_message(status, event.message, format_datetime(event.created_at))
 
 
+# Telegram answers that stay the same: an incorrect token or chat.
+TELEGRAM_PERMANENT = frozenset({400, 401, 403, 404})
+
+
 def send_telegram(config: NotificationConfig, text: str) -> None:
+    if config.telegram_error:
+        raise DeliveryError(config.telegram_error)
     if not config.telegram_token or not config.telegram_chat_ids:
         raise ValueError("Type the Telegram token and the chat IDs")
     errors: list[str] = []
+    permanent = True
     for chat_id in config.telegram_chat_ids:
         try:
             response = httpx.post(
@@ -195,12 +236,14 @@ def send_telegram(config: NotificationConfig, text: str) -> None:
             )
             response.raise_for_status()
         except httpx.HTTPStatusError as exc:
+            permanent = permanent and exc.response.status_code in TELEGRAM_PERMANENT
             errors.append(f"{chat_id}: HTTP {exc.response.status_code}")
         except Exception as exc:
+            permanent = False
             message = str(exc).replace(config.telegram_token or "", "***")
             errors.append(f"{chat_id}: {type(exc).__name__}: {message}")
     if errors:
-        raise RuntimeError("; ".join(errors))
+        raise DeliveryError("; ".join(errors), permanent=permanent)
 
 
 def _subject(event: Event) -> str:
@@ -236,21 +279,77 @@ def _body(event: Event) -> str:
     return "\n".join(lines)
 
 
-def deliver(config: NotificationConfig, subject: str, body: str, telegram_text: str) -> list[str]:
-    errors: list[str] = []
+@dataclass(slots=True)
+class Delivery:
+    """The result of one delivery to all recipients that did not get the message yet."""
+
+    # Recipients that need no more attempts: sent, or refused with a permanent error.
+    settled: set[str] = field(default_factory=set)
+    errors: list[str] = field(default_factory=list)
+    retry: bool = False
+
+    def fail(self, recipients: list[str], message: str, permanent: bool) -> None:
+        self.errors.append(message)
+        log.warning("notification failed: %s", message)
+        if permanent:
+            self.settled.update(recipients)
+        else:
+            self.retry = True
+
+
+def _deliver_email(
+    config: NotificationConfig, subject: str, body: str, done: Collection[str], result: Delivery
+) -> None:
+    keys = {f"email:{address}": address for address in config.smtp_to}
+    open_keys = [key for key in keys if key not in done]
+    if keys and not open_keys:
+        return
+    pending = replace(config, smtp_to=[keys[key] for key in open_keys])
+    try:
+        refused = _with_retries(lambda: send_email(pending, subject, body)) or {}
+    except Exception as exc:
+        result.fail(open_keys, f"email: {exc}", _is_permanent(exc))
+        return
+    for key in open_keys:
+        answer = refused.get(keys[key])
+        if answer is None:
+            result.settled.add(key)
+        else:
+            code, text = answer
+            detail = text.decode("utf-8", "replace") if isinstance(text, bytes) else text
+            result.fail([key], f"email: {keys[key]}: {code} {detail}", 500 <= code < 600)
+
+
+def _deliver_telegram(
+    config: NotificationConfig, text: str, done: Collection[str], result: Delivery
+) -> None:
+    for chat_id in config.telegram_chat_ids or [""]:
+        key = f"telegram:{chat_id}"
+        if key in done:
+            continue
+        single = replace(config, telegram_chat_ids=[chat_id] if chat_id else [])
+        try:
+            _with_retries(lambda single=single: send_telegram(single, text))
+        except Exception as exc:
+            result.fail([key], f"telegram: {exc}", _is_permanent(exc))
+        else:
+            result.settled.add(key)
+
+
+def deliver(
+    config: NotificationConfig,
+    subject: str,
+    body: str,
+    telegram_text: str,
+    done: Collection[str] = (),
+) -> Delivery:
+    """Send to each recipient that is not in `done`."""
+    result = Delivery()
     if config.smtp_enabled:
-        try:
-            _with_retries(lambda: send_email(config, subject, body))
-        except Exception as exc:
-            errors.append(f"email: {exc}")
-            log.warning("email notification failed: %s", exc)
+        _deliver_email(config, subject, body, done, result)
     if config.telegram_enabled:
-        try:
-            _with_retries(lambda: send_telegram(config, telegram_text))
-        except Exception as exc:
-            errors.append(f"telegram: {exc}")
-            log.warning("telegram notification failed: %s", exc)
-    return errors
+        _deliver_telegram(config, telegram_text, done, result)
+    return result
 
 
 MAX_NOTIFY_ATTEMPTS = 5
@@ -261,7 +360,7 @@ _in_flight: set[int] = set()
 _dispatch_tasks: set[asyncio.Task] = set()
 
 
-def _prepare(event_id: int) -> tuple[NotificationConfig, str, str, str] | None:
+def _prepare(event_id: int) -> tuple[NotificationConfig, str, str, str, list[str]] | None:
     """Load the data for one delivery. Return None if there is nothing to send."""
     with SessionLocal() as db:
         event = db.get(Event, event_id)
@@ -285,25 +384,29 @@ def _prepare(event_id: int) -> tuple[NotificationConfig, str, str, str] | None:
         subject = _subject(event)
         body = _body(event)
         telegram_text = _telegram_message(event)
+        done = json.loads(event.notify_done or "[]")
         db.commit()
-    return config, subject, body, telegram_text
+    return config, subject, body, telegram_text, done
 
 
-def _record_delivery(event_id: int, errors: list[str]) -> None:
+def _record_delivery(event_id: int, result: Delivery) -> None:
     with SessionLocal() as db:
         event = db.get(Event, event_id)
         if event is None:
             return
-        event.notified = not errors
+        event.notified = not result.retry
+        # The retry sends only to the recipients that did not get the message.
+        done = set(json.loads(event.notify_done or "[]")) | result.settled
+        event.notify_done = json.dumps(sorted(done)) if result.retry else None
         # Report a delivery problem one time for each event. Later retries do not report it
         # again.
-        if errors and (event.notify_attempts or 0) <= 1:
+        if result.errors and (event.notify_attempts or 0) <= 1:
             db.add(
                 Event(
                     kind="notification_failed",
                     camera_id=event.camera_id,
                     destination_id=event.destination_id,
-                    message="; ".join(errors),
+                    message="; ".join(result.errors),
                     notified=True,
                 )
             )
@@ -318,10 +421,9 @@ async def notify_event(event_id: int) -> bool:
         prepared = await asyncio.to_thread(_prepare, event_id)
         if prepared is None:
             return True
-        config, subject, body, telegram_text = prepared
-        errors = await asyncio.to_thread(deliver, config, subject, body, telegram_text)
-        await asyncio.to_thread(_record_delivery, event_id, errors)
-        return not errors
+        result = await asyncio.to_thread(deliver, *prepared)
+        await asyncio.to_thread(_record_delivery, event_id, result)
+        return not result.errors
     finally:
         _in_flight.discard(event_id)
 
@@ -398,7 +500,7 @@ async def send_test_email() -> None:
     # Test the server also when the notifications are off. Email destinations also use it.
     with SessionLocal() as db:
         config = load_config(db, _settings())
-    await asyncio.to_thread(
+    refused = await asyncio.to_thread(
         _with_retries,
         lambda: send_email(
             config,
@@ -406,6 +508,8 @@ async def send_test_email() -> None:
             f"This is a test message sent at {format_datetime(utcnow())}.",
         ),
     )
+    if refused:
+        raise DeliveryError("the server refused: " + ", ".join(refused))
 
 
 async def send_test_telegram() -> None:

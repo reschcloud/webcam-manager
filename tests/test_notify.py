@@ -13,6 +13,7 @@ from app import appsettings, notify
 from app.crypto import encrypt
 from app.models import Event
 from app.notify import NotificationConfig, send_email
+from app.util import utcnow
 
 
 def _config(mode: str) -> NotificationConfig:
@@ -196,3 +197,88 @@ async def test_event_notification_sends_telegram_format(db, monkeypatch):
     assert posted[0]["data"]["text"] == (
         "<b>Webcam Manager</b>\n\n✅ Camera 'Garden' is online again\n\n2026-12-16 10:30:00 UTC"
     )
+
+
+def _enable(db, *, email: str = "", chats: str = "") -> Event:
+    from app.config import get_settings
+
+    if email:
+        appsettings.set_setting(db, "smtp_enabled", "true")
+        appsettings.set_setting(db, "smtp_host", "mail.example.test")
+        appsettings.set_setting(db, "smtp_to", email)
+    if chats:
+        appsettings.set_setting(db, "telegram_enabled", "true")
+        appsettings.set_setting(db, "telegram_bot_token_enc", encrypt(get_settings(), "123:secret"))
+        appsettings.set_setting(db, "telegram_chat_ids", chats)
+    event = Event(kind="camera_offline", message="down", created_at=utcnow())
+    db.add(event)
+    db.commit()
+    return event
+
+
+async def test_retry_sends_only_to_the_recipients_that_failed(db, monkeypatch):
+    event = _enable(db, email="ops@example.test", chats="1,2,3")
+    monkeypatch.setattr(notify.time, "sleep", lambda seconds: None)
+    emails: list[list[str]] = []
+    monkeypatch.setattr(notify, "send_email", lambda config, *args: emails.append(config.smtp_to))
+    status = {"1": 200, "2": 503, "3": 403}
+    posted: list[str] = []
+
+    def post(url, data=None, timeout=None):
+        posted.append(data["chat_id"])
+        return httpx.Response(status[data["chat_id"]], request=httpx.Request("POST", url))
+
+    monkeypatch.setattr(httpx, "post", post)
+    assert await notify.notify_event(event.id) is False
+    # Chat 2 gets three attempts. Chat 3 refused the bot: one attempt.
+    assert posted == ["1", "2", "2", "2", "3"]
+    db.expire_all()
+    assert db.get(Event, event.id).notified is False
+
+    posted.clear()
+    status["2"] = 200
+    assert await notify.notify_event(event.id) is True
+    assert posted == ["2"]
+    assert emails == [["ops@example.test"]]
+    db.expire_all()
+    stored = db.get(Event, event.id)
+    assert stored.notified is True and stored.notify_done is None
+
+
+async def test_permanent_error_is_reported_and_not_retried(db, monkeypatch):
+    event = _enable(db, chats="42")
+    monkeypatch.setattr(
+        httpx,
+        "post",
+        lambda url, **kwargs: httpx.Response(401, request=httpx.Request("POST", url)),
+    )
+    assert await notify.notify_event(event.id) is False
+    db.expire_all()
+    assert db.get(Event, event.id).notified is True
+    assert db.query(Event).filter(Event.kind == "notification_failed").count() == 1
+
+
+def test_refused_email_recipient_does_not_repeat_the_message(monkeypatch):
+    config = _config("starttls")
+    config.smtp_to = ["a@example.test", "b@example.test", "c@example.test"]
+    refused = {"b@example.test": (450, b"later"), "c@example.test": (550, b"unknown")}
+    monkeypatch.setattr(notify, "send_email", lambda *args: refused)
+    result = notify.deliver(config, "s", "b", "t")
+    assert result.settled == {"email:a@example.test", "email:c@example.test"}
+    assert result.retry is True
+    assert len(result.errors) == 2
+
+
+def test_unreadable_secrets_are_an_error(db, monkeypatch):
+    from app.config import get_settings
+
+    _enable(db, email="ops@example.test", chats="42")
+    appsettings.set_setting(db, "smtp_user", "user")
+    appsettings.set_setting(db, "smtp_password_enc", "broken")
+    appsettings.set_setting(db, "telegram_bot_token_enc", "broken")
+    db.commit()
+    monkeypatch.setattr(notify.time, "sleep", lambda seconds: None)
+    monkeypatch.setattr(smtplib, "SMTP", lambda *args, **kwargs: pytest.fail("connected"))
+    result = notify.deliver(notify.load_config(db, get_settings()), "s", "b", "t")
+    assert result.retry is True
+    assert all("cannot decrypt" in error for error in result.errors) and len(result.errors) == 2

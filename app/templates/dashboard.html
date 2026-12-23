@@ -31,7 +31,7 @@
 {% if stats.issues %}
 <ul class="issues" aria-label="{{ t('Issues') }}">
   {% for issue in stats.issues %}
-    {# Details can contain host names and server errors: only for the admin. #}
+    {# Details and destination names can contain host names and server errors: only for the admin. #}
     {% if user %}
     <li><a href="{{ root }}{{ issue.href }}">
       <span class="badge {{ issue.tone }}">{{ issue.label }}</span>
@@ -41,7 +41,7 @@
     {% else %}
     <li><span class="issue-row">
       <span class="badge {{ issue.tone }}">{{ issue.label }}</span>
-      <span class="name">{{ issue.name }}</span>
+      <span class="name">{{ issue.public_name }}</span>
     </span></li>
     {% endif %}
   {% endfor %}

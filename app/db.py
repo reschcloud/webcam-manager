@@ -85,6 +85,9 @@ def _prune_old_backups(directory: Path, keep: int = 3) -> None:
             log.warning("could not remove old backup %s", old)
 
 
+MIGRATIONS_DIR = Path(__file__).resolve().parent / "migrations"
+
+
 def run_migrations(settings: Settings | None = None) -> None:
     from alembic import command
     from alembic.config import Config
@@ -92,9 +95,8 @@ def run_migrations(settings: Settings | None = None) -> None:
     from alembic.script import ScriptDirectory
 
     settings = settings or _settings
-    migration_dir = Path(__file__).resolve().parent / "migrations"
     cfg = Config()
-    cfg.set_main_option("script_location", str(migration_dir))
+    cfg.set_main_option("script_location", str(MIGRATIONS_DIR))
     cfg.set_main_option("sqlalchemy.url", settings.database_url)
 
     script = ScriptDirectory.from_config(cfg)
@@ -105,6 +107,7 @@ def run_migrations(settings: Settings | None = None) -> None:
     if current == head:
         return
 
+    target: Path | None = None
     if current is not None and settings.db_path.exists():
         stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
         target = settings.backup_dir / f"pre-migration-{stamp}.sqlite3"
@@ -114,8 +117,15 @@ def run_migrations(settings: Settings | None = None) -> None:
         except Exception:
             log.exception("pre-migration backup failed; aborting migration")
             raise
-        _prune_old_backups(settings.backup_dir)
 
     log.info("running database migrations (%s -> %s)", current or "empty", head)
-    command.upgrade(cfg, "head")
+    try:
+        command.upgrade(cfg, "head")
+    except Exception:
+        # All migrations run in one transaction (migrations/env.py): the database is unchanged.
+        # Remove the new backup. Otherwise each restart would add one, and the disk fills.
+        log.exception("the migration failed; the database is unchanged")
+        if target is not None:
+            target.unlink(missing_ok=True)
+        raise
     _prune_old_backups(settings.backup_dir)

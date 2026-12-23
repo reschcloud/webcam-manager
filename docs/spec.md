@@ -282,7 +282,9 @@ Deletes cascade for snapshots/transfers/links; event references are set to NULL.
   fallback upload failure. Each toggleable. Only on state transitions.
 - Per-camera `muted` flag (maintenance) suppresses notifications, not detection.
 - Delivery: 3 in-task retries with backoff; final failure → `notification_failed`
-  event and `notified=false`.
+  event and `notified=false`. Later attempts send only to the recipients (address or chat)
+  that did not get the message (`Event.notify_done`); a permanent error (SMTP 5xx, Telegram
+  400/401/403/404) is reported and not repeated.
 - "Send test notification" button per channel in the settings page.
 - Messages contain names, local + UTC time, redacted error; never credentials or
   URLs with embedded credentials.
@@ -387,7 +389,8 @@ Deletes cascade for snapshots/transfers/links; event references are set to NULL.
   `.env` keys, `certs/` → `data/certs/`), with a backup first and a full
   revert on failure.
 - Migrations run on container start (`alembic upgrade head`), after an automatic
-  pre-migration backup when a migration is pending.
+  pre-migration backup when a migration is pending. All pending revisions run in one
+  transaction: a failed migration leaves the database unchanged.
 - Config export/import (JSON, secrets optional and encrypted) is a later addition.
 
 ## 16. Testing and CI

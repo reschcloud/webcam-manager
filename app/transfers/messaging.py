@@ -114,6 +114,9 @@ class TelegramClient(MessageClient):
     def __init__(self, runtime: DestinationRuntime, settings: Settings, timeout: int) -> None:
         super().__init__()
         config = _load_config(settings)
+        if config.telegram_error:
+            # The images wait until the operator corrects the key or the token.
+            raise UploadError(config.telegram_error)
         if not config.telegram_token:
             raise PermanentUploadError("Telegram is not set up. Set it up in Settings")
         self._token = config.telegram_token

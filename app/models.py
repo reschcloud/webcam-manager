@@ -311,6 +311,8 @@ class Event(Base):
     notify_attempts: Mapped[int] = mapped_column(
         Integer, default=0, server_default="0", nullable=False
     )
+    # JSON list of the recipients that need no more attempts, only between two attempts.
+    notify_done: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime, default=utcnow, index=True, nullable=False
     )

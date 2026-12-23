@@ -151,6 +151,7 @@ def dashboard(db: Session, settings: Settings) -> dict:
                     destination.name,
                     destination.last_error,
                     f"/destinations/{destination.id}/edit",
+                    public_name=t("Destination"),
                 )
             )
     if queue["failed"]:
@@ -170,8 +171,8 @@ def dashboard(db: Session, settings: Settings) -> dict:
             _issue(
                 "error",
                 t("Disk low"),
-                t("{size} free", size=human_bytes(disk["free"])),
-                t("Keep the images for fewer days"),
+                t("Data disk"),
+                t("{size} free. Keep the images for fewer days", size=human_bytes(disk["free"])),
                 "/settings",
             )
         )
@@ -204,8 +205,20 @@ def dashboard(db: Session, settings: Settings) -> dict:
     }
 
 
-def _issue(tone: str, label: str, name: str, detail: str | None, href: str) -> dict:
-    return {"tone": tone, "label": label, "name": name, "detail": detail or "", "href": href}
+def _issue(
+    tone: str, label: str, name: str, detail: str | None, href: str, public_name: str | None = None
+) -> dict:
+    """One line of the issue list. Without a session, the dashboard shows only the label and
+    `public_name`: no names of destinations, no sizes (ADR 0029).
+    """
+    return {
+        "tone": tone,
+        "label": label,
+        "name": name,
+        "public_name": public_name or name,
+        "detail": detail or "",
+        "href": href,
+    }
 
 
 def _queue_state(db: Session) -> dict:

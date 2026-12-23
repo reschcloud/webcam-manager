@@ -190,7 +190,6 @@
   "Keep images (days)": "Bilder behalten (Tage)",
   "Keep my path": "Meinen Pfad behalten",
   "Keep statistics (days)": "Statistik behalten (Tage)",
-  "Keep the images for fewer days": "Bilder weniger Tage behalten",
   "Kept key:": "Gespeicherter Schlüssel:",
   "Language": "Sprache",
   "Large": "Groß",
@@ -540,5 +539,7 @@
   "{start}–{end} of {total}": "{start}–{end} von {total}",
   "Destination '{destination}' did not send {count} image(s): {error}": "Ziel '{destination}' hat {count} Bild(er) nicht gesendet: {error}",
   "Destination '{destination}' is available again. {count} more image(s) expired and were not sent": "Ziel '{destination}' ist wieder erreichbar. {count} weitere Bild(er) sind verfallen und wurden nicht gesendet",
-  "Between two send times there are up to {gap} h, but images expire after {hours} h. Increase “Give up after”, or some images are not sent.": "Zwischen zwei Sendezeiten liegen bis zu {gap} h, Bilder verfallen aber nach {hours} h. Erhöhen Sie „Aufgeben nach“, sonst werden manche Bilder nicht gesendet."
+  "Between two send times there are up to {gap} h, but images expire after {hours} h. Increase “Give up after”, or some images are not sent.": "Zwischen zwei Sendezeiten liegen bis zu {gap} h, Bilder verfallen aber nach {hours} h. Erhöhen Sie „Aufgeben nach“, sonst werden manche Bilder nicht gesendet.",
+  "Data disk": "Datenträger",
+  "{size} free. Keep the images for fewer days": "{size} frei. Bilder weniger Tage behalten"
 }

@@ -110,7 +110,8 @@ docker compose -f compose.yaml -f compose.dev.yaml up -d --build
   code: put it in a sync function and call it via `asyncio.to_thread`. Cleanup deletes in
   committed chunks so the writer lock is held only briefly.
 - **Notifications never block captures or uploads.** Use `notify.dispatch(event_ids)`;
-  failed deliveries are retried every 5 min for 24 h (`Event.notify_attempts`).
+  failed deliveries are retried every 5 min for 24 h (`Event.notify_attempts`), only for
+  the recipients that did not get the message (`Event.notify_done`).
 - **One outage, one event**: a failure while `Camera.recovering` is the same outage, and the
   recovery waits until no other active set fails (ADR 0043). Unchanged images are counted
   per set (`CameraVariant.identical_count`).
@@ -179,7 +180,8 @@ docker compose -f compose.yaml -f compose.dev.yaml up -d --build
 - **SQLite** is single-writer. Keep transactions short; use the backup API, never a file
   copy of a live WAL DB.
 - **Alembic is mandatory** for schema changes. Do not use `create_all` in app code.
-  Run `alembic check`; CI fails on drift.
+  Run `alembic check`; CI fails on drift. All pending revisions run in one transaction
+  (`migrations/env.py`): do not commit or switch pragmas inside a revision.
 - **Template paths** must stay inside the snapshot root (local) or destination base
   directory (remote). Use the helpers in `app/timeslots.py`/`app/util.py`.
 - **Icons are MDI only** (`app/web/icons.py`, Jinja globals `mdi()` and

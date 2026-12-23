@@ -335,9 +335,9 @@ async def test_failed_notification_is_retried_and_reported_once(db, monkeypatch)
 
     calls = {"count": 0}
 
-    def failing(config, subject, body, telegram_text):
+    def failing(config, subject, body, telegram_text, done):
         calls["count"] += 1
-        return ["email: unreachable"]
+        return notify.Delivery(errors=["email: unreachable"], retry=True)
 
     monkeypatch.setattr(notify, "deliver", failing)
     assert await notify.notify_event(event.id) is False
@@ -349,7 +349,7 @@ async def test_failed_notification_is_retried_and_reported_once(db, monkeypatch)
     reports = db.query(Event).filter(Event.kind == "notification_failed").all()
     assert len(reports) == 1
 
-    monkeypatch.setattr(notify, "deliver", lambda config, subject, body, telegram_text: [])
+    monkeypatch.setattr(notify, "deliver", lambda *args: notify.Delivery())
     await notify.retry_pending_notifications()
     db.expire_all()
     assert db.get(Event, event.id).notified

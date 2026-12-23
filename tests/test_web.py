@@ -200,11 +200,13 @@ def test_dashboard_is_public_and_hides_admin_details(client):
         camera.last_error = "connect to 10.0.0.7 failed"
         camera.is_offline = True
         event = Event(kind="camera_offline", message="secret-host.internal unreachable")
-        db.add(event)
+        destination = Destination(name="nas.internal", protocol="sftp", host="nas", is_offline=True)
+        db.add_all([event, destination])
         db.commit()
-        camera_id, event_id = camera.id, event.id
+        camera_id, event_id, destination_id = camera.id, event.id, destination.id
     signed_in = client.get("/").text
     assert "secret-host.internal" in signed_in
+    assert "nas.internal" in signed_in
 
     client.cookies.clear()
     page = client.get("/", follow_redirects=False)
@@ -212,6 +214,7 @@ def test_dashboard_is_public_and_hides_admin_details(client):
     assert "public-cam" in page.text
     assert "Sign in" in page.text
     assert "secret-host.internal" not in page.text
+    assert "nas.internal" not in page.text
     with SessionLocal() as db:
         # A background preview fetch can replace the error text. Check the stored one.
         last_error = db.get(Camera, camera_id).last_error
@@ -228,6 +231,7 @@ def test_dashboard_is_public_and_hides_admin_details(client):
 
     with SessionLocal() as db:
         db.delete(db.get(Event, event_id))
+        db.delete(db.get(Destination, destination_id))
         db.delete(db.get(Camera, camera_id))
         db.commit()
 
