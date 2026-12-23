@@ -139,7 +139,15 @@ docker compose -f compose.yaml -f compose.dev.yaml up -d --build
   for a parameter set). There is no user setting for them.
 - **`latest` transfers are superseded** by newer ones for the same remote path, already
   when the newer one is enqueued (pending only, never `in_progress`) and again at claim.
-  Archive transfers are delivered in order. One connection per destination per batch.
+  Archive transfers of one parameter set are delivered in order; a failed archive never
+  blocks other cameras or sets (ADR 0042). One connection per destination per batch.
+- **A run is completed.** The worker sends batches until nothing is due and retries failed
+  transfers of the run at their backoff time, also for interval/schedule destinations
+  (`TransferWorker._created_until`, `_run_paths`). Newer archives wait for the next run.
+- **Expired images make at most one event per outage and day** (`worker._note_expired`);
+  permanent errors of the server count as a failure of the destination.
+- **SSH calls that wait for a channel answer need `protocols._deadline`**; paramiko has no
+  timeout there.
 - **Local files are kept** while a transfer is pending and when a transfer is
   `failed`/`expired` (manual retry), not only when `keep_local_after_upload` is set.
   Payloads are unlinked only after terminal transfer state is committed.
@@ -163,7 +171,8 @@ docker compose -f compose.yaml -f compose.dev.yaml up -d --build
 - **Secrets** are Fernet-encrypted with an HKDF key from `WCM_SECRET_KEY`. Changing the
   key without `WCM_SECRET_KEY_PREVIOUS` makes stored credentials unreadable. Never render
   stored secrets in forms; blank input means "keep". A stored secret never follows a
-  changed camera address, destination server or SMTP host: require re-entry.
+  changed camera address, destination server or SMTP host: require re-entry. This includes
+  secrets that the selected authentication type does not use, and inactive sets.
 - **SQLite** is single-writer. Keep transactions short; use the backup API, never a file
   copy of a live WAL DB.
 - **Alembic is mandatory** for schema changes. Do not use `create_all` in app code.

@@ -621,3 +621,25 @@ def test_inactive_set_cannot_add_a_trusted_address(client, monkeypatch):
         },
     )
     assert preview.status_code == 400
+
+
+def test_long_gap_between_runs_gives_a_warning(client):
+    token = login(client)
+    data = {
+        "name": "weekly",
+        "protocol": "sftp",
+        "host": "files.example.test",
+        "port": "22",
+        "username": "user",
+        "auth_type": "password",
+        "base_dir": "/srv",
+        "upload_mode": "schedule",
+        "upload_schedule": "0 3 * * 1",
+        "max_age_hours": "24",
+        "_csrf": token,
+    }
+    response = client.post("/destinations/new", data=data)
+    assert "up to 168 h" in response.text
+    data.update(name="hourly", upload_schedule="0 * * * *")
+    response = client.post("/destinations/new", data=data)
+    assert "send times there are" not in response.text

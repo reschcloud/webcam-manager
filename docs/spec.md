@@ -243,7 +243,9 @@ Deletes cascade for snapshots/transfers/links; event references are set to NULL.
   `max_batch_size`, mark `in_progress`, commit.
 - **Supersede**: for the same `remote_path` only the newest `latest`/`fallback_latest`
   item is uploaded; older ones become `superseded` (important after outages).
-  Archive items are always delivered in order; latest items last.
+  Archive items of one parameter set are always delivered in order; latest items last.
+- A run ends when nothing is due. Failed items of the run are tried again at their backoff
+  time, not only at the next run (ADR 0042).
 - Open **one** connection, ensure directories (cached per batch), upload each item,
   close. A connection error aborts the batch and reschedules remaining items.
 - Result transaction: transfer states, destination state machine, rollups, events.

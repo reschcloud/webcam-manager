@@ -355,11 +355,14 @@ async def test_failed_notification_is_retried_and_reported_once(db, monkeypatch)
     assert db.get(Event, event.id).notified
 
 
-def test_dispatch_muted_marks_events_notified(db):
-    event = Event(kind="camera_offline", message="down")
+async def test_event_of_a_muted_camera_is_marked_and_not_sent(db, monkeypatch):
+    camera = make_camera(db)
+    camera.muted = True
+    event = Event(kind="camera_offline", message="down", camera_id=camera.id)
     db.add(event)
     db.commit()
-    notify.dispatch([event.id], muted=True)
+    monkeypatch.setattr(notify, "deliver", lambda *_: pytest.fail("must not send"))
+    assert await notify.notify_event(event.id)
     db.expire_all()
     assert db.get(Event, event.id).notified
 

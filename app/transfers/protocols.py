@@ -10,6 +10,7 @@ import hmac
 import io
 import posixpath
 import shlex
+import smtplib
 import socket
 import ssl
 import threading
@@ -20,6 +21,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
+import httpx
 import paramiko
 from scp import SCPClient
 
@@ -33,6 +35,10 @@ class UploadError(RuntimeError):
 
 class PermanentUploadError(UploadError):
     pass
+
+
+class LocalImageError(PermanentUploadError):
+    """The local image is missing. This is not a problem of the destination."""
 
 
 class ConnectionLostError(UploadError):
@@ -149,6 +155,34 @@ class RemoteClient:
 
     def close(self) -> None:
         raise NotImplementedError
+
+    def lost(self, exc: BaseException) -> bool:
+        """True if the connection is not usable after this error (not only one file failed)."""
+        cause: BaseException | None = exc
+        while cause is not None:
+            if isinstance(cause, _CONNECTION_ERRORS):
+                return True
+            if isinstance(cause, ftplib.error_temp) and str(cause).startswith("421"):
+                return True  # the FTP server closes the connection
+            cause = cause.__cause__
+        return False
+
+
+_CONNECTION_ERRORS = (
+    ConnectionLostError,
+    ConnectionError,
+    TimeoutError,
+    EOFError,
+    ssl.SSLError,
+    paramiko.SSHException,
+    smtplib.SMTPServerDisconnected,
+    httpx.TransportError,
+)
+
+
+def _ssh_lost(ssh: paramiko.SSHClient) -> bool:
+    transport = ssh.get_transport()
+    return transport is None or not transport.is_active()
 
 
 class _ReusingFTP_TLS(ftplib.FTP_TLS):
@@ -407,6 +441,9 @@ class SftpClient(RemoteClient):
             raise
         self._dirs: set[str] = set()
 
+    def lost(self, exc: BaseException) -> bool:
+        return _ssh_lost(self._ssh) or super().lost(exc)
+
     def ensure_dir(self, path: str) -> None:
         directory = posixpath.normpath(path)
         if directory in self._dirs:
@@ -455,6 +492,9 @@ class ScpClient(RemoteClient):
         self._timeout = timeout
         self._ssh, self.fingerprint = _open_ssh(runtime, timeout)
         self._dirs: set[str] = set()
+
+    def lost(self, exc: BaseException) -> bool:
+        return _ssh_lost(self._ssh) or super().lost(exc)
 
     def _exec(self, command: str) -> None:
         with _deadline(self._ssh, self._timeout):

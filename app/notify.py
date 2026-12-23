@@ -261,14 +261,6 @@ _in_flight: set[int] = set()
 _dispatch_tasks: set[asyncio.Task] = set()
 
 
-def _mark_notified(event_id: int) -> None:
-    with SessionLocal() as db:
-        event = db.get(Event, event_id)
-        if event is not None and not event.notified:
-            event.notified = True
-            db.commit()
-
-
 def _prepare(event_id: int) -> tuple[NotificationConfig, str, str, str] | None:
     """Load the data for one delivery. Return None if there is nothing to send."""
     with SessionLocal() as db:
@@ -342,17 +334,13 @@ async def _notify_many(event_ids: list[int]) -> None:
             log.exception("notification for event %s failed", event_id)
 
 
-def dispatch(event_ids: list[int], *, muted: bool = False) -> None:
+def dispatch(event_ids: list[int]) -> None:
     """Send notifications in the background. Captures and uploads do not wait for them.
 
     Without an event loop (synchronous callers, tests), this function does nothing. The periodic
     retry job sends the events later.
     """
     if not event_ids:
-        return
-    if muted:
-        for event_id in event_ids:
-            _mark_notified(event_id)
         return
     try:
         loop = asyncio.get_running_loop()

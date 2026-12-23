@@ -316,9 +316,9 @@ async def _handle_success(
         return
     if outcome is None:
         return
-    event_ids, wake, muted = outcome
-    wake_destinations(wake)
-    dispatch(event_ids, muted=muted)
+    event_ids, wake = outcome
+    await wake_destinations(wake)
+    dispatch(event_ids)
 
 
 def _record_success(
@@ -329,7 +329,7 @@ def _record_success(
     duration_ms,
     settings: Settings,
     variant_id: int | None = None,
-) -> tuple[list[int], set[int], bool] | None:
+) -> tuple[list[int], set[int]] | None:
     event_ids: list[int] = []
     with SessionLocal() as db:
         camera = db.get(Camera, camera_id)
@@ -383,7 +383,7 @@ def _record_success_rows(
     duration_ms,
     settings: Settings,
     event_ids: list[int],
-) -> tuple[list[int], set[int], bool]:
+) -> tuple[list[int], set[int]]:
     now = utcnow()
 
     status = "ok"
@@ -459,9 +459,8 @@ def _record_success_rows(
     if trigger == "scheduled":
         add_camera_stat(db, camera.id, now, status, duration_ms)
     wake = enqueue_transfers(db, camera, snapshot, settings, variant=variant)
-    muted = camera.muted
     db.commit()
-    return event_ids, wake, muted
+    return event_ids, wake
 
 
 async def _handle_failure(
@@ -477,9 +476,9 @@ async def _handle_failure(
     )
     if outcome is None:
         return
-    event_ids, wake, muted = outcome
-    wake_destinations(wake)
-    dispatch(event_ids, muted=muted)
+    event_ids, wake = outcome
+    await wake_destinations(wake)
+    dispatch(event_ids)
 
 
 def _record_failure(
@@ -489,7 +488,7 @@ def _record_failure(
     error: str,
     duration_ms: int,
     variant_id: int | None = None,
-) -> tuple[list[int], set[int], bool] | None:
+) -> tuple[list[int], set[int]] | None:
     settings = get_settings()
     error = redact_text(error)
     event_ids: list[int] = []
@@ -578,9 +577,8 @@ def _record_failure(
                 transitioned=just_offline,
                 variant=variant,
             )
-        muted = camera.muted
-        db.commit()
-    return event_ids, wake, muted
+            db.commit()
+    return event_ids, wake
 
 
 def run_cleanup() -> None:

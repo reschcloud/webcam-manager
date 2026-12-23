@@ -4,9 +4,10 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Collection
 from datetime import timedelta
 
-from sqlalchemy import case, or_, select
+from sqlalchemy import and_, case, func, or_, select, true
 from sqlalchemy.orm import Session
 
 from .. import timeslots
@@ -311,7 +312,77 @@ def expire_disabled(db: Session, now) -> int:
     return count
 
 
-def claim_batch(db: Session, destination: Destination, now) -> list[int]:
+def _run_filter(created_until, paths):
+    """Rows that belong to a run: created before its start, or the newest file of a path that
+    the run did not deliver yet (a newer capture replaced the older row).
+    """
+    if created_until is None:
+        return true()
+    return or_(
+        Transfer.created_at <= created_until,
+        and_(Transfer.kind.in_(LATEST_KINDS), Transfer.remote_path.in_(sorted(paths))),
+    )
+
+
+def pending_latest_paths(db: Session, destination_id: int) -> set[str]:
+    return set(
+        db.scalars(
+            select(Transfer.remote_path)
+            .where(
+                Transfer.destination_id == destination_id,
+                Transfer.status == "pending",
+                Transfer.kind.in_(LATEST_KINDS),
+            )
+            .distinct()
+        )
+    )
+
+
+def next_retry_at(
+    db: Session, destination_id: int, now, created_until=None, paths: Collection[str] = ()
+):
+    """The earliest time after ``now`` at which a failed transfer of the run is due again."""
+    return db.scalar(
+        select(func.min(Transfer.next_attempt_at)).where(
+            Transfer.destination_id == destination_id,
+            Transfer.status == "pending",
+            Transfer.next_attempt_at > now,
+            _run_filter(created_until, paths),
+        )
+    )
+
+
+def interrupted_run(db: Session, destination_id: int):
+    """Creation time of the newest transfer that a run tried before the service stopped."""
+    return db.scalar(
+        select(func.max(Transfer.created_at)).where(
+            Transfer.destination_id == destination_id,
+            Transfer.status == "pending",
+            Transfer.error.is_not(None),
+        )
+    )
+
+
+def _blocked_sets(db: Session, destination_id: int, now) -> list:
+    """Parameter sets with an archive that waits for its retry, and the time of that archive."""
+    return list(
+        db.execute(
+            select(Snapshot.camera_id, Snapshot.variant_id, func.min(Transfer.created_at))
+            .join(Snapshot, Transfer.snapshot_id == Snapshot.id)
+            .where(
+                Transfer.destination_id == destination_id,
+                Transfer.status == "pending",
+                Transfer.kind.in_(ARCHIVE_KINDS),
+                Transfer.next_attempt_at > now,
+            )
+            .group_by(Snapshot.camera_id, Snapshot.variant_id)
+        ).all()
+    )
+
+
+def claim_batch(
+    db: Session, destination: Destination, now, *, created_until=None, paths: Collection[str] = ()
+) -> list[int]:
     expire_due(db, destination, now)
     mark_superseded(db, destination.id)
     # autoflush is off. Flush so that the claim query sees the superseded rows.
@@ -321,34 +392,27 @@ def claim_batch(db: Session, destination: Destination, now) -> list[int]:
         Transfer.destination_id == destination.id,
         Transfer.status == "pending",
         or_(Transfer.next_attempt_at.is_(None), Transfer.next_attempt_at <= now),
+        _run_filter(created_until, paths),
     ]
 
-    # Keep the archive order (FIFO) during retries. While an older archive waits for its retry,
-    # a newer archive must not go first. Latest files can go first because they show the current
-    # state of the camera.
-    blocking = db.scalars(
-        select(Transfer)
-        .where(
-            Transfer.destination_id == destination.id,
-            Transfer.status == "pending",
-            Transfer.kind.in_(ARCHIVE_KINDS),
-            Transfer.next_attempt_at.is_not(None),
-            Transfer.next_attempt_at > now,
-        )
-        .order_by(Transfer.created_at, Transfer.id)
-        .limit(1)
-    ).first()
-    if blocking is not None:
+    # Keep the archive order (FIFO) of each parameter set during retries. While an older archive
+    # waits for its retry, a newer archive of the same set must not go first. Other cameras and
+    # sets continue (ADR 0042). Latest files can go first because they show the current state of
+    # the camera.
+    for camera_id, variant_id, created_at in _blocked_sets(db, destination.id, now):
         conditions.append(
             or_(
                 Transfer.kind.in_(LATEST_KINDS),
-                Transfer.created_at <= blocking.created_at,
+                Transfer.created_at <= created_at,
+                Snapshot.camera_id != camera_id,
+                Snapshot.variant_id.is_distinct_from(variant_id),
             )
         )
 
     ordering = case((Transfer.kind.in_(LATEST_KINDS), 1), else_=0)
     transfers = db.scalars(
         select(Transfer)
+        .join(Snapshot, Transfer.snapshot_id == Snapshot.id)
         .where(*conditions)
         .order_by(ordering, Transfer.created_at, Transfer.id)
         .limit(max(1, destination.max_batch_size))
@@ -410,6 +474,8 @@ def reset_in_progress(db: Session) -> None:
             Transfer.status: "pending",
             Transfer.next_attempt_at: now,
             Transfer.claimed_at: None,
+            # Marks the run as not complete (see interrupted_run).
+            Transfer.error: "interrupted by a restart",
         },
         synchronize_session=False,
     )
@@ -482,8 +548,6 @@ def retry_failed_for_destination(db: Session, destination_id: int) -> int:
 
 
 def queue_counts(db: Session) -> dict[str, int]:
-    from sqlalchemy import func
-
     rows = db.execute(select(Transfer.status, func.count()).group_by(Transfer.status)).all()
     return {status: count for status, count in rows}
 

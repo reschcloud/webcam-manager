@@ -10,7 +10,7 @@ import time
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import func, select
+from sqlalchemy import exists, func, select
 
 from .. import storage
 from ..config import Settings, get_settings
@@ -26,6 +26,7 @@ from . import queue
 from .messaging import MessageClient, is_message_protocol
 from .protocols import (
     DestinationRuntime,
+    LocalImageError,
     PermanentUploadError,
     open_remote_client,
     runtime_from_destination,
@@ -46,6 +47,9 @@ _destination_locks: dict[int, asyncio.Lock] = {}
 _leftovers: dict[int, set[str]] = {}
 
 NOT_ATTEMPTED = "not attempted: an older archive upload failed"
+CONNECTION_LOST = "not attempted: the connection was lost"
+# While images expire, one event for each period is enough.
+EXPIRED_EVENT_PERIOD = timedelta(hours=24)
 
 
 @dataclass(frozen=True, slots=True)
@@ -75,6 +79,8 @@ class ItemResult:
     size_bytes: int = 0
     permanent: bool = False
     attempted: bool = True
+    # The local image is missing: not a problem of the destination.
+    local: bool = False
 
 
 class TransferWorker:
@@ -88,6 +94,12 @@ class TransferWorker:
         self._due: datetime | None = None
         self._due_expression = ""
         self._last_due: datetime | None = None
+        # The run of an interval or schedule destination: it covers the transfers created up to
+        # this time (naive UTC) and the latest files with these paths. Retries of the run do not
+        # wait for the next run. None: no run yet, or an immediate destination (no limit).
+        self._created_until: datetime | None = None
+        self._run_paths: set[str] = set()
+        self._connection_failed = False
 
     @property
     def closing(self) -> bool:
@@ -102,17 +114,29 @@ class TransferWorker:
         settings = _settings or get_settings()
         log.info("transfer worker for destination %s started", self.destination_id)
         try:
+            await asyncio.to_thread(self._resume_run)
+        except Exception:
+            log.exception("transfer worker %s cannot resume its last run", self.destination_id)
+        try:
             while not self._stop.is_set():
                 try:
                     interval, immediate, due = await asyncio.to_thread(self._interval, settings)
+                    retry_at = await asyncio.to_thread(self._next_retry, immediate)
                 except Exception:
                     # A temporary database error must not stop the worker. Else the destination
                     # does nothing until the next enqueue.
                     log.exception(
                         "transfer worker %s cannot read its settings", self.destination_id
                     )
-                    interval, immediate, due = 30, False, None
+                    try:
+                        await asyncio.wait_for(self._stop.wait(), timeout=30)
+                    except TimeoutError:
+                        pass
+                    continue
                 timeout = interval if interval > 0 or due is not None else 300
+                if retry_at is not None:
+                    wait = (retry_at - datetime.now(UTC)).total_seconds()
+                    timeout = min(timeout, max(0.0, wait))
                 woken = False
                 try:
                     await asyncio.wait_for(self.wake.wait(), timeout=timeout)
@@ -122,28 +146,37 @@ class TransferWorker:
                 self.wake.clear()
                 if self._stop.is_set():
                     break
-                if due is not None and not woken:
-                    if datetime.now(UTC) < due:
-                        continue  # a capped wait ended before the scheduled time
+                now = datetime.now(UTC)
+                if due is not None and not woken and now >= due:
                     self._last_due = due
                     self._due = None
                     try:
                         await asyncio.to_thread(_start_run, self.destination_id)
                     except Exception:
                         log.exception("destination %s cannot start its run", self.destination_id)
+                    await asyncio.to_thread(self._begin_run)
+                elif due is not None and not woken:
+                    if retry_at is None or now < retry_at:
+                        continue  # a capped wait ended before the scheduled time
+                    # Else: a retry of the last run. Newer archives wait for the next run.
+                elif due is not None:
+                    await asyncio.to_thread(self._begin_run)
+                else:
+                    self._created_until = None
                 if immediate and woken:
                     # Wait a short time. Thus, cameras with a capture in the same slot use one
                     # connection.
                     await asyncio.sleep(3)
                 try:
-                    # Send a limited number of full batches. Thus, a destination can send its
-                    # queue, but other destinations also get their turn.
-                    for _ in range(5):
+                    # Send batches until nothing is due. Between two batches, other destinations
+                    # get the upload slot. If the connection fails, the retry time applies.
+                    while not self._stop.is_set():
                         processed = await self.process_batch(settings)
-                        if processed == 0 or self._stop.is_set():
+                        if processed == 0 or self._connection_failed:
                             break
-                        if self.wake.is_set():
-                            self.wake.clear()
+                    await asyncio.to_thread(
+                        _delete_superseded_payloads, settings, self.destination_id
+                    )
                 except asyncio.CancelledError:
                     raise
                 except Exception:
@@ -152,6 +185,29 @@ class TransferWorker:
             if _workers.get(self.destination_id) is self:
                 _workers.pop(self.destination_id, None)
             log.info("transfer worker for destination %s stopped", self.destination_id)
+
+    def _begin_run(self) -> None:
+        with SessionLocal() as db:
+            self._run_paths = queue.pending_latest_paths(db, self.destination_id)
+        self._created_until = utcnow()
+
+    def _resume_run(self) -> None:
+        """Continue the retries of a run that a restart interrupted."""
+        with SessionLocal() as db:
+            self._created_until = queue.interrupted_run(db, self.destination_id)
+
+    def _next_retry(self, immediate: bool) -> datetime | None:
+        if not immediate and self._created_until is None:
+            return None
+        with SessionLocal() as db:
+            retry_at = queue.next_retry_at(
+                db,
+                self.destination_id,
+                utcnow(),
+                None if immediate else self._created_until,
+                self._run_paths,
+            )
+        return retry_at.replace(tzinfo=UTC) if retry_at is not None else None
 
     def _interval(self, settings: Settings) -> tuple[float, bool, datetime | None]:
         """Seconds to wait, whether wake-ups are immediate, and the scheduled run time."""
@@ -205,7 +261,15 @@ class TransferWorker:
             dispatch(event_ids)
 
     async def _process_batch(self, settings: Settings, event_ids: list[int]) -> int:
-        claimed = await asyncio.to_thread(_claim, self.destination_id, settings, event_ids)
+        self._connection_failed = False
+        claimed = await asyncio.to_thread(
+            _claim,
+            self.destination_id,
+            settings,
+            event_ids,
+            self._created_until,
+            frozenset(self._run_paths),
+        )
         if claimed is None:
             return 0
         runtime, items = claimed
@@ -215,6 +279,7 @@ class TransferWorker:
         try:
             client = await asyncio.to_thread(open_remote_client, runtime, 30)
         except Exception as exc:
+            self._connection_failed = True
             event_ids.extend(
                 await asyncio.to_thread(
                     _record_open_failure, items, runtime.id, redact_text(str(exc))
@@ -226,17 +291,20 @@ class TransferWorker:
 
         results: list[ItemResult] = []
         placeholders: dict[tuple[int, datetime], bytes] = {}
-        archive_blocked = False
+        # Parameter sets with a failed archive. Their newer archives wait, to keep the order.
+        blocked_sets: set[tuple[int, int | None]] = set()
+        lost = False
         for item in items:
-            if archive_blocked and item.kind in queue.ARCHIVE_KINDS:
-                # Keep the archive order (FIFO). Newer archives wait for the failed older
-                # archive. This does not use one of their attempts.
+            archive = item.kind in queue.ARCHIVE_KINDS
+            item_set = (item.camera_id, item.variant_id)
+            if lost or (archive and item_set in blocked_sets):
+                # This does not use one of the attempts.
                 results.append(
                     ItemResult(
                         transfer_id=item.transfer_id,
                         snapshot_id=item.snapshot_id,
                         success=False,
-                        error=NOT_ATTEMPTED,
+                        error=CONNECTION_LOST if lost else NOT_ATTEMPTED,
                         attempted=False,
                     )
                 )
@@ -266,6 +334,7 @@ class TransferWorker:
                         size_bytes=len(data),
                     )
                 )
+                self._run_paths.discard(item.remote_path)
             except PermanentUploadError as exc:
                 results.append(
                     ItemResult(
@@ -275,10 +344,10 @@ class TransferWorker:
                         error=redact_text(str(exc)),
                         duration_ms=int((time.perf_counter() - started) * 1000),
                         permanent=True,
+                        local=isinstance(exc, LocalImageError),
                     )
                 )
-                if item.kind in queue.ARCHIVE_KINDS:
-                    archive_blocked = True
+                self._run_paths.discard(item.remote_path)
             except Exception as exc:
                 results.append(
                     ItemResult(
@@ -289,8 +358,10 @@ class TransferWorker:
                         duration_ms=int((time.perf_counter() - started) * 1000),
                     )
                 )
-                if item.kind in queue.ARCHIVE_KINDS:
-                    archive_blocked = True
+                if archive:
+                    blocked_sets.add(item_set)
+                # The other files get a new connection in the next batch.
+                lost = client.lost(exc)
         fingerprint = client.fingerprint
         if client.leftovers:
             _leftovers.setdefault(runtime.id, set()).update(client.leftovers)
@@ -328,7 +399,7 @@ def _message_payload(item: WorkItem, settings: Settings) -> tuple[bytes, datetim
         pass
     local = storage.local_file_path(settings, item.local_path)
     if local is None or not local.exists():
-        raise PermanentUploadError(f"no image is available for camera '{item.camera_name}'")
+        raise LocalImageError(f"no image is available for camera '{item.camera_name}'")
     return local.read_bytes(), item.slot_at
 
 
@@ -353,8 +424,44 @@ async def _remove_leftovers(client, destination_id: int) -> None:
             _leftovers.setdefault(destination_id, set()).add(remote_path)
 
 
+def _note_expired(db, destination: Destination, count: int, now: datetime) -> int | None:
+    """Count expired images. Return the ID of an event, at most one for each period.
+
+    In a long outage, some images expire at each attempt. The first event reports the problem.
+    The recovery event or the event of the next period gives the number of the others.
+    """
+    if count <= 0:
+        return None
+    destination.expired_count += count
+    reported = destination.expired_reported_at
+    if reported is not None and now - reported < EXPIRED_EVENT_PERIOD:
+        return None
+    event = Event(
+        destination_id=destination.id,
+        kind="uploads_expired",
+        **event_text(
+            N_(
+                "Destination '{destination}' did not send {count} image(s). "
+                "They were older than {hours} h"
+            ),
+            destination=destination.name,
+            count=destination.expired_count,
+            hours=destination.max_age_hours,
+        ),
+    )
+    db.add(event)
+    db.flush()
+    destination.expired_count = 0
+    destination.expired_reported_at = now
+    return event.id
+
+
 def _claim(
-    destination_id: int, settings: Settings, event_ids: list[int]
+    destination_id: int,
+    settings: Settings,
+    event_ids: list[int],
+    created_until: datetime | None = None,
+    paths: frozenset[str] = frozenset(),
 ) -> tuple[DestinationRuntime, list[WorkItem]] | None:
     now = utcnow()
     with SessionLocal() as db:
@@ -387,24 +494,10 @@ def _claim(
                 db.commit()
             return None
         expired = queue.expire_due(db, destination, now)
-        if expired:
-            event = Event(
-                destination_id=destination.id,
-                kind="uploads_expired",
-                **event_text(
-                    N_(
-                        "Destination '{destination}' did not send {count} image(s). "
-                        "They were older than {hours} h"
-                    ),
-                    destination=destination.name,
-                    count=expired,
-                    hours=destination.max_age_hours,
-                ),
-            )
-            db.add(event)
-            db.flush()
-            event_ids.append(event.id)
-        ids = queue.claim_batch(db, destination, now)
+        event_id = _note_expired(db, destination, expired, now)
+        if event_id is not None:
+            event_ids.append(event_id)
+        ids = queue.claim_batch(db, destination, now, created_until=created_until, paths=paths)
         if not ids:
             db.commit()
             return runtime, []
@@ -458,7 +551,6 @@ def _record_open_failure(items: list[WorkItem], destination_id: int, error: str)
         event_id = _destination_failure(db, destination, now, error)
         if event_id is not None:
             event_ids.append(event_id)
-        failed_fallbacks = 0
         expired = 0
         for item in items:
             transfer = db.get(Transfer, item.transfer_id)
@@ -468,42 +560,9 @@ def _record_open_failure(items: list[WorkItem], destination_id: int, error: str)
             queue.defer_transfer(transfer, destination, now, destination.consecutive_failures)
             if transfer.status == "expired":
                 expired += 1
-                if transfer.kind in queue.FALLBACK_KINDS:
-                    failed_fallbacks += 1
-        if failed_fallbacks:
-            event = Event(
-                destination_id=destination.id,
-                kind="fallback_failed",
-                **event_text(
-                    N_(
-                        "Destination '{destination}' did not send {count} placeholder image(s) "
-                        "because of a connection error: {error}"
-                    ),
-                    destination=destination.name,
-                    count=failed_fallbacks,
-                    error=error,
-                ),
-            )
-            db.add(event)
-            db.flush()
-            event_ids.append(event.id)
-        if expired > failed_fallbacks:
-            event = Event(
-                destination_id=destination.id,
-                kind="uploads_expired",
-                **event_text(
-                    N_(
-                        "Destination '{destination}' did not send {count} image(s). "
-                        "It had no connection for {hours} h"
-                    ),
-                    destination=destination.name,
-                    count=expired - failed_fallbacks,
-                    hours=destination.max_age_hours,
-                ),
-            )
-            db.add(event)
-            db.flush()
-            event_ids.append(event.id)
+        event_id = _note_expired(db, destination, expired, now)
+        if event_id is not None:
+            event_ids.append(event_id)
         add_destination_stat(db, destination.id, now, 0, len(items), 0)
         db.commit()
     return event_ids
@@ -522,6 +581,9 @@ def _record_results(
         any_network_failure = False
         failed_fallbacks = 0
         given_up = 0
+        expired = 0
+        refused = 0
+        refused_error = ""
         ok_count = 0
         failed_count = 0
         uploaded_bytes = 0
@@ -559,6 +621,12 @@ def _record_results(
                 transfer.status = "failed"
                 transfer.finished_at = now
                 transfer.claimed_at = None
+                refused += 1
+                refused_error = result.error or "sending failed"
+                if not result.local:
+                    # For example an incorrect chat ID: the destination does not work.
+                    any_network_failure = True
+                    last_error = result.error
             else:
                 queue.reschedule_transfer(db, transfer, destination, now)
                 any_network_failure = True
@@ -567,6 +635,8 @@ def _record_results(
             if transfer.status in ("failed", "expired"):
                 if transfer.kind in queue.FALLBACK_KINDS:
                     failed_fallbacks += 1
+                elif transfer.status == "expired":
+                    expired += 1
                 elif not result.permanent:
                     given_up += 1
 
@@ -579,12 +649,26 @@ def _record_results(
             destination.last_success_at = now
             destination.last_error = None
             if was_offline:
+                missed = destination.expired_count
+                destination.expired_count = 0
+                destination.expired_reported_at = None
                 event = Event(
                     destination_id=destination.id,
                     kind="destination_recovery",
-                    **event_text(
-                        N_("Destination '{destination}' is available again"),
-                        destination=destination.name,
+                    **(
+                        event_text(
+                            N_(
+                                "Destination '{destination}' is available again. {count} more "
+                                "image(s) expired and were not sent"
+                            ),
+                            destination=destination.name,
+                            count=missed,
+                        )
+                        if missed
+                        else event_text(
+                            N_("Destination '{destination}' is available again"),
+                            destination=destination.name,
+                        )
                     ),
                 )
                 db.add(event)
@@ -606,6 +690,24 @@ def _record_results(
                     N_("Destination '{destination}' did not send {count} placeholder image(s)"),
                     destination=destination.name,
                     count=failed_fallbacks,
+                ),
+            )
+            db.add(event)
+            db.flush()
+            event_ids.append(event.id)
+        event_id = _note_expired(db, destination, expired, now)
+        if event_id is not None:
+            event_ids.append(event_id)
+        if refused and (any_success or not any_network_failure):
+            # Without any success, the state of the destination already shows the problem.
+            event = Event(
+                destination_id=destination.id,
+                kind="uploads_expired",
+                **event_text(
+                    N_("Destination '{destination}' did not send {count} image(s): {error}"),
+                    destination=destination.name,
+                    count=refused,
+                    error=refused_error,
                 ),
             )
             db.add(event)
@@ -643,6 +745,33 @@ def _delete_uploaded_payloads(settings: Settings, snapshot_ids: set[int]) -> Non
             cleanup_db.commit()
 
 
+def _delete_superseded_payloads(settings: Settings, destination_id: int) -> None:
+    """Delete local images that a newer image replaced in the queue, so nothing sends them."""
+    with SessionLocal() as db:
+        unfinished = exists().where(
+            Transfer.snapshot_id == Snapshot.id, Transfer.status.not_in(("ok", "superseded"))
+        )
+        replaced = exists().where(
+            Transfer.snapshot_id == Snapshot.id,
+            Transfer.destination_id == destination_id,
+            Transfer.status == "superseded",
+        )
+        snapshot_ids = set(
+            db.scalars(
+                select(Snapshot.id)
+                .join(Camera, Snapshot.camera_id == Camera.id)
+                .where(
+                    Snapshot.local_path.is_not(None),
+                    Camera.keep_local_after_upload.is_(False),
+                    replaced,
+                    ~unfinished,
+                )
+                .limit(500)
+            )
+        )
+    _delete_uploaded_payloads(settings, snapshot_ids)
+
+
 def _destination_failure(db, destination: Destination, now, error: str) -> int | None:
     destination.consecutive_failures += 1
     destination.last_error = error
@@ -677,9 +806,7 @@ def _payload_for(
     if item.kind in queue.SUCCESS_KINDS:
         path = storage.local_file_path(settings, item.local_path)
         if path is None or not path.exists():
-            raise PermanentUploadError(
-                f"the local image file is missing (transfer {item.transfer_id})"
-            )
+            raise LocalImageError(f"the local image file is missing (transfer {item.transfer_id})")
         return path.read_bytes()
 
     key = (item.camera_id, item.slot_at)
@@ -754,18 +881,25 @@ def ensure_worker(destination_id: int) -> bool:
     return True
 
 
-def wake_destinations(destination_ids: set[int] | list[int], *, force: bool = False) -> None:
-    for destination_id in destination_ids:
-        mode = "immediate"
-        waiting = False
-        with SessionLocal() as db:
+def _wake_modes(destination_ids: list[int]) -> list[tuple[int, str, bool]]:
+    modes: list[tuple[int, str, bool]] = []
+    with SessionLocal() as db:
+        for destination_id in destination_ids:
             destination = db.get(Destination, destination_id)
             if destination is None or not destination.enabled:
                 continue
-            mode = destination.upload_mode
             # A message destination that waits for the first image after its run time sends that
             # image at once.
             waiting = destination.message_wait_since is not None
+            modes.append((destination_id, destination.upload_mode, waiting))
+    return modes
+
+
+async def wake_destinations(destination_ids: set[int] | list[int], *, force: bool = False) -> None:
+    if not destination_ids:
+        return
+    modes = await asyncio.to_thread(_wake_modes, sorted(destination_ids))
+    for destination_id, mode, waiting in modes:
         # Make sure that the worker exists, also for interval destinations. Thus, a stopped
         # worker starts again without a restart. A new interval worker gets one immediate wake-
         # up for the queue.

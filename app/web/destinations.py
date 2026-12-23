@@ -4,6 +4,8 @@
 from __future__ import annotations
 
 import asyncio
+from datetime import UTC, datetime
+from itertools import pairwise
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import HTMLResponse
@@ -17,7 +19,7 @@ from ..i18n import t
 from ..imaging import make_placeholder
 from ..models import Camera, CameraDestination, Destination, Snapshot, Transfer
 from ..notify import load_config, split_list
-from ..timeslots import localize, parse_cron
+from ..timeslots import localize, next_cron_runs, parse_cron
 from ..transfers import queue
 from ..transfers.messaging import MESSAGE_PROTOCOLS, invalid_recipients
 from ..transfers.protocols import runtime_from_destination, test_remote
@@ -500,6 +502,7 @@ async def destination_create(request: Request, db: Session = Depends(get_db)):
                 name=destination.name,
             ),
         )
+        _warn_long_gap(request, destination)
         if form.get("save_and_test") is not None:
             try:
                 flash(request, await _run_destination_test(destination, db))
@@ -557,6 +560,7 @@ async def destination_update(destination_id: int, request: Request, db: Session 
         db.commit()
         sync_destination(destination.id, destination.enabled)
         flash(request, t("Destination '{name}' is saved.", name=destination.name))
+        _warn_long_gap(request, destination)
         if form.get("save_and_test") is not None:
             try:
                 flash(request, await _run_destination_test(destination, db))
@@ -578,6 +582,34 @@ async def destination_update(destination_id: int, request: Request, db: Session 
             error=_error_text(exc, data),
             error_field=getattr(exc, "field", None),
             status_code=400,
+        )
+
+
+def _warn_long_gap(request: Request, destination: Destination) -> None:
+    """Images that wait longer than their maximum age expire before the next run sends them."""
+    if destination.protocol in MESSAGE_PROTOCOLS or destination.max_age_hours <= 0:
+        return
+    gap = 0.0
+    if destination.upload_mode == "interval":
+        gap = destination.upload_interval_seconds
+    elif destination.upload_mode == "schedule":
+        runs = next_cron_runs(
+            destination.upload_schedule, get_settings().zone, datetime.now(UTC), count=32
+        )
+        gap = max(
+            ((after - before).total_seconds() for before, after in pairwise(runs)),
+            default=0.0,
+        )
+    if gap >= destination.max_age_hours * 3600:
+        flash(
+            request,
+            t(
+                "Between two send times there are up to {gap} h, but images expire after {hours} "
+                "h. Increase “Give up after”, or some images are not sent.",
+                gap=round(gap / 3600),
+                hours=destination.max_age_hours,
+            ),
+            "warn",
         )
 
 
@@ -673,6 +705,6 @@ async def destination_retry_failed(
         raise HTTPException(404, t("Destination not found"))
     count = queue.retry_failed_for_destination(db, destination.id)
     db.commit()
-    wake_destinations({destination.id}, force=True)
+    await wake_destinations({destination.id}, force=True)
     flash(request, t("{count} failed image(s) are in the queue again.", count=count))
     return redirect_to(request, f"/destinations/{destination.id}/edit")

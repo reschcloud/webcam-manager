@@ -103,10 +103,8 @@
   "Delete…": "Löschen…",
   "Destination": "Ziel",
   "Destination '{destination}' did not send {count} image(s) after {attempts} attempts: {error}": "Ziel '{destination}' hat {count} Bild(er) nach {attempts} Versuchen nicht gesendet: {error}",
-  "Destination '{destination}' did not send {count} image(s). It had no connection for {hours} h": "Ziel '{destination}' hat {count} Bild(er) nicht gesendet. Es hatte {hours} h keine Verbindung",
   "Destination '{destination}' did not send {count} image(s). They were older than {hours} h": "Ziel '{destination}' hat {count} Bild(er) nicht gesendet. Sie waren älter als {hours} h",
   "Destination '{destination}' did not send {count} placeholder image(s)": "Ziel '{destination}' hat {count} Platzhalterbild(er) nicht gesendet",
-  "Destination '{destination}' did not send {count} placeholder image(s) because of a connection error: {error}": "Ziel '{destination}' hat {count} Platzhalterbild(er) wegen eines Verbindungsfehlers nicht gesendet: {error}",
   "Destination '{destination}' is available again": "Ziel '{destination}' ist wieder erreichbar",
   "Destination '{destination}' is offline after {count} failed attempt(s): {error}": "Ziel '{destination}' ist nach {count} Fehlversuch(en) offline: {error}",
   "Destination '{name}' is created. To use it, open a camera. Then select this destination in “Destinations”.": "Ziel '{name}' ist angelegt. Um es zu nutzen, öffnen Sie eine Kamera und wählen Sie dieses Ziel unter „Ziele“.",
@@ -539,5 +537,8 @@
   "{n} pending": "{n} wartend",
   "{percent} % in 24 h": "{percent} % in 24 h",
   "{size} free": "{size} frei",
-  "{start}–{end} of {total}": "{start}–{end} von {total}"
+  "{start}–{end} of {total}": "{start}–{end} von {total}",
+  "Destination '{destination}' did not send {count} image(s): {error}": "Ziel '{destination}' hat {count} Bild(er) nicht gesendet: {error}",
+  "Destination '{destination}' is available again. {count} more image(s) expired and were not sent": "Ziel '{destination}' ist wieder erreichbar. {count} weitere Bild(er) sind verfallen und wurden nicht gesendet",
+  "Between two send times there are up to {gap} h, but images expire after {hours} h. Increase “Give up after”, or some images are not sent.": "Zwischen zwei Sendezeiten liegen bis zu {gap} h, Bilder verfallen aber nach {hours} h. Erhöhen Sie „Aufgeben nach“, sonst werden manche Bilder nicht gesendet."
 }

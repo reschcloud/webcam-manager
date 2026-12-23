@@ -1,6 +1,6 @@
 # 0006 – Persistent transfer queue and batched uploads
 
-- Status: accepted
+- Status: accepted (runs and archive order changed by ADR 0042)
 - Date: 2026-11-28
 
 ## Context

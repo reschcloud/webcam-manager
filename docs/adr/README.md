@@ -11,7 +11,7 @@ rewritten; a changed decision gets a new ADR that supersedes the old one.
 | [0003](0003-sqlite-and-single-instance-deployment.md) | SQLite and single-instance deployment | accepted |
 | [0004](0004-in-process-scheduler-single-worker.md) | In-process scheduler with a single worker | accepted |
 | [0005](0005-camera-fetch-auth-and-image-handling.md) | Camera fetching, authentication and image handling | accepted |
-| [0006](0006-persistent-transfer-queue-and-batching.md) | Persistent transfer queue and batched uploads | accepted |
+| [0006](0006-persistent-transfer-queue-and-batching.md) | Persistent transfer queue and batched uploads | accepted (runs and archive order changed by 0042) |
 | [0007](0007-transfer-protocols-and-atomic-writes.md) | Transfer protocols and atomic writes | accepted |
 | [0008](0008-failure-detection-fallback-and-notifications.md) | Failure detection, fallback images and notifications | accepted |
 | [0009](0009-secrets-and-admin-authentication.md) | Secrets and admin authentication | accepted (sign-in and public dashboard changed by ADR 0029) |
@@ -47,3 +47,4 @@ rewritten; a changed decision gets a new ADR that supersedes the old one.
 | [0039](0039-stay-signed-in.md) | "Stay signed in" extends the sign-in with a separate cookie | accepted |
 | [0040](0040-configurable-admin-user-name.md) | The admin user name is configurable via WCM_ADMIN_USER | accepted (prefill changed by 0041) |
 | [0041](0041-sign-in-does-not-prefill-the-user-name.md) | The sign-in form does not prefill the user name | accepted |
+| [0042](0042-complete-runs-and-order-per-parameter-set.md) | Runs are completed; archive order per parameter set | accepted |
