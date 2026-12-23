@@ -15,6 +15,7 @@ from sqlalchemy import (
     Integer,
     String,
     Text,
+    false,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -93,6 +94,11 @@ class Camera(Base):
     def enabled_variants(self) -> list[CameraVariant]:
         return [variant for variant in self.variants if variant.enabled]
 
+    @property
+    def primary_variant(self) -> CameraVariant | None:
+        """The first active set. It gives the preview; "Capture now" and messages use it too."""
+        return next((variant for variant in self.variants if variant.enabled), None)
+
 
 class CameraVariant(Base):
     __tablename__ = "camera_variants"
@@ -111,6 +117,14 @@ class CameraVariant(Base):
     archive_filename_template: Mapped[str | None] = mapped_column(String(500))
     latest_filename: Mapped[str | None] = mapped_column(String(255))
     enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    # Unchanged images are counted for each set (the camera columns: camera without sets).
+    is_stale: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=false(), nullable=False
+    )
+    last_sha256: Mapped[str | None] = mapped_column(String(64))
+    identical_count: Mapped[int] = mapped_column(
+        Integer, default=0, server_default="0", nullable=False
+    )
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime, default=utcnow, onupdate=utcnow, nullable=False

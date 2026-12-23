@@ -111,6 +111,9 @@ docker compose -f compose.yaml -f compose.dev.yaml up -d --build
   committed chunks so the writer lock is held only briefly.
 - **Notifications never block captures or uploads.** Use `notify.dispatch(event_ids)`;
   failed deliveries are retried every 5 min for 24 h (`Event.notify_attempts`).
+- **One outage, one event**: a failure while `Camera.recovering` is the same outage, and the
+  recovery waits until no other active set fails (ADR 0043). Unchanged images are counted
+  per set (`CameraVariant.identical_count`).
 - **Telegram notifications use the standard format**: bold `Webcam Manager`, blank line,
   status emoji + message, blank line, timestamp. Emojis follow the event tone in
   `notify.EVENT_STATUS` (`❌` error, `⚠️` warn, `✅` ok, `ℹ️` info/test). See the

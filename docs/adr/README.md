@@ -13,7 +13,7 @@ rewritten; a changed decision gets a new ADR that supersedes the old one.
 | [0005](0005-camera-fetch-auth-and-image-handling.md) | Camera fetching, authentication and image handling | accepted |
 | [0006](0006-persistent-transfer-queue-and-batching.md) | Persistent transfer queue and batched uploads | accepted (runs and archive order changed by 0042) |
 | [0007](0007-transfer-protocols-and-atomic-writes.md) | Transfer protocols and atomic writes | accepted |
-| [0008](0008-failure-detection-fallback-and-notifications.md) | Failure detection, fallback images and notifications | accepted |
+| [0008](0008-failure-detection-fallback-and-notifications.md) | Failure detection, fallback images and notifications | accepted (outage and stale detection changed by 0043) |
 | [0009](0009-secrets-and-admin-authentication.md) | Secrets and admin authentication | accepted (sign-in and public dashboard changed by ADR 0029) |
 | [0010](0010-tls-modes-and-reverse-proxy.md) | TLS modes and reverse proxy | accepted |
 | [0011](0011-time-slots-timezones-and-templates.md) | Time slots, timezones and filename templates | accepted |
@@ -48,3 +48,4 @@ rewritten; a changed decision gets a new ADR that supersedes the old one.
 | [0040](0040-configurable-admin-user-name.md) | The admin user name is configurable via WCM_ADMIN_USER | accepted (prefill changed by 0041) |
 | [0041](0041-sign-in-does-not-prefill-the-user-name.md) | The sign-in form does not prefill the user name | accepted |
 | [0042](0042-complete-runs-and-order-per-parameter-set.md) | Runs are completed; archive order per parameter set | accepted |
+| [0043](0043-one-outage-until-the-reported-recovery.md) | One outage lasts until its reported recovery; unchanged images per set | accepted |

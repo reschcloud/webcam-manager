@@ -70,7 +70,7 @@ def is_primary_set(camera: Camera, variant) -> bool:
 
     "Capture now" captures the same set. A camera without active sets is its own set.
     """
-    first = next((item for item in camera.variants if item.enabled), None)
+    first = camera.primary_variant
     if first is None:
         return True
     return variant is not None and variant.id == first.id
@@ -82,11 +82,10 @@ def message_set(camera: Camera, link: CameraDestination):
     The set selected on the link, if it is active. Else the first active set. None if the
     camera has no active set (then the camera is its own set).
     """
-    active = [item for item in camera.variants if item.enabled]
-    for item in active:
+    for item in camera.enabled_variants:
         if item.id == link.message_variant_id:
             return item
-    return active[0] if active else None
+    return camera.primary_variant
 
 
 def _is_message_set(camera: Camera, link: CameraDestination, variant) -> bool:

@@ -1,6 +1,6 @@
 # 0008 – Failure detection, fallback images and notifications
 
-- Status: accepted
+- Status: accepted (outage and stale detection changed by ADR 0043)
 - Date: 2026-11-28
 
 ## Context

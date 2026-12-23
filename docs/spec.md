@@ -121,8 +121,8 @@ enabled parameter set. A camera without variants uses those fields as one implic
 ### CameraVariant (parameter set)
 `id, camera_id, name, url, interval_seconds, offset_seconds,
 random_offset_seconds, active_from, active_until (local time, nullable),
-local_filename_template, archive_filename_template (nullable override),
-latest_filename (nullable override), enabled, created_at, updated_at`
+archive_filename_template (nullable override), latest_filename (nullable override),
+enabled, is_stale, last_sha256, identical_count, created_at, updated_at`
 
 The stored `url` is composed from the camera-level protocol/IP and the set's
 path/parameters. The form edits only the path per set; protocol and host live on the

@@ -347,3 +347,92 @@ async def test_only_first_enabled_set_updates_preview(db, monkeypatch):
     db.commit()
     await run_capture(camera.id, variant_id=second.id, trigger="manual")
     assert preview.read_bytes() != main_preview
+
+
+def add_sets(db, camera, *names) -> list[int]:
+    from app.models import CameraVariant
+
+    sets = [
+        CameraVariant(camera_id=camera.id, name=name, url=f"http://camera/{name}.jpg")
+        for name in names
+    ]
+    db.add_all(sets)
+    db.commit()
+    db.refresh(camera)
+    return [item.id for item in sets]
+
+
+def patch_sets(monkeypatch, results: dict[str, FetchResult]):
+    async def fake(runtime, *args, **kwargs):
+        return results[runtime.url.rsplit("/", 1)[1].split(".")[0]]
+
+    monkeypatch.setattr("app.scheduler.fetch_snapshot", fake)
+
+
+def event_kinds(db) -> list[str]:
+    db.expire_all()
+    return [event.kind for event in db.query(Event).order_by(Event.id)]
+
+
+@pytest.mark.parametrize("good_captures", [1, 5])
+async def test_one_failing_set_makes_one_outage(db, monkeypatch, good_captures):
+    """The good set must not end the outage of the other one, also with a shorter interval."""
+    camera = make_camera(db, recovery_threshold=2)
+    good, bad = add_sets(db, camera, "good", "bad")
+    ok = FetchResult(ok=True, data=fake_image(), status_code=200, duration_ms=1)
+    results = {"good": ok, "bad": FetchResult(ok=False, error="HTTP 404", duration_ms=1)}
+    patch_sets(monkeypatch, results)
+    for _ in range(4):
+        await run_capture(camera.id, variant_id=bad, trigger="manual")
+        for _ in range(good_captures):
+            await run_capture(camera.id, variant_id=good, trigger="manual")
+    assert event_kinds(db) == ["camera_offline"]
+
+    results["bad"] = ok
+    await run_capture(camera.id, variant_id=bad, trigger="manual")
+    await run_capture(camera.id, variant_id=good, trigger="manual")
+    assert event_kinds(db) == ["camera_offline", "camera_recovery"]
+
+
+async def test_relapse_below_the_threshold_still_reports_the_recovery(db, monkeypatch):
+    camera = make_camera(db, failure_threshold=2, recovery_threshold=2)
+    db.commit()
+    ok = FetchResult(ok=True, data=fake_image(), status_code=200, duration_ms=1)
+    down = FetchResult(ok=False, error="down", duration_ms=1)
+    seen = []
+    for result in (down, down, ok, down, ok, ok):
+        patch_fetch(monkeypatch, result)
+        await run_capture(camera.id, trigger="manual")
+        db.expire_all()
+        seen.append(db.get(Camera, camera.id).consecutive_failures)
+    # Also a failure below the threshold is saved.
+    assert seen == [1, 2, 0, 1, 0, 0]
+    assert event_kinds(db) == ["camera_offline", "camera_recovery"]
+
+
+async def test_unchanged_images_are_counted_for_each_set(db, monkeypatch):
+    camera = make_camera(db, stale_threshold=2)
+    first, second = add_sets(db, camera, "small", "large")
+    from app.imaging import make_placeholder
+
+    images = {
+        name: FetchResult(ok=True, data=make_placeholder(name, datetime(2026, 1, 1)), duration_ms=1)
+        for name in ("small", "large")
+    }
+    patch_sets(monkeypatch, images)
+    for _ in range(4):
+        await run_capture(camera.id, variant_id=first, trigger="manual")
+        await run_capture(camera.id, variant_id=second, trigger="manual")
+    assert event_kinds(db) == ["camera_stale", "camera_stale"]
+    assert db.get(Camera, camera.id).is_stale is True
+
+    for name in ("small", "large"):
+        images[name] = FetchResult(
+            ok=True, data=make_placeholder(name, datetime(2026, 1, 2)), duration_ms=1
+        )
+    await run_capture(camera.id, variant_id=first, trigger="manual")
+    db.expire_all()
+    assert db.get(Camera, camera.id).is_stale is True
+    await run_capture(camera.id, variant_id=second, trigger="manual")
+    db.expire_all()
+    assert db.get(Camera, camera.id).is_stale is False

@@ -207,6 +207,11 @@ def spawn_capture(camera_id: int, trigger: str = "manual", variant_id: int | Non
     task.add_done_callback(_task_done)
 
 
+def _set_of(db, camera: Camera, variant_id: int | None) -> CameraVariant | None:
+    variant = db.get(CameraVariant, variant_id) if variant_id else None
+    return variant if variant is not None and variant.camera_id == camera.id else None
+
+
 def _load_capture(
     camera_id: int, variant_id: int | None, trigger: str, settings: Settings
 ) -> tuple[datetime, float, CameraRuntime, int | None] | None:
@@ -216,11 +221,9 @@ def _load_capture(
             return None
         if trigger == "scheduled" and not camera.enabled:
             return None
-        variant = db.get(CameraVariant, variant_id) if variant_id else None
-        if variant is not None and variant.camera_id != camera.id:
-            variant = None
-        if variant is None and camera.variants and trigger != "scheduled":
-            variant = next((item for item in camera.variants if item.enabled), None)
+        variant = _set_of(db, camera, variant_id)
+        if variant is None and trigger != "scheduled":
+            variant = camera.primary_variant
         target = variant or camera
         now = utcnow()
         if trigger == "scheduled":
@@ -335,9 +338,7 @@ def _record_success(
         camera = db.get(Camera, camera_id)
         if camera is None:
             return None
-        variant = db.get(CameraVariant, variant_id) if variant_id else None
-        if variant is not None and variant.camera_id != camera.id:
-            variant = None
+        variant = _set_of(db, camera, variant_id)
         label = f"'{camera.name}'" + (f" [{variant.name}]" if variant else "")
         updates_preview = is_primary_set(camera, variant)
         latest_set = variant.id if variant is not None else None
@@ -387,31 +388,35 @@ def _record_success_rows(
     now = utcnow()
 
     status = "ok"
-    if prepared.sha256 == camera.last_sha256:
-        camera.identical_count += 1
+    # Each set has its own image, so each set counts its own repetitions.
+    target = variant if variant is not None else camera
+    if prepared.sha256 == target.last_sha256:
+        target.identical_count += 1
     else:
-        camera.identical_count = 0
-        camera.is_stale = False
-    camera.last_sha256 = prepared.sha256
+        target.identical_count = 0
+        target.is_stale = False
+    target.last_sha256 = prepared.sha256
 
-    if camera.stale_threshold > 0 and camera.identical_count >= camera.stale_threshold:
+    if camera.stale_threshold > 0 and target.identical_count >= camera.stale_threshold:
         status = "stale"
-        if not camera.is_stale:
-            camera.is_stale = True
+        if not target.is_stale:
+            target.is_stale = True
             event = Event(
                 camera_id=camera.id,
                 kind="camera_stale",
                 **event_text(
                     N_("Camera {camera} sent the same image {count} times in sequence"),
                     camera=label,
-                    count=camera.identical_count,
+                    count=target.identical_count,
                 ),
             )
             db.add(event)
             db.flush()
             event_ids.append(event.id)
     elif camera.stale_threshold == 0:
-        camera.is_stale = False
+        target.is_stale = False
+    if variant is not None:
+        camera.is_stale = any(item.is_stale for item in camera.enabled_variants)
 
     snapshot = Snapshot(
         camera_id=camera.id,
@@ -441,7 +446,11 @@ def _record_success_rows(
     else:
         camera.consecutive_successes += 1
 
-    if camera.recovering and camera.consecutive_successes >= max(1, camera.recovery_threshold):
+    if (
+        camera.recovering
+        and camera.consecutive_successes >= max(1, camera.recovery_threshold)
+        and not _other_set_fails(db, camera, variant)
+    ):
         camera.recovering = False
         event = Event(
             camera_id=camera.id,
@@ -461,6 +470,22 @@ def _record_success_rows(
     wake = enqueue_transfers(db, camera, snapshot, settings, variant=variant)
     db.commit()
     return event_ids, wake
+
+
+def _other_set_fails(db, camera: Camera, variant: CameraVariant | None) -> bool:
+    """True if the last capture of a different active set failed: the outage is not over."""
+    for other in camera.enabled_variants:
+        if variant is not None and other.id == variant.id:
+            continue
+        last = db.scalar(
+            select(Snapshot.status)
+            .where(Snapshot.camera_id == camera.id, Snapshot.variant_id == other.id)
+            .order_by(Snapshot.id.desc())
+            .limit(1)
+        )
+        if last == "failed":
+            return True
+    return False
 
 
 async def _handle_failure(
@@ -497,15 +522,14 @@ def _record_failure(
         camera = db.get(Camera, camera_id)
         if camera is None:
             return None
-        variant = db.get(CameraVariant, variant_id) if variant_id else None
-        if variant is not None and variant.camera_id != camera.id:
-            variant = None
+        variant = _set_of(db, camera, variant_id)
         label = f"'{camera.name}'" + (f" [{variant.name}]" if variant else "")
         now = utcnow()
         camera.last_attempt_at = now
         camera.consecutive_failures += 1
         camera.consecutive_successes = 0
-        camera.recovering = False
+        # The recovery is not reported yet: a new failure belongs to the same outage.
+        relapse = camera.recovering
         camera.last_error = error
 
         snapshot = Snapshot(
@@ -529,7 +553,9 @@ def _record_failure(
             1, camera.failure_threshold
         ):
             camera.is_offline = True
+            camera.recovering = False
             just_offline = True
+        if just_offline and not relapse:
             destinations = ", ".join(
                 sorted(
                     {
@@ -577,7 +603,7 @@ def _record_failure(
                 transitioned=just_offline,
                 variant=variant,
             )
-            db.commit()
+        db.commit()
     return event_ids, wake
 
 
