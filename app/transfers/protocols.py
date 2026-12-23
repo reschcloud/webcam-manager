@@ -12,8 +12,11 @@ import posixpath
 import shlex
 import socket
 import ssl
+import threading
 import time
 import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -30,6 +33,14 @@ class UploadError(RuntimeError):
 
 class PermanentUploadError(UploadError):
     pass
+
+
+class ConnectionLostError(UploadError):
+    """The connection is not usable any more. The other files of the batch cannot use it."""
+
+
+# Slowest transfer that is still accepted. It limits the time for one file.
+MIN_BYTES_PER_SECOND = 16 * 1024
 
 
 @dataclass(frozen=True, slots=True)
@@ -275,6 +286,37 @@ def _load_private_key(material: str, passphrase: str | None) -> paramiko.PKey:
     raise UploadError("unsupported or invalid SSH private key (" + "; ".join(errors) + ")")
 
 
+@contextmanager
+def _deadline(ssh: paramiko.SSHClient, seconds: float) -> Iterator[None]:
+    """Close the SSH connection if the block takes longer than ``seconds``.
+
+    paramiko waits without a timeout for the answer to a channel request (``open_sftp``,
+    ``exec_command``). A server that accepts the sign-in but never answers would block the
+    worker, its destination and an upload slot forever. Closing the connection ends the wait.
+    """
+    expired = threading.Event()
+
+    def close() -> None:
+        expired.set()
+        ssh.close()
+
+    timer = threading.Timer(seconds, close)
+    timer.daemon = True
+    timer.start()
+    try:
+        yield
+    except Exception as exc:
+        if expired.is_set():
+            raise ConnectionLostError(f"the SSH server did not answer in {seconds:.0f} s") from exc
+        raise
+    finally:
+        timer.cancel()
+
+
+def _transfer_seconds(size: int, timeout: int) -> float:
+    return timeout * 3 + size / MIN_BYTES_PER_SECOND
+
+
 def _known_host(client: paramiko.SSHClient, hostname: str, port: int) -> bool:
     lookup = hostname if port == 22 else f"[{hostname}]:{port}"
     return client.get_host_keys().lookup(lookup) is not None
@@ -355,7 +397,8 @@ class SftpClient(RemoteClient):
         super().__init__()
         self._ssh, self.fingerprint = _open_ssh(runtime, timeout)
         try:
-            self._sftp = self._ssh.open_sftp()
+            with _deadline(self._ssh, timeout):
+                self._sftp = self._ssh.open_sftp()
             channel = self._sftp.get_channel()
             if channel is not None:
                 channel.settimeout(timeout)
@@ -414,7 +457,8 @@ class ScpClient(RemoteClient):
         self._dirs: set[str] = set()
 
     def _exec(self, command: str) -> None:
-        _stdin, stdout, stderr = self._ssh.exec_command(command, timeout=self._timeout)
+        with _deadline(self._ssh, self._timeout):
+            _stdin, stdout, stderr = self._ssh.exec_command(command, timeout=self._timeout)
         channel = stdout.channel
         channel.settimeout(self._timeout)
         # recv_exit_status() waits without a timeout. A remote command that stops on a defective
@@ -426,6 +470,11 @@ class ScpClient(RemoteClient):
         error = stderr.read().decode("utf-8", "replace").strip()
         if status != 0:
             raise UploadError(error or f"remote command failed: {command}")
+
+    def _put(self, scp: SCPClient, data: bytes, remote_path: str) -> None:
+        # SCPClient opens its own channel, so the wait for the answer is inside putfo().
+        with _deadline(self._ssh, _transfer_seconds(len(data), self._timeout)):
+            scp.putfo(io.BytesIO(data), remote_path)
 
     def ensure_dir(self, path: str) -> None:
         directory = posixpath.normpath(path)
@@ -443,11 +492,11 @@ class ScpClient(RemoteClient):
         scp = SCPClient(transport, socket_timeout=self._timeout)
         try:
             if not atomic:
-                scp.putfo(io.BytesIO(data), remote_path)
+                self._put(scp, data, remote_path)
                 return
             temp = posixpath.join(directory, f".{filename}.{uuid.uuid4().hex}.wcm-part")
             try:
-                scp.putfo(io.BytesIO(data), temp)
+                self._put(scp, data, temp)
                 self._exec(f"mv -f -- {shlex.quote(temp)} {shlex.quote(remote_path)}")
             except Exception:
                 try:
