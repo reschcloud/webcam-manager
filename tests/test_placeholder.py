@@ -11,7 +11,7 @@ from PIL import Image
 from app import storage
 from app.config import get_settings
 from app.imaging import make_placeholder, prepare_image
-from app.transfers.worker import WorkItem, _payload_for
+from app.transfers.records import WorkItem, payload_for
 
 
 def _png(color: tuple[int, int, int]) -> bytes:
@@ -45,18 +45,18 @@ def test_placeholder_order_camera_then_global_then_generated():
     camera_image = prepare_image(_png((0, 0, 200))).data
     storage.delete_default_fallback(settings)
     try:
-        generated = _payload_for(_item(None), settings, {})
+        generated = payload_for(_item(None), settings, {})
         assert generated == make_placeholder("Garden", _payload_slot(settings), None)
 
         storage.save_default_fallback(settings, global_image)
-        assert _payload_for(_item(None), settings, {}) == global_image
+        assert payload_for(_item(None), settings, {}) == global_image
 
         name = storage.save_fallback_image(settings, 4242, camera_image)
-        assert _payload_for(_item(name), settings, {}) == camera_image
+        assert payload_for(_item(name), settings, {}) == camera_image
 
         # A camera image that disappeared falls back to the global one.
         storage.delete_fallback_image(settings, 4242)
-        assert _payload_for(_item(name), settings, {}) == global_image
+        assert payload_for(_item(name), settings, {}) == global_image
     finally:
         storage.delete_default_fallback(settings)
         storage.delete_fallback_image(settings, 4242)

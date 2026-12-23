@@ -58,13 +58,16 @@ docker compose -f compose.yaml -f compose.dev.yaml up -d --build
 
 - `app/main.py` – app factory, auth middleware, security headers, lifespan
   (migrations, seed settings, workers, scheduler).
-- `app/scheduler.py` – one capture job per enabled camera parameter set, camera state
-  machine, cleanup.
+- `app/scheduler.py` – one capture job per enabled camera parameter set, cleanup, checks.
+- `app/capture.py` – one capture: fetch, save, queue the transfers, camera state machine.
 - `app/transfers/queue.py` – persistent queue claim/backoff/supersede.
-- `app/transfers/worker.py` – one worker per destination, batching, state/notifications.
+- `app/transfers/worker.py` – one worker per destination: loop, runs, batches.
+- `app/transfers/records.py` – database and file side of a batch: claim, payloads, results,
+  destination state.
 - `app/transfers/protocols.py` – FTPS/SFTP/SCP clients, host-key policy, test upload.
 - `app/transfers/messaging.py` – email/Telegram destinations (images sent as messages).
-- `app/web/` + `app/templates/` – server-rendered GUI; `app/static/app.js` only.
+- `app/web/` + `app/templates/` – server-rendered GUI (the camera form is read and checked in
+  `camera_form.py`); `app/static/app.js` only.
 - `app/i18n.py` + `app/locales/de.json` – GUI languages; `app/eventtext.py` – events in
   the viewer's language.
 - `app/updatecheck.py` – daily release check (ADR 0033).
@@ -148,7 +151,7 @@ docker compose -f compose.yaml -f compose.dev.yaml up -d --build
 - **A run is completed.** The worker sends batches until nothing is due and retries failed
   transfers of the run at their backoff time, also for interval/schedule destinations
   (`TransferWorker._created_until`, `_run_paths`). Newer archives wait for the next run.
-- **Expired images make at most one event per outage and day** (`worker._note_expired`);
+- **Expired images make at most one event per outage and day** (`records._note_expired`);
   permanent errors of the server count as a failure of the destination.
 - **SSH calls that wait for a channel answer need `protocols._deadline`**; paramiko has no
   timeout there.

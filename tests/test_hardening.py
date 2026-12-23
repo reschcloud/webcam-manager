@@ -26,7 +26,7 @@ from app.models import (
 from app.scheduler import _trigger, run_capture
 from app.timeslots import slot_for
 from app.transfers import queue, worker
-from app.transfers.worker import NOT_ATTEMPTED, ItemResult
+from app.transfers.records import NOT_ATTEMPTED, ItemResult, WorkItem
 from app.util import render_template, utcnow
 from app.web.auth import _check_password, rate_limit_key
 
@@ -182,7 +182,7 @@ def test_not_attempted_archives_do_not_burn_attempts(db):
             for t, s in zip(transfers[1:], snapshots[1:], strict=True)
         ],
     ]
-    worker._record_results(results, destination.id, None)
+    worker.record_results(results, destination.id, None)
 
     db.expire_all()
     states = [(t.status, t.attempts) for t in db.query(Transfer).order_by(Transfer.id)]
@@ -203,7 +203,7 @@ def test_connection_failure_refunds_attempts_until_max_age(db):
     db.commit()
 
     items = [
-        worker.WorkItem(
+        WorkItem(
             transfer_id=transfer.id,
             snapshot_id=transfer.snapshot_id,
             destination_id=destination.id,
@@ -220,7 +220,7 @@ def test_connection_failure_refunds_attempts_until_max_age(db):
         )
         for transfer in (fresh, stale)
     ]
-    event_ids = worker._record_open_failure(items, destination.id, "connection refused")
+    event_ids = worker.record_open_failure(items, destination.id, "connection refused")
 
     db.expire_all()
     assert db.get(Transfer, fresh.id).status == "pending"
@@ -237,7 +237,7 @@ def test_undecryptable_credentials_raise_destination_event(db):
     db.commit()
 
     event_ids: list[int] = []
-    assert worker._claim(destination.id, get_settings(), event_ids) is None
+    assert worker.claim(destination.id, get_settings(), event_ids) is None
 
     db.expire_all()
     destination = db.get(Destination, destination.id)
@@ -253,7 +253,7 @@ def test_results_skip_transfers_no_longer_in_progress(db):
     transfer = make_transfer(db, snapshot, destination, status="pending")
     db.commit()
 
-    worker._record_results(
+    worker.record_results(
         [ItemResult(transfer.id, snapshot.id, success=True, size_bytes=5)], destination.id, None
     )
 
@@ -289,7 +289,7 @@ async def test_storage_error_is_recorded_as_failed_capture(db, monkeypatch):
     def full_disk(*args, **kwargs):
         raise OSError(28, "No space left on device")
 
-    monkeypatch.setattr("app.scheduler.fetch_snapshot", fake_fetch)
+    monkeypatch.setattr("app.capture.fetch_snapshot", fake_fetch)
     monkeypatch.setattr("app.storage.write_local_snapshot", full_disk)
 
     await run_capture(camera.id, trigger="manual")

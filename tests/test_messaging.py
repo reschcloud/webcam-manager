@@ -17,7 +17,8 @@ from app.models import Camera, CameraDestination, CameraVariant, Destination, Tr
 from app.scheduler import run_capture
 from app.transfers import messaging
 from app.transfers.protocols import PermanentUploadError, UploadError, runtime_from_destination
-from app.transfers.worker import TransferWorker, _start_run
+from app.transfers.records import start_run
+from app.transfers.worker import TransferWorker
 
 TOKEN = "123456:secret-token"
 
@@ -82,7 +83,7 @@ def _patch_fetch(monkeypatch, images: list[bytes]) -> None:
     async def fake(runtime, settings):
         return FetchResult(ok=True, data=queue.pop(0), status_code=200, duration_ms=1)
 
-    monkeypatch.setattr("app.scheduler.fetch_snapshot", fake)
+    monkeypatch.setattr("app.capture.fetch_snapshot", fake)
 
 
 async def test_only_newest_image_is_sent_per_run(db, monkeypatch):
@@ -96,7 +97,7 @@ async def test_only_newest_image_is_sent_per_run(db, monkeypatch):
     # On an interval, captures queue nothing: the run picks the newest image.
     assert db.query(Transfer).count() == 0
 
-    _start_run(destination.id)
+    start_run(destination.id)
     await TransferWorker(destination.id).process_batch(get_settings())
 
     assert len(telegram.calls) == 1
@@ -113,7 +114,7 @@ async def test_only_newest_image_is_sent_per_run(db, monkeypatch):
     assert transfers[0].remote_path == f"camera-{camera.id}"
 
     # The next run without a new capture does not send the same image again.
-    _start_run(destination.id)
+    start_run(destination.id)
     db.expire_all()
     assert db.query(Transfer).count() == 1
 
@@ -127,7 +128,7 @@ async def test_next_mode_sends_first_image_after_the_run(db, monkeypatch):
     telegram.install(monkeypatch)
 
     await run_capture(camera.id, trigger="manual")
-    _start_run(destination.id)
+    start_run(destination.id)
     db.expire_all()
     assert db.query(Transfer).count() == 0
 
@@ -190,7 +191,7 @@ async def test_fallback_and_secondary_sets_are_not_sent(db, monkeypatch):
     async def failing(runtime, settings):
         return FetchResult(ok=False, error="timeout", duration_ms=1)
 
-    monkeypatch.setattr("app.scheduler.fetch_snapshot", failing)
+    monkeypatch.setattr("app.capture.fetch_snapshot", failing)
     await run_capture(camera.id, variant_id=first_set.id, trigger="manual")
     # The camera is offline now (threshold 1), but no fallback image is queued.
     db.expire_all()
@@ -287,7 +288,7 @@ async def test_link_sends_the_selected_parameter_set(db, monkeypatch):
     await run_capture(camera.id, variant_id=small.id, trigger="manual")
     await run_capture(camera.id, variant_id=large.id, trigger="manual")
     await run_capture(camera.id, variant_id=small.id, trigger="manual")
-    _start_run(destination.id)
+    start_run(destination.id)
     await TransferWorker(destination.id).process_batch(get_settings())
 
     assert [call["files"]["photo"][1] for call in telegram.calls] == [_image("large")]
@@ -300,9 +301,9 @@ async def test_latest_mode_sends_nothing_without_a_new_image(db, monkeypatch):
     telegram.install(monkeypatch)
 
     await run_capture(camera.id, trigger="manual")
-    _start_run(destination.id)
+    start_run(destination.id)
     await TransferWorker(destination.id).process_batch(get_settings())
-    _start_run(destination.id)
+    start_run(destination.id)
     await TransferWorker(destination.id).process_batch(get_settings())
 
     assert len(telegram.calls) == 1

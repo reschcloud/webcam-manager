@@ -8,7 +8,7 @@ from datetime import datetime
 
 from app.config import get_settings
 from app.models import Camera, Destination, Snapshot, Transfer
-from app.transfers.worker import _maybe_delete_local
+from app.transfers.records import _maybe_delete_local
 
 
 def make_destination(db, name):

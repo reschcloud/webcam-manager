@@ -59,7 +59,7 @@ def remote(monkeypatch):
         return FakeClient(state.sent, state.broken, state.drops)
 
     monkeypatch.setattr(worker, "open_remote_client", connect)
-    monkeypatch.setattr(worker, "_payload_for", lambda *_: b"jpeg")
+    monkeypatch.setattr(worker, "payload_for", lambda *_: b"jpeg")
     monkeypatch.setattr("app.notify.dispatch", lambda _ids: None)
     monkeypatch.setattr(worker, "_semaphore", None)
     monkeypatch.setattr(worker, "_destination_locks", {})
@@ -223,13 +223,13 @@ def test_expired_images_make_one_event_for_each_outage(db):
     for number in range(5):
         add(db, camera, destination, number, age_anchor=old)
         db.commit()
-        worker._claim(destination.id, settings, event_ids)
+        worker.claim(destination.id, settings, event_ids)
     assert len(event_ids) == 1
 
     transfer = add(db, camera, destination, 9, status="in_progress")
     db.commit()
     result = worker.ItemResult(transfer.id, transfer.snapshot_id, success=True)
-    recovery, _ = worker._record_results([result], destination.id, None)
+    recovery, _ = worker.record_results([result], destination.id, None)
     db.expire_all()
     event = db.get(Event, recovery[0])
     assert event is not None and event.kind == "destination_recovery"
@@ -243,7 +243,7 @@ def test_permanent_errors_set_the_destination_offline(db):
     result = worker.ItemResult(
         transfer.id, transfer.snapshot_id, success=False, error="HTTP 403", permanent=True
     )
-    event_ids, _ = worker._record_results([result], destination.id, None)
+    event_ids, _ = worker.record_results([result], destination.id, None)
     db.expire_all()
     assert [db.get(Event, i).kind for i in event_ids] == ["destination_offline"]
     assert db.get(Destination, destination.id).last_error == "HTTP 403"
@@ -256,7 +256,7 @@ def test_missing_local_image_is_not_a_problem_of_the_destination(db):
     result = worker.ItemResult(
         transfer.id, transfer.snapshot_id, success=False, error="gone", permanent=True, local=True
     )
-    event_ids, _ = worker._record_results([result], destination.id, None)
+    event_ids, _ = worker.record_results([result], destination.id, None)
     db.expire_all()
     assert [db.get(Event, i).kind for i in event_ids] == ["uploads_expired"]
     assert db.get(Destination, destination.id).is_offline is False
@@ -281,7 +281,7 @@ def test_replaced_images_are_deleted_and_failed_ones_kept(db):
     folder.mkdir(parents=True, exist_ok=True)
     for name in ("1.jpg", "2.jpg"):
         (folder / name).write_bytes(b"jpeg")
-    worker._delete_superseded_payloads(settings, destination.id)
+    worker.delete_superseded_payloads(settings, destination.id)
     db.expire_all()
     assert not (folder / "1.jpg").exists()
     assert db.get(Snapshot, replaced.snapshot_id).local_path is None

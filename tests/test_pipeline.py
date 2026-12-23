@@ -84,7 +84,7 @@ def patch_fetch(monkeypatch, result: FetchResult):
     async def fake(*args, **kwargs):
         return result
 
-    monkeypatch.setattr("app.scheduler.fetch_snapshot", fake)
+    monkeypatch.setattr("app.capture.fetch_snapshot", fake)
 
 
 async def test_success_writes_snapshot_and_queue(db, monkeypatch):
@@ -214,7 +214,7 @@ async def test_capture_uses_variant_url_and_filename(db, monkeypatch):
             duration_ms=1,
         )
 
-    monkeypatch.setattr("app.scheduler.fetch_snapshot", fake_fetch)
+    monkeypatch.setattr("app.capture.fetch_snapshot", fake_fetch)
     await run_capture(camera.id, variant_id=variant.id, trigger="manual")
 
     db.expire_all()
@@ -238,8 +238,8 @@ async def test_scheduled_capture_applies_random_offset(db, monkeypatch):
     async def fake_sleep(seconds: float) -> None:
         slept.append(seconds)
 
-    monkeypatch.setattr("app.scheduler._sleep", fake_sleep)
-    monkeypatch.setattr("app.scheduler.random.uniform", lambda _start, _end: 7.5)
+    monkeypatch.setattr("app.capture._sleep", fake_sleep)
+    monkeypatch.setattr("app.capture.random.uniform", lambda _start, _end: 7.5)
 
     await run_capture(camera.id, trigger="scheduled")
 
@@ -268,7 +268,7 @@ async def test_manual_capture_ignores_random_offset(db, monkeypatch):
     async def fake_sleep(seconds: float) -> None:
         slept.append(seconds)
 
-    monkeypatch.setattr("app.scheduler._sleep", fake_sleep)
+    monkeypatch.setattr("app.capture._sleep", fake_sleep)
 
     await run_capture(camera.id, trigger="manual")
 
@@ -334,7 +334,7 @@ async def test_only_first_enabled_set_updates_preview(db, monkeypatch):
     async def fake_fetch(runtime, settings):
         return FetchResult(ok=True, data=images[runtime.url], status_code=200, duration_ms=1)
 
-    monkeypatch.setattr("app.scheduler.fetch_snapshot", fake_fetch)
+    monkeypatch.setattr("app.capture.fetch_snapshot", fake_fetch)
     preview = get_settings().preview_dir / f"{camera.id}.jpg"
 
     await run_capture(camera.id, variant_id=first.id, trigger="manual")
@@ -366,7 +366,7 @@ def patch_sets(monkeypatch, results: dict[str, FetchResult]):
     async def fake(runtime, *args, **kwargs):
         return results[runtime.url.rsplit("/", 1)[1].split(".")[0]]
 
-    monkeypatch.setattr("app.scheduler.fetch_snapshot", fake)
+    monkeypatch.setattr("app.capture.fetch_snapshot", fake)
 
 
 def event_kinds(db) -> list[str]:

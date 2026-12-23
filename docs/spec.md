@@ -71,12 +71,15 @@ app/
   transfers/
     queue.py         enqueue, claim, backoff, supersede, crash recovery
     worker.py        per-destination worker loop (batching)
+    records.py       claim, payloads and results of a batch
     ftps.py, sftp.py, scp.py   protocol clients behind one interface
   notify.py          SMTP and Telegram delivery
-  scheduler.py       capture jobs, state machines, cleanup, rollups
+  scheduler.py       capture jobs, cleanup, checks
+  capture.py         one capture and the camera state machine
   stats.py           dashboard aggregates from hourly rollups
   backup.py          online SQLite backup (`python -m app.backup`)
-  web/               auth, dashboard, cameras, destinations, events, settings, common
+  web/               auth, dashboard, cameras, camera_form, destinations, events, settings,
+                     common
   templates/, static/
 docs/adr/            architecture decision records
 setup.sh             install/update/rollback/backup (ADR 0032)
