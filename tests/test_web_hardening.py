@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import re
+from datetime import datetime
 
 import pytest
 from fastapi.testclient import TestClient
@@ -13,7 +14,7 @@ from fastapi.testclient import TestClient
 from app.config import get_settings
 from app.crypto import encrypt
 from app.db import SessionLocal
-from app.models import Camera, Destination, Event
+from app.models import Camera, Destination, Event, Snapshot
 
 
 @pytest.fixture(scope="module")
@@ -607,11 +608,17 @@ def test_inactive_set_cannot_add_a_trusted_address(client, monkeypatch):
         variant_2_url="http://attacker.example/x",
         **secret,
     )
+    # Each set uses the address of the camera. A URL of its own is ignored.
     response = client.post(f"/cameras/{camera_id}/edit", data=foreign, follow_redirects=False)
-    assert response.status_code == 400
+    assert response.status_code == 303
 
-    # A set from before this check does not make its address trusted either.
     from app.models import CameraVariant
+
+    with SessionLocal() as db:
+        urls = [item.url for item in db.query(CameraVariant).filter_by(camera_id=camera_id)]
+    assert urls == ["http://127.0.0.1:9/snap.jpg", "http://127.0.0.1:9/"]
+
+    # A set from before this rule does not make its address trusted either.
 
     with SessionLocal() as db:
         db.add(
@@ -657,3 +664,56 @@ def test_long_gap_between_runs_gives_a_warning(client):
     data.update(name="hourly", upload_schedule="0 * * * *")
     response = client.post("/destinations/new", data=data)
     assert "send times there are" not in response.text
+
+
+def test_parameter_set_can_be_deleted(client):
+    from app.models import CameraVariant
+
+    token = login(client)
+    data = camera_form(
+        token,
+        "two-sets",
+        variant_2_enabled="on",
+        variant_2_name="Large",
+        variant_2_path="/large.jpg",
+        variant_2_interval_minutes="5",
+    )
+    response = client.post("/cameras/new", data=data, follow_redirects=False)
+    camera_id = int(response.headers["location"].split("/")[2])
+    with SessionLocal() as db:
+        first, second = db.query(CameraVariant).filter_by(camera_id=camera_id).all()
+        snapshot = Snapshot(
+            camera_id=camera_id, variant_id=first.id, slot_at=datetime(2026, 1, 1), status="ok"
+        )
+        db.add(snapshot)
+        db.commit()
+        first_id, second_id, snapshot_id = first.id, second.id, snapshot.id
+    url = f"/cameras/{camera_id}/sets/{first_id}/delete"
+    assert f'form="delete_set_{first_id}"' in client.get(f"/cameras/{camera_id}/edit").text
+
+    # Without a confirmation, the server asks.
+    page = client.post(url, data={"_csrf": token}, follow_redirects=False)
+    assert page.status_code == 200 and "Delete parameter set" in page.text
+    done = client.post(url, data={"_csrf": token, "confirmed": "1"}, follow_redirects=False)
+    assert done.status_code == 303
+    with SessionLocal() as db:
+        camera = db.get(Camera, camera_id)
+        assert camera is not None
+        assert [item.id for item in camera.variants] == [second_id]
+        # The camera fields follow the set that is the first active one now.
+        assert camera.url == "http://127.0.0.1:9/large.jpg"
+        assert camera.interval_seconds == 300
+        snapshot = db.get(Snapshot, snapshot_id)
+        assert snapshot is not None and snapshot.variant_id is None
+
+    # The last active set stays.
+    last = f"/cameras/{camera_id}/sets/{second_id}/delete"
+    client.post(last, data={"_csrf": token, "confirmed": "1"}, follow_redirects=False)
+    with SessionLocal() as db:
+        assert db.get(CameraVariant, second_id) is not None
+    other = client.post(
+        f"/cameras/{camera_id + 999}/sets/{second_id}/delete",
+        data={"_csrf": token, "confirmed": "1"},
+        follow_redirects=False,
+    )
+    assert other.status_code == 404

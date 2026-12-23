@@ -217,6 +217,7 @@
       <div class="variant-actions">
         <button type="button" class="btn small" data-duplicate-variant="{{ variant.slot }}"
                 title="{{ t('Copies this set into an empty slot. Save the camera to keep the copy.') }}" hidden>{{ t("Duplicate Parameter Set") }}</button>
+        {% if camera and variant.id %}<button type="submit" class="btn small danger" form="delete_set_{{ variant.id }}">{{ t("Delete parameter set…") }}</button>{% endif %}
       </div>
     </details>
     {% endfor %}
@@ -340,4 +341,13 @@
     <span class="muted" id="dirty_state" role="status"></span>
   </div>
 </form>
+{% if camera %}
+{% for variant in form.variants if variant.id %}
+<form method="post" action="{{ root }}/cameras/{{ camera.id }}/sets/{{ variant.id }}/delete" id="delete_set_{{ variant.id }}"
+      data-confirm="{{ t('Delete this parameter set? Changes on this page that are not saved are lost.') }}">
+  <input type="hidden" name="_csrf" value="{{ csrf }}">
+  <input type="hidden" name="confirmed" value="">
+</form>
+{% endfor %}
+{% endif %}
 {% endblock %}

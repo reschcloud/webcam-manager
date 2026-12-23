@@ -161,3 +161,19 @@ def test_next_cron_runs_in_local_time_across_dst():
     for bad in ("", "* * * *", "61 * * * *", "every hour"):
         with pytest.raises(ValueError):
             parse_cron(bad, zone)
+
+
+def test_slots_in_the_hour_that_occurs_two_times():
+    """2026-10-25 in Vienna: 02:00-03:00 occurs at 00:00 UTC and again at 01:00 UTC."""
+    zone = ZoneInfo("Europe/Vienna")
+    first, second = datetime(2026, 10, 25, 0, 20), datetime(2026, 10, 25, 1, 20)
+    assert slot_for(first, 3600, 0, zone) == datetime(2026, 10, 25, 0, 0)
+    assert slot_for(second, 3600, 0, zone) == datetime(2026, 10, 25, 1, 0)
+    assert slot_for(second, 7200, 0, zone) == datetime(2026, 10, 25, 1, 0)
+    # The offset 02:30 has not started again at 02:20.
+    assert slot_for(second, 3600, 1800, zone) == datetime(2026, 10, 25, 0, 30)
+    # A daily slot at 02:10 occurs once.
+    assert slot_for(second, 86400, 7800, zone) == datetime(2026, 10, 25, 0, 10)
+    # Spring: 02:00 does not exist. The slot starts at 03:00 local time.
+    spring = datetime(2026, 3, 29, 1, 30)
+    assert slot_for(spring, 7200, 0, zone) == datetime(2026, 3, 29, 1, 0)

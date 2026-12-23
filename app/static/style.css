@@ -1026,3 +1026,15 @@ a.cam:active,
 .choice-body > * { max-width: 560px; }
 .remote-preview:not(:has(dt)) { grid-template-columns: minmax(0, 1fr); }
 @media (max-width: 640px) { .choice-body { padding-left: 0; } }
+
+/* ---------------------------------------------------------------- Touch */
+
+/* Fingers need larger targets than a mouse pointer (44 px). */
+@media (pointer: coarse) {
+  :root { --control: 44px; }
+  .chip,
+  .check,
+  details > summary,
+  .cam-zoom { min-height: 44px; }
+  .cam-zoom { min-width: 44px; }
+}

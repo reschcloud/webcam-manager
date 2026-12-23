@@ -547,5 +547,13 @@
   "Camera '{name}' is created. The first capture is in progress. Its image shows below.": "Kamera '{name}' ist angelegt. Die erste Aufnahme läuft. Ihr Bild erscheint unten.",
   "Secret fields and file uploads are not kept: enter them again.": "Geheime Felder und hochgeladene Dateien bleiben nicht erhalten: Geben Sie sie erneut ein.",
   "Passwords and keys are not kept: enter them again.": "Passwörter und Schlüssel bleiben nicht erhalten: Geben Sie sie erneut ein.",
-  "This page is not current: the server does not answer. The page tries again.": "Diese Seite ist nicht aktuell: Der Server antwortet nicht. Die Seite versucht es erneut."
+  "This page is not current: the server does not answer. The page tries again.": "Diese Seite ist nicht aktuell: Der Server antwortet nicht. Die Seite versucht es erneut.",
+  "Parameter set not found": "Parametersatz nicht gefunden",
+  "A camera needs one active parameter set. Activate another one.": "Eine Kamera braucht einen aktiven Parametersatz. Aktivieren Sie einen anderen.",
+  "Delete parameter set '{name}'?": "Parametersatz '{name}' löschen?",
+  "The server deletes the settings of this set. Its saved images and its images in the queue stay.": "Der Server löscht die Einstellungen dieses Satzes. Seine gespeicherten Bilder und seine Bilder in der Warteschlange bleiben.",
+  "Delete parameter set": "Parametersatz löschen",
+  "Delete parameter set…": "Parametersatz löschen…",
+  "Parameter set '{name}' is deleted.": "Parametersatz '{name}' ist gelöscht.",
+  "Delete this parameter set? Changes on this page that are not saved are lost.": "Diesen Parametersatz löschen? Nicht gespeicherte Änderungen auf dieser Seite gehen verloren."
 }

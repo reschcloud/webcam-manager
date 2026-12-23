@@ -69,13 +69,20 @@ def _local_day_slot(now_utc: datetime, interval: int, offset: int, zone: ZoneInf
     elapsed = int((wall - midnight).total_seconds())
     index = (elapsed - offset) // interval
     slot_wall = midnight + timedelta(seconds=index * interval + offset)
-    slot_utc = slot_wall.replace(tzinfo=zone).astimezone(UTC).replace(tzinfo=None)
-    if slot_utc > now_utc:
-        # The local time is in a daylight saving gap or overlap and is after "now". Go back one
-        # interval.
-        slot_wall -= timedelta(seconds=interval)
-        slot_utc = slot_wall.replace(tzinfo=zone).astimezone(UTC).replace(tzinfo=None)
-    return slot_utc
+    # A slot in the hour that occurs two times in autumn: a daily slot occurs once, but a slot of a
+    # shorter interval occurs two times (as with the cron trigger). In spring, a slot in the hour
+    # that does not exist moves after it. Thus, also look at the slots next to this one.
+    candidates: list[datetime] = []
+    for step in (-1, 0, 1):
+        neighbour = slot_wall + timedelta(seconds=step * interval)
+        first, second = (
+            neighbour.replace(tzinfo=zone, fold=fold).astimezone(UTC).replace(tzinfo=None)
+            for fold in (0, 1)
+        )
+        candidates.append(first)
+        if interval < DAY_SECONDS and second > first:
+            candidates.append(second)
+    return max(candidate for candidate in candidates if candidate <= now_utc)
 
 
 def localize(slot_utc: datetime, zone: ZoneInfo) -> datetime:

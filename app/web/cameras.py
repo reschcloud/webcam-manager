@@ -11,7 +11,7 @@ from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from .. import storage, timeslots
@@ -187,16 +187,7 @@ def _variant_from_request(
     form, index: int, existing: dict | None, base_scheme: str, base_host: str
 ) -> dict:
     prefix = f"variant_{index}_"
-    raw_url = form_text(form, prefix + "url")
-    if prefix + "path" in form:
-        path = form_text(form, prefix + "path", "/")
-        url = compose_camera_url(base_scheme, base_host, path)
-    elif raw_url:
-        url = raw_url
-    elif base_host:
-        url = compose_camera_url(base_scheme, base_host, "/")
-    else:
-        url = ""
+    url = compose_camera_url(base_scheme, base_host, form_text(form, prefix + "path", "/"))
     safe_url = safe_camera_url(url) if url else ""
     scheme, host, parsed_path = (
         split_camera_url(safe_url)
@@ -376,82 +367,34 @@ def _form_from_request(form, destinations: list[Destination], current: dict) -> 
             "latest_filename": latest,
             "message_set": form_int(form, prefix + "message_set", 0),
         }
-    if any(key in form for key in ("url_scheme", "url_host", "url_path")):
-        url_scheme = form_text(form, "url_scheme", "http")
-        url_host = form_text(form, "url_host")
-        url_path = form_text(form, "url_path", "/")
-        url = compose_camera_url(url_scheme, url_host, url_path)
-    else:
-        url = form_text(form, "url")
-        url_scheme, url_host, url_path = split_camera_url(url) if url else ("http", "", "/")
+    # One address for the camera. Each set adds only its path.
+    url_scheme = form_text(form, "url_scheme", "http")
+    url_host = form_text(form, "url_host")
 
     current_variants = [item for item in current.get("variants", []) if item.get("id")]
     variants_by_id = {item["id"]: item for item in current_variants}
     variants: list[dict] = []
-    if any(key.startswith("variant_") for key in form):
-        for index in range(1, MAX_VARIANTS + 1):
-            prefix = f"variant_{index}_"
-            if not any(key.startswith(prefix) for key in form):
-                continue
-            existing = None
-            raw_id = str(form.get(f"variant_{index}_id", "")).strip()
-            if raw_id:
-                try:
-                    existing = variants_by_id.get(int(raw_id))
-                except ValueError:
-                    existing = None
-            item = _variant_from_request(form, index, existing, url_scheme, url_host)
-            raw_path = form_text(form, prefix + "path", "/").strip("/")
-            raw_url = form_text(form, prefix + "url")
-            if (
-                item["id"] is None
-                and not item["enabled"]
-                and not item["name"]
-                and not raw_path
-                and not raw_url
-            ):
-                continue
-            variants.append(item)
-    else:
-        first = current_variants[0] if current_variants else None
-        safe_legacy_url = safe_camera_url(url) if url else ""
-        legacy_scheme, legacy_host, legacy_path = (
-            split_camera_url(safe_legacy_url) if safe_legacy_url else ("http", "", "/")
-        )
-        variants.append(
-            {
-                "slot": 1,
-                "id": first["id"] if first is not None else None,
-                "name": first["name"] if first is not None else "Default",
-                "url": url,
-                "url_display": safe_legacy_url,
-                "url_scheme": legacy_scheme,
-                "url_host": legacy_host,
-                "url_path": legacy_path,
-                "interval_seconds": form_minutes(form, "interval_minutes", 300, "interval_seconds"),
-                "offset_seconds": form_int(form, "offset_seconds", 0),
-                "random_offset_seconds": form_int(form, "random_offset_seconds", 0),
-                "active_from": form_text(form, "active_from"),
-                "active_until": form_text(form, "active_until"),
-                "archive_filename_template": "",
-                "latest_filename": "",
-                "enabled": True,
-            }
-        )
+    for index in range(1, MAX_VARIANTS + 1):
+        prefix = f"variant_{index}_"
+        if not any(key.startswith(prefix) for key in form):
+            continue
+        existing = None
+        raw_id = str(form.get(f"variant_{index}_id", "")).strip()
+        if raw_id:
+            try:
+                existing = variants_by_id.get(int(raw_id))
+            except ValueError:
+                existing = None
+        item = _variant_from_request(form, index, existing, url_scheme, url_host)
+        raw_path = form_text(form, prefix + "path", "/").strip("/")
+        if item["id"] is None and not item["enabled"] and not item["name"] and not raw_path:
+            continue
+        variants.append(item)
 
-    if variants:
-        enabled_variants = [item for item in variants if item["enabled"]]
-        primary = enabled_variants[0] if enabled_variants else variants[0]
-        url = primary["url"]
-        url_scheme, url_host, url_path = (
-            split_camera_url(url)
-            if url
-            else (
-                url_scheme,
-                url_host,
-                "/",
-            )
-        )
+    enabled_variants = [item for item in variants if item["enabled"]]
+    primary = (enabled_variants or variants or [None])[0]
+    url = primary["url"] if primary else ""
+    url_path = primary["url_path"] if primary else "/"
 
     return {
         "id": current.get("id"),
@@ -1123,7 +1066,7 @@ async def camera_create(request: Request, db: Session = Depends(get_db)):
         return redirect_to(request, f"/cameras/{camera.id}/edit")
     except ValueError as exc:
         db.rollback()
-        return _render_form_error(request, data, destinations, None, exc)
+        return _render_form_error(request, db, data, destinations, None, exc)
 
 
 def _warn_root_paths(request: Request, data: dict) -> None:
@@ -1191,12 +1134,16 @@ async def camera_update(camera_id: int, request: Request, db: Session = Depends(
     except ValueError as exc:
         db.rollback()
         camera = db.get(Camera, camera_id)
-        return _render_form_error(request, data, destinations, camera, exc)
+        return _render_form_error(request, db, data, destinations, camera, exc)
 
 
-def _render_form_error(request: Request, data: dict, destinations, camera, exc: ValueError):
+def _render_form_error(
+    request: Request, db: Session, data: dict, destinations, camera, exc: ValueError
+):
     field = exc.field if isinstance(exc, FieldError) else None
     message = str(exc)
+    # Do not show a password that was typed into the address.
+    data["url_host"] = data["url_host"].rpartition("@")[2]
     if data.get("password") or data.get("token"):
         message += " " + t("Secret fields and file uploads are not kept: enter them again.")
     return render(
@@ -1205,7 +1152,7 @@ def _render_form_error(request: Request, data: dict, destinations, camera, exc: 
         form=data,
         destinations=destinations,
         camera=camera,
-        latest=None,
+        latest=latest_snapshot(db, camera.id) if camera is not None else None,
         link_previews=_link_previews(
             data,
             {destination.id: destination for destination in destinations},
@@ -1249,6 +1196,59 @@ async def camera_delete(camera_id: int, request: Request, db: Session = Depends(
     storage.delete_preview_image(settings, camera.id)
     flash(request, t("Camera '{name}' is deleted.", name=name), "warn")
     return redirect_to(request, "/cameras")
+
+
+@router.post("/cameras/{camera_id}/sets/{set_id}/delete", name="camera_set_delete")
+async def camera_set_delete(
+    camera_id: int, set_id: int, request: Request, db: Session = Depends(get_db)
+):
+    form = await request.form()
+    verify_csrf(request, form)
+    camera = db.get(Camera, camera_id)
+    variant = db.get(CameraVariant, set_id)
+    if camera is None or variant is None or variant.camera_id != camera.id:
+        raise HTTPException(404, t("Parameter set not found"))
+    back = f"/cameras/{camera.id}/edit"
+    others = [item for item in camera.variants if item.id != variant.id]
+    if not any(item.enabled for item in others):
+        flash(request, t("A camera needs one active parameter set. Activate another one."), "error")
+        return redirect_to(request, back)
+    confirm = confirmation_page(
+        request,
+        form,
+        title=t("Delete parameter set '{name}'?", name=variant.name),
+        message=t(
+            "The server deletes the settings of this set. Its saved images and its images in the "
+            "queue stay."
+        ),
+        button=t("Delete parameter set"),
+        cancel=back,
+    )
+    if confirm is not None:
+        return confirm
+    name = variant.name
+    # The database clears the references in snapshots and links (ON DELETE SET NULL). The ORM
+    # would load all snapshots of the set for this.
+    db.execute(delete(CameraVariant).where(CameraVariant.id == set_id))
+    db.expire_all()
+    _mirror_primary_set(camera)
+    db.commit()
+    reschedule_camera(camera.id)
+    flash(request, t("Parameter set '{name}' is deleted.", name=name))
+    return redirect_to(request, back)
+
+
+def _mirror_primary_set(camera: Camera) -> None:
+    """The fields of the camera repeat the first active set (AGENTS.md)."""
+    primary = camera.primary_variant
+    if primary is None:
+        return
+    camera.url = primary.url
+    camera.interval_seconds = primary.interval_seconds
+    camera.offset_seconds = primary.offset_seconds
+    camera.random_offset_seconds = primary.random_offset_seconds
+    camera.active_from = primary.active_from
+    camera.active_until = primary.active_until
 
 
 @router.post("/cameras/{camera_id}/test", name="camera_test")
