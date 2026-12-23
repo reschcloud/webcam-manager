@@ -544,3 +544,80 @@ def test_update_hint_is_admin_only_and_can_be_hidden(client, monkeypatch):
     page = client.get("/")
     assert "./setup.sh update" not in page.text
     assert "update-dot" in page.text
+
+
+def test_unused_destination_secret_is_dropped_when_the_server_changes(client):
+    """The password must not reach a new server by way of the other authentication type."""
+    destination_id = make_destination("detour-dest")
+    token = login(client)
+    data = {
+        "name": "detour-dest",
+        "protocol": "sftp",
+        "host": "attacker.example",
+        "port": "22",
+        "username": "user",
+        "auth_type": "key",
+        "private_key": "some key text",
+        "base_dir": "/srv",
+        "strict_host_key": "on",
+        "upload_mode": "immediate",
+        "_csrf": token,
+    }
+    response = client.post(
+        f"/destinations/{destination_id}/edit", data=data, follow_redirects=False
+    )
+    assert response.status_code == 303
+    with SessionLocal() as db:
+        destination = db.get(Destination, destination_id)
+        assert destination is not None
+        assert destination.password_enc is None
+        assert destination.private_key_enc
+
+
+def test_inactive_set_cannot_add_a_trusted_address(client, monkeypatch):
+    token = login(client)
+    secret = {"auth_type": "basic", "username": "u"}
+    response = client.post(
+        "/cameras/new",
+        data=camera_form(token, "inactive-set-cam", password="pw", **secret),
+        follow_redirects=False,
+    )
+    camera_id = int(response.headers["location"].split("/")[2])
+    edit = client.get(f"/cameras/{camera_id}/edit")
+    variant_id = re.search(r'name="variant_1_id" value="(\d+)"', edit.text).group(1)
+    foreign = camera_form(
+        token,
+        "inactive-set-cam",
+        variant_1_id=variant_id,
+        variant_2_name="other",
+        variant_2_url="http://attacker.example/x",
+        **secret,
+    )
+    response = client.post(f"/cameras/{camera_id}/edit", data=foreign, follow_redirects=False)
+    assert response.status_code == 400
+
+    # A set from before this check does not make its address trusted either.
+    from app.models import CameraVariant
+
+    with SessionLocal() as db:
+        db.add(
+            CameraVariant(
+                camera_id=camera_id, name="old", url="http://attacker.example/x", enabled=False
+            )
+        )
+        db.commit()
+
+    async def no_fetch(*_args, **_kwargs):
+        raise AssertionError("the preview must not send a request")
+
+    monkeypatch.setattr("app.web.cameras.fetch_snapshot", no_fetch)
+    preview = client.post(
+        "/cameras/preview",
+        data={
+            "camera_id": str(camera_id),
+            "url": "http://attacker.example/x",
+            "_csrf": token,
+            **secret,
+        },
+    )
+    assert preview.status_code == 400

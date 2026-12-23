@@ -7,7 +7,7 @@ import asyncio
 import time
 from dataclasses import dataclass
 from typing import Any
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import quote, unquote_plus, urljoin, urlsplit
 
 import httpx
 
@@ -89,6 +89,24 @@ def auth_kwargs(runtime: CameraRuntime, settings: Settings) -> dict[str, Any]:
     return kwargs
 
 
+def _with_params(url: str, params: dict[str, str] | None) -> str:
+    """Add query parameters and keep the query of the URL.
+
+    ``params=`` of httpx replaces the query of the URL: the channel or the resolution of the
+    camera path would be lost.
+    """
+    if not params:
+        return url
+    parts = urlsplit(url)
+    kept = [
+        item
+        for item in parts.query.split("&")
+        if item and unquote_plus(item.split("=", 1)[0]) not in params
+    ]
+    added = [f"{quote(key, safe='')}={quote(value, safe='')}" for key, value in params.items()]
+    return parts._replace(query="&".join(kept + added), fragment="").geturl()
+
+
 def _origin(url: str) -> tuple[str, str, int]:
     parts = urlsplit(url)
     scheme = parts.scheme.lower()
@@ -123,6 +141,7 @@ async def _fetch(
 ) -> FetchResult:
     try:
         kwargs = auth_kwargs(runtime, settings)
+        params = kwargs.pop("params", None)
         timeout = httpx.Timeout(max(1, runtime.timeout_seconds))
         current_url = runtime.url
         async with httpx.AsyncClient(
@@ -133,7 +152,9 @@ async def _fetch(
             headers={"User-Agent": USER_AGENT},
         ) as client:
             for _ in range(6):
-                async with client.stream("GET", current_url, **kwargs) as response:
+                async with client.stream(
+                    "GET", _with_params(current_url, params), **kwargs
+                ) as response:
                     status = response.status_code
                     if status in {301, 302, 303, 307, 308}:
                         location = response.headers.get("location")
@@ -231,6 +252,9 @@ async def _fetch(
 
 def describe_fetch_error(exc: Exception) -> str:
     """Error text for the GUI and for notifications."""
+    if isinstance(exc, (httpx.LocalProtocolError, UnicodeError)):
+        # The original text contains the header value, which can be the token.
+        return "invalid character in the token, the user name or a request header"
     detail = str(exc).strip()
     if isinstance(exc, httpx.ConnectTimeout):
         message = "connection timed out (camera unreachable?)"

@@ -192,3 +192,59 @@ async def test_fetch_connection_error_is_redacted():
     result = await fetch_snapshot(runtime(), FakeSettings(), transport=transport)
     assert not result.ok
     assert "could not connect" in result.error
+
+
+@pytest.mark.parametrize(
+    ("url", "expected"),
+    [
+        ("http://cam.test/snap?channel=1&res=2", b"/snap?channel=1&res=2&key=a%26b"),
+        ("http://cam.test/snap?key=old&channel=1", b"/snap?channel=1&key=a%26b"),
+        ("http://cam.test/snap?live", b"/snap?live&key=a%26b"),
+        ("http://cam.test/snap", b"/snap?key=a%26b"),
+    ],
+)
+async def test_query_token_keeps_the_query_of_the_camera_path(url, expected):
+    from app.crypto import encrypt_with_keys
+
+    seen: list[bytes] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request.url.raw_path)
+        return httpx.Response(200, content=make_placeholder("cam", datetime(2026, 1, 1)))
+
+    result = await fetch_snapshot(
+        runtime(
+            url=url,
+            auth_type="query",
+            auth_param_name="key",
+            token_enc=encrypt_with_keys("test-secret-key", "a&b"),
+        ),
+        FakeSettings(),
+        transport=httpx.MockTransport(handler),
+    )
+    assert result.ok, result.error
+    assert seen == [expected]
+
+
+@pytest.mark.parametrize("token", ["FAKE-TOKEN ", "FAKE-TOKEN\u00fc"])
+async def test_invalid_header_value_does_not_show_the_token(token):
+    from app.crypto import encrypt_with_keys
+
+    # Port 9 on the loopback address: the request fails before or at the connection.
+    result = await fetch_snapshot(
+        runtime(
+            url="http://127.0.0.1:9/snap",
+            auth_type="bearer",
+            token_enc=encrypt_with_keys("test-secret-key", token),
+        ),
+        FakeSettings(),
+    )
+    assert not result.ok
+    assert "FAKE-TOKEN" not in (result.error or "")
+
+
+def test_protocol_error_text_hides_the_header_value():
+    from app.camera import describe_fetch_error
+
+    error = httpx.LocalProtocolError("Illegal header value b'Bearer FAKE-TOKEN '")
+    assert "FAKE-TOKEN" not in describe_fetch_error(error)

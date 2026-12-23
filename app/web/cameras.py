@@ -464,7 +464,7 @@ def _form_from_request(form, destinations: list[Destination], current: dict) -> 
         "auth_type": form_text(form, "auth_type", "none"),
         "username": form_text(form, "username"),
         "password": str(form.get("password", "")),
-        "token": str(form.get("token", "")),
+        "token": str(form.get("token", "")).strip(),
         "auth_param_name": form_text(form, "auth_param_name"),
         "extra_headers": form_text(form, "extra_headers", "{}"),
         "verify_tls": form_bool(form, "verify_tls"),
@@ -545,6 +545,16 @@ def _validate(
         raise FieldError(t("Type the IP address or the host name of the camera."), "url_host")
     base_origin = _url_origin(compose_camera_url(data["url_scheme"], data["url_host"], "/"))
     _check_secret_origin(db, data, camera_id, base_origin)
+    for variant in data["variants"]:
+        # Also check the sets that are not active: they must not keep a different address.
+        if variant["url"] and _url_origin(variant["url"]) != base_origin:
+            raise FieldError(
+                t(
+                    "Parameter set '{variant_name}': use the camera address above.",
+                    variant_name=variant["name"] or str(variant["slot"]),
+                ),
+                f"variant_{variant['slot']}_path",
+            )
 
     settings = get_settings()
     camera_stub = SimpleNamespace(name=data["name"])
@@ -580,14 +590,6 @@ def _validate(
                 t(
                     "Parameter set '{variant_name}': do not put a user name or password in the "
                     "URL.",
-                    variant_name=variant_name,
-                ),
-                prefix + "path",
-            )
-        if _url_origin(variant["url"]) != base_origin:
-            raise FieldError(
-                t(
-                    "Parameter set '{variant_name}': use the camera address above.",
                     variant_name=variant_name,
                 ),
                 prefix + "path",
@@ -942,7 +944,7 @@ def _preview_runtime(db: Session, form) -> CameraRuntime:
     if auth_type not in AUTH_TYPES:
         raise ValueError(t("Select an authentication from the list."))
     username = form_text(form, "username") or None
-    token = str(form.get("token", ""))
+    token = str(form.get("token", "")).strip()
     password = str(form.get("password", ""))
     auth_param_name = form_text(form, "auth_param_name") or None
     if auth_type in {"basic", "digest"} and not username:
@@ -958,11 +960,8 @@ def _preview_runtime(db: Session, form) -> CameraRuntime:
         except ValueError:
             camera = None
 
-    origins: set[tuple[str, str, int]] = set()
-    if camera is not None:
-        origins.add(_url_origin(camera.url))
-        origins.update(_url_origin(variant.url) for variant in camera.variants if variant.url)
-    same_origin = camera is not None and _url_origin(url) in origins
+    # Only the address of the camera counts. A set must not add a second trusted address.
+    same_origin = camera is not None and _url_origin(url) == _url_origin(camera.url)
     password_enc = None
     if password:
         password_enc = encrypt(settings, password)

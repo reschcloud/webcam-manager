@@ -290,9 +290,8 @@ def _check_secret_target(db: Session, data: dict, destination_id: int | None) ->
     destination = db.get(Destination, destination_id)
     if destination is None:
         return
-    before = (destination.protocol, destination.host.strip().lower(), int(destination.port))
-    after = (data["protocol"], data["host"].strip().lower(), int(data["port"]))
-    if before == after:
+    before = _endpoint(destination.protocol, destination.host, destination.port)
+    if before == _endpoint(data["protocol"], data["host"], data["port"]):
         return
     if (
         data["auth_type"] == "password"
@@ -322,8 +321,20 @@ def _check_secret_target(db: Session, data: dict, destination_id: int | None) ->
         )
 
 
+def _endpoint(protocol: str, host: str, port: int) -> tuple[str, str, int]:
+    return protocol, host.strip().lower(), int(port)
+
+
 def _apply(destination: Destination, data: dict) -> None:
     settings = get_settings()
+    if destination.host and _endpoint(
+        destination.protocol, destination.host, destination.port
+    ) != _endpoint(data["protocol"], data["host"], data["port"]):
+        # No saved secret goes to a different server, also not the one of the other
+        # authentication type (the user could select that type again later).
+        destination.password_enc = None
+        destination.private_key_enc = None
+        destination.key_passphrase_enc = None
     destination.name = data["name"]
     destination.protocol = data["protocol"]
     destination.ftps_mode = data["ftps_mode"]
