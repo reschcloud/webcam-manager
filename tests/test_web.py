@@ -86,12 +86,16 @@ def test_unauthenticated_redirect_and_csrf(client):
     assert response.status_code == 303
     assert "/login" in response.headers["location"]
 
+    # A sign-in page that was open for too long: a new page, not a JSON error.
     response = client.post(
         "/login",
         data={"password": "admin"},
         follow_redirects=False,
     )
-    assert response.status_code == 403
+    assert response.status_code == 303
+    assert response.headers["location"].endswith("/login?expired=1")
+    assert "Your session is expired" in client.get(response.headers["location"]).text
+    assert client.get("/cameras", follow_redirects=False).status_code == 303
 
 
 def test_login_checks_configured_username_and_password(client):
@@ -1051,7 +1055,7 @@ def _destination_form(token: str, **overrides) -> dict:
         "_csrf": token,
         "name": "Mail",
         "protocol": "email",
-        "recipients": "",
+        "recipients_email": "",
         "enabled": "on",
         "upload_mode": "interval",
         "upload_interval_minutes": "60",
@@ -1077,14 +1081,14 @@ def test_email_destination_needs_smtp_and_no_server_fields(client):
         db.commit()
 
     bad = client.post(
-        "/destinations/new", data=_destination_form(token, recipients="not-an-address")
+        "/destinations/new", data=_destination_form(token, recipients_email="not-an-address")
     )
     assert bad.status_code == 400
     assert "This is not a correct email address: not-an-address" in bad.text
 
     ok = client.post(
         "/destinations/new",
-        data=_destination_form(token, recipients="a@example.com; b@example.com"),
+        data=_destination_form(token, recipients_email="a@example.com; b@example.com"),
         follow_redirects=False,
     )
     assert ok.status_code == 303
@@ -1101,7 +1105,7 @@ def test_email_destination_needs_smtp_and_no_server_fields(client):
     assert 'class="mdi dest-icon dest-email"' in listing.text
     edit = client.get(f"/destinations/{destination_id}/edit")
     assert edit.status_code == 200
-    assert 'data-recipients="email">a@example.com, b@example.com</textarea>' in edit.text
+    assert ">a@example.com, b@example.com</textarea>" in edit.text
 
     # A camera links to it without any file name settings.
     response = create_camera(client, token, "mail-cam", **{f"link_{destination_id}_enabled": "on"})

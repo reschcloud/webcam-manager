@@ -356,10 +356,10 @@ Deletes cascade for snapshots/transfers/links; event references are set to NULL.
 
 ## 13. Docker and deployment
 
-- `Dockerfile`: `python:3.12-slim`, multi-arch build (amd64, arm64 – Raspberry Pi),
+- `Dockerfile`: `python:3.15-slim`, pinned by digest, multi-arch build (amd64, arm64 – Raspberry Pi),
   `openssl`, `util-linux`, `fonts-dejavu-core`, non-root runtime user.
 - Healthcheck via Python one-liner (no curl in slim image), `-k`-equivalent for the
-  self-signed cert; `/healthz` checks DB and scheduler/worker liveness.
+  self-signed cert; `/healthz` (public, no details) checks the DB and that the scheduler runs.
 - `compose.yaml`: service `app`, image `ghcr.io/reschcloud/webcam-manager:${WCM_VERSION}`,
   only `./data:/data` (certificates in `data/certs/`), `env_file: .env`,
   `restart: unless-stopped`, `stop_grace_period: 30s`, log rotation (10 MB × 3),
@@ -410,8 +410,10 @@ Tests are written **with each phase**, not at the end.
   SCP via the SSH container, plus a fake camera server with basic/digest auth.
 - Web: route rendering, CSRF rejection, login rate limit with/without trusted proxy,
   write-only secrets.
-- CI (`.github/workflows/ci.yml`): ruff, pyright, pytest (3.12, 3.13); separate job for
-  protocol tests; docker build; tagged releases build multi-arch images.
+- CI (`.github/workflows/ci.yml`): ruff, pyright, pytest on the oldest supported
+  Python (3.12) and on the Python of the image (3.15, with `requirements.lock`); image build
+  with `scripts/smoke-test.sh`; tagged releases build multi-arch images. The protocol tests
+  are not part of the CI (ADR 0014).
 - `scripts/smoke-test.sh`: compose up, wait for `/healthz`, fetch login page.
 
 ## 17. Risks and mitigations

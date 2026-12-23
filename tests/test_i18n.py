@@ -145,3 +145,43 @@ def test_js_messages_match_app_js():
     used = set(re.findall(r"\bt\(\s*'((?:[^'\\]|\\.)*)'", source))
     used |= set(re.findall(r'\bt\(\s*"((?:[^"\\]|\\.)*)"', source))
     assert used == set(i18n.JS_MESSAGES)
+
+
+# The position of the text that the user sees, for each call.
+_USER_TEXT = {"FieldError": 0, "ValueError": 0, "flash": 1, "HTTPException": 1}
+_NOT_TRANSLATED = {"CSRF validation failed"}  # main.py replaces it
+
+
+def _plain_texts(node: ast.AST) -> list[str]:
+    """Texts in an expression that do not go through t()."""
+    if isinstance(node, ast.Call):
+        return []  # t() or a function that returns a text
+    if isinstance(node, ast.Constant):
+        text = node.value
+        return [text] if isinstance(text, str) and re.search(r"[A-Za-z]{2}", text) else []
+    return [text for child in ast.iter_child_nodes(node) for text in _plain_texts(child)]
+
+
+def test_messages_of_the_web_gui_are_translated():
+    found = []
+    for path in (APP / "web").glob("*.py"):
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            value: ast.AST | None = None
+            if isinstance(node, ast.Call):
+                func = node.func
+                name = func.id if isinstance(func, ast.Name) else getattr(func, "attr", "")
+                if name in _USER_TEXT:
+                    texts = [*node.args]
+                    index = _USER_TEXT[name]
+                    value = texts[index] if len(texts) > index else None
+                    for keyword in node.keywords:
+                        if keyword.arg == "detail":
+                            value = keyword.value
+            elif isinstance(node, ast.AugAssign) and isinstance(node.op, ast.Add):
+                value = node.value
+            if value is None:
+                continue
+            for text in _plain_texts(value):
+                if text not in _NOT_TRANSLATED:
+                    found.append(f"{path.name}:{node.lineno}: {text}")
+    assert not found, "\n".join(found)

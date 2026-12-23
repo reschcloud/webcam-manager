@@ -13,7 +13,7 @@ Webcam Manager is a single-container service for people who run webcams: it capt
 stills on a schedule, keeps local copies and sends them to FTPS/SFTP/SCP servers, email
 or Telegram, with a server-rendered admin GUI in German and English.
 
-Stack: Python 3.12, FastAPI, Jinja2, SQLite + SQLAlchemy + Alembic, APScheduler; one
+Stack: Python 3.12 or newer (the image has 3.15, ADR 0044), FastAPI, Jinja2, SQLite + SQLAlchemy + Alembic, APScheduler; one
 Docker image from GHCR, installed and updated with `setup.sh`. Functional specification:
 `docs/spec.md`; open ideas: `docs/backlog.md`.
 
@@ -199,6 +199,8 @@ docker compose -f compose.yaml -f compose.dev.yaml up -d --build
   trigger in `WCM_TZ`, `slot_for(..., zone)`); shorter ones keep a UTC rhythm.
 - **Destructive POSTs need `confirmed=1`** (`confirmation_page` in `app/web/common.py`);
   `app.js` sets it after the JS dialog, without JS the server asks.
+- **The Python version of the image** is the same in `Dockerfile` and in the `image` entry of
+  the matrix in `ci.yml`; a new minor version is a deliberate change of both (ADR 0044).
 - **Runtime dependencies are locked** in `requirements.lock` (hashes, two-week cooldown).
   After changing dependencies in `pyproject.toml`, regenerate it with
   `uv pip compile pyproject.toml --universal --python-version 3.12 --generate-hashes
@@ -215,8 +217,10 @@ docker compose -f compose.yaml -f compose.dev.yaml up -d --build
 - Run a single test: `.venv/bin/pytest tests/test_pipeline.py::test_failure_marks_offline_and_queues_fallback -q`.
 - `tests/test_i18n.py` fails on GUI texts without a German entry, unused entries,
   different placeholders and untranslated text in templates.
-- Not tested automatically: `setup.sh` and `scripts/migrate-to-setup.sh` (test them by
-  hand with stubbed `docker`/`curl` when changing them), the real container
+- `tests/test_setup_sh.py` runs `setup.sh` (update, failed update, backup, rollback) in a
+  temporary folder with stubs for `docker`, `curl` and `sudo`.
+- Not tested automatically: the installation with `setup.sh`, `scripts/migrate-to-setup.sh`
+  (test them by hand with the same stubs when changing them), the real container
   (`./scripts/smoke-test.sh --build`).
 
 ## Release

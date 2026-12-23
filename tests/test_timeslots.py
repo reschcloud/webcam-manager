@@ -83,6 +83,19 @@ def test_remote_paths():
     )
 
 
+def test_set_filename_does_not_switch_on_a_file_that_the_link_does_not_send():
+    slot = datetime(2026, 2, 3, 4, 5, 6)
+    names = SimpleNamespace(
+        name="Large", archive_filename_template="{variant_slug}.jpg", latest_filename="large.jpg"
+    )
+    only_latest = link(archive_filename_template=None)
+    assert archive_path_for(destination(), only_latest, camera(), slot, UTC, names) is None
+    path = latest_path_for(destination(), only_latest, camera(), slot, UTC, names)
+    assert path == "/srv/cams/front-cam/server/large.jpg"
+    only_archive = link(latest_filename=None)
+    assert latest_path_for(destination(), only_archive, camera(), slot, UTC, names) is None
+
+
 def test_remote_path_rejects_traversal_and_absolute():
     slot = datetime(2026, 1, 1)
     with pytest.raises(ValueError):

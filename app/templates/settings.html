@@ -4,6 +4,8 @@
 <div class="page-head"><h1>{{ t("Settings") }}</h1></div>
 
 <form method="post" action="{{ root }}/settings" id="settings_form" enctype="multipart/form-data">
+  {# The Enter key uses the first submit button of a form: it must only save, not send a test. #}
+  <button class="sr-only" type="submit" tabindex="-1" aria-hidden="true">{{ t("Save settings") }}</button>
   <input type="hidden" name="_csrf" value="{{ csrf }}">
 
   <section class="card" aria-labelledby="email_heading">

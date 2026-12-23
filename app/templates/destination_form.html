@@ -38,9 +38,9 @@
     </div>
 
     <div class="stack" data-only-protocol="email telegram">
-      <label data-only-protocol="email">{{ t("Recipients") }}<textarea name="recipients" rows="2" spellcheck="false" placeholder="{{ message_defaults.email or 'name@example.com' }}" {% if form.protocol != 'email' %}disabled{% endif %} data-recipients="email">{{ form.recipients if form.protocol == 'email' else '' }}</textarea>
+      <label data-only-protocol="email">{{ t("Recipients") }}<textarea name="recipients_email" rows="2" spellcheck="false" placeholder="{{ message_defaults.email or 'name@example.com' }}">{{ form.recipients if form.protocol == 'email' else '' }}</textarea>
         <span class="field-help">{{ t("Email addresses. Put a comma between the addresses. If this field is empty, the destination uses the recipients for notifications.") }}{% if message_defaults.email %} ({{ message_defaults.email }}){% endif %}</span></label>
-      <label data-only-protocol="telegram">{{ t("Chat IDs") }}<textarea name="recipients" rows="2" spellcheck="false" placeholder="{{ message_defaults.telegram or '123456789' }}" {% if form.protocol != 'telegram' %}disabled{% endif %} data-recipients="telegram">{{ form.recipients if form.protocol == 'telegram' else '' }}</textarea>
+      <label data-only-protocol="telegram">{{ t("Chat IDs") }}<textarea name="recipients_telegram" rows="2" spellcheck="false" placeholder="{{ message_defaults.telegram or '123456789' }}">{{ form.recipients if form.protocol == 'telegram' else '' }}</textarea>
         <span class="field-help">{{ t("Put a comma between the IDs. If this field is empty, the destination uses the chat IDs for notifications.") }}{% if message_defaults.telegram %} ({{ message_defaults.telegram }}){% endif %}</span></label>
       <p class="field-help">{{ t("Sends camera images as messages. Set up the mail server and the Telegram bot in the settings.") }} <a href="{{ root }}/settings">{{ t("Settings") }}</a>{% if form.protocol == 'email' and not message_defaults.smtp_ready or form.protocol == 'telegram' and not message_defaults.telegram_ready %} <span class="error-text">{{ t("This is not set up.") }}</span>{% endif %}</p>
     </div>

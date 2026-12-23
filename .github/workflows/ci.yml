@@ -11,12 +11,18 @@ permissions:
 
 jobs:
   test:
-    name: Tests (Python ${{ matrix.python-version }})
+    name: Tests (Python ${{ matrix.python-version }}, ${{ matrix.dependencies }})
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.12", "3.13"]
+        include:
+          # The oldest supported version with the newest dependencies …
+          - python-version: "3.12"
+            dependencies: newest
+          # … and exactly what the image contains: keep the version equal to the Dockerfile.
+          - python-version: "3.15"
+            dependencies: locked
     env:
       WCM_DATA_DIR: ./data
       WCM_SECRET_KEY: ci-secret-key-0123456789
@@ -35,7 +41,16 @@ jobs:
         run: |
           python -m venv .venv
           .venv/bin/pip install --upgrade pip
-          .venv/bin/pip install -e '.[dev]'
+          if [ "${{ matrix.dependencies }}" = locked ]; then
+            grep -q "^FROM python:${{ matrix.python-version }}-slim@" Dockerfile \
+              || { echo "::error::Dockerfile and CI use different Python versions"; exit 1; }
+            .venv/bin/pip install --require-hashes --no-deps -r requirements.lock
+            # Keep the locked versions when the development tools are added.
+            sed -n 's/^\([A-Za-z0-9_.-]*==[^ ;]*\).*/\1/p' requirements.lock > "$RUNNER_TEMP/locked.txt"
+            .venv/bin/pip install -c "$RUNNER_TEMP/locked.txt" -e '.[dev]'
+          else
+            .venv/bin/pip install -e '.[dev]'
+          fi
       - name: Ruff
         run: |
           .venv/bin/ruff check .
@@ -60,7 +75,7 @@ jobs:
           python-version: "3.13"
       - name: reuse lint
         run: |
-          python -m pip install --quiet reuse
+          python -m pip install --quiet reuse==6.3.0
           reuse lint
 
   shell:
@@ -82,12 +97,22 @@ jobs:
       # gitleaks CLI instead of gitleaks-action: the action needs a paid license for
       # organization repositories. False positives go into .gitleaksignore.
       - name: gitleaks
-        run: docker run --rm -v "$PWD:/repo" ghcr.io/gitleaks/gitleaks:latest git --redact -v /repo
+        # v8.30.1
+        run: docker run --rm -v "$PWD:/repo" ghcr.io/gitleaks/gitleaks@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f git --redact -v /repo
 
   docker:
-    name: Container image builds
+    name: Container image builds and starts
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Build image
-        run: docker build --build-arg VERSION=dev -t webcam-manager:ci .
+      - name: Settings with random secrets
+        run: |
+          sed -e 's/^WCM_VERSION=.*/WCM_VERSION=dev/' \
+              -e "s/^WCM_SECRET_KEY=.*/WCM_SECRET_KEY=$(openssl rand -hex 24)/" \
+              -e "s/^WCM_ADMIN_PASSWORD=.*/WCM_ADMIN_PASSWORD=$(openssl rand -hex 12)/" \
+              .env.example > .env
+      - name: Build, start and check
+        run: ./scripts/smoke-test.sh --build
+      - name: Log of the container
+        if: failure()
+        run: docker compose -f compose.yaml -f compose.dev.yaml logs --tail 100

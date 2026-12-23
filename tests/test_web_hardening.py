@@ -415,6 +415,20 @@ def test_healthz_hides_database_errors(client, monkeypatch):
     assert "secret path" not in response.text
 
 
+def test_healthz_is_public_without_details_and_checks_the_scheduler(client, monkeypatch):
+    client.cookies.clear()
+    assert client.get("/healthz").json() == {"status": "ok"}
+    monkeypatch.setattr(get_settings(), "scheduler_enabled", True)
+    assert client.get("/healthz").status_code == 503
+
+
+def test_enter_in_the_settings_only_saves(client):
+    login(client)
+    form = client.get("/settings").text.split('id="settings_form"', 1)[1]
+    first = re.search(r"<button[^>]*type=\"submit\"[^>]*>", form)
+    assert first is not None and "test_" not in first.group(0)
+
+
 def test_destination_list_shows_camera_usage(client):
     destination_id = make_destination("used-dest")
     token = login(client)

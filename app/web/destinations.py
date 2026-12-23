@@ -150,7 +150,9 @@ def _form_from_request(form, current: dict) -> dict:
         "verify_tls": form_bool(form, "verify_tls"),
         "strict_host_key": form_bool(form, "strict_host_key"),
         "atomic_upload": form_bool(form, "atomic_upload"),
-        "recipients": ", ".join(split_list(str(form.get("recipients", "")))),
+        "recipients": ", ".join(
+            split_list(str(form.get("recipients_" + form_text(form, "protocol", "ftps"), "")))
+        ),
         "upload_mode": form_text(form, "upload_mode", "immediate"),
         "upload_interval_seconds": form_minutes(
             form, "upload_interval_minutes", 300, "upload_interval_seconds"
@@ -245,19 +247,19 @@ def _validate_message(db: Session, data: dict) -> None:
         )
         raise FieldError(
             message,
-            "recipients",
+            "recipients_" + data["protocol"],
         )
     defaults = _message_defaults(db)
     if data["protocol"] == "email":
         if not defaults["smtp_ready"]:
             raise FieldError(t("First, set up the mail server in Settings."), "protocol")
         if not recipients and not defaults["email"]:
-            raise FieldError(t("Type one or more recipients."), "recipients")
+            raise FieldError(t("Type one or more recipients."), "recipients_email")
     else:
         if not defaults["telegram_ready"]:
             raise FieldError(t("First, set up the Telegram bot in Settings."), "protocol")
         if not recipients and not defaults["telegram"]:
-            raise FieldError(t("Type one or more chat IDs."), "recipients")
+            raise FieldError(t("Type one or more chat IDs."), "recipients_telegram")
 
 
 def _validate_file_server(db: Session, data: dict, destination_id: int | None) -> None:
@@ -616,7 +618,7 @@ def _warn_long_gap(request: Request, destination: Destination) -> None:
 def _error_text(exc: ValueError, data: dict) -> str:
     message = str(exc)
     if data.get("password") or data.get("private_key") or data.get("key_passphrase"):
-        message += " Passwords and keys are not kept: enter them again."
+        message += " " + t("Passwords and keys are not kept: enter them again.")
     return message
 
 

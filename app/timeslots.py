@@ -162,13 +162,11 @@ def archive_path_for(
     zone: ZoneInfo,
     variant: Any | None = None,
 ) -> str | None:
-    template = (
-        variant.archive_filename_template
-        if variant is not None and variant.archive_filename_template
-        else link.archive_filename_template
-    )
+    template = link.archive_filename_template
     if not template:
-        return None
+        return None  # The link does not send this file. The name of the set does not change this.
+    if variant is not None and variant.archive_filename_template:
+        template = variant.archive_filename_template
     context = template_context(camera, slot_utc, zone, destination, variant)
     directory = _render_remote_dir(destination.base_dir, link.remote_dir_template, context)
     filename = _render_remote_filename(template, context, "archive filename template")
@@ -183,13 +181,11 @@ def latest_path_for(
     zone: ZoneInfo,
     variant: Any | None = None,
 ) -> str | None:
-    template = (
-        variant.latest_filename
-        if variant is not None and variant.latest_filename
-        else link.latest_filename
-    )
+    template = link.latest_filename
     if not template:
         return None
+    if variant is not None and variant.latest_filename:
+        template = variant.latest_filename
     context = template_context(camera, slot_utc, zone, destination, variant)
     directory = _render_remote_dir(destination.base_dir, link.remote_dir_template, context)
     filename = _render_remote_filename(template, context, "latest filename")

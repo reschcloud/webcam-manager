@@ -541,5 +541,11 @@
   "Destination '{destination}' is available again. {count} more image(s) expired and were not sent": "Ziel '{destination}' ist wieder erreichbar. {count} weitere Bild(er) sind verfallen und wurden nicht gesendet",
   "Between two send times there are up to {gap} h, but images expire after {hours} h. Increase “Give up after”, or some images are not sent.": "Zwischen zwei Sendezeiten liegen bis zu {gap} h, Bilder verfallen aber nach {hours} h. Erhöhen Sie „Aufgeben nach“, sonst werden manche Bilder nicht gesendet.",
   "Data disk": "Datenträger",
-  "{size} free. Keep the images for fewer days": "{size} frei. Bilder weniger Tage behalten"
+  "{size} free. Keep the images for fewer days": "{size} frei. Bilder weniger Tage behalten",
+  "'{name}': select what to send: the latest image, all images, or both.": "'{name}': Wählen Sie, was gesendet wird: das neueste Bild, alle Bilder oder beides.",
+  "Placeholder image: {error}": "Platzhalterbild: {error}",
+  "Camera '{name}' is created. The first capture is in progress. Its image shows below.": "Kamera '{name}' ist angelegt. Die erste Aufnahme läuft. Ihr Bild erscheint unten.",
+  "Secret fields and file uploads are not kept: enter them again.": "Geheime Felder und hochgeladene Dateien bleiben nicht erhalten: Geben Sie sie erneut ein.",
+  "Passwords and keys are not kept: enter them again.": "Passwörter und Schlüssel bleiben nicht erhalten: Geben Sie sie erneut ein.",
+  "This page is not current: the server does not answer. The page tries again.": "Diese Seite ist nicht aktuell: Der Server antwortet nicht. Die Seite versucht es erneut."
 }

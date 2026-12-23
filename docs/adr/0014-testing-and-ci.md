@@ -1,6 +1,6 @@
 # 0014 – Testing and CI
 
-- Status: accepted
+- Status: accepted (Python versions and image check changed by ADR 0044)
 - Date: 2026-11-28
 
 ## Context

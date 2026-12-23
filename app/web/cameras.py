@@ -677,8 +677,10 @@ def _validate(
                 continue  # no files: the newest image is sent as a message
             if not item["archive_filename_template"] and not item["latest_filename"]:
                 raise FieldError(
-                    f"'{destination.name}': select what to send. Select the latest image, "
-                    "all images, or the two.",
+                    t(
+                        "'{name}': select what to send: the latest image, all images, or both.",
+                        name=destination.name,
+                    ),
                     f"link_{destination_id}_latest_on",
                 )
             link_stub = SimpleNamespace(
@@ -910,7 +912,7 @@ async def read_fallback_upload(form) -> PreparedImage | None:
         async with image_limit():
             return await asyncio.to_thread(prepare_image, raw)
     except ValueError as exc:
-        raise FieldError(f"Placeholder image: {exc}", "fallback_image") from exc
+        raise FieldError(t("Placeholder image: {error}", error=exc), "fallback_image") from exc
 
 
 def _apply_fallback_upload(form, camera: Camera, prepared: PreparedImage | None) -> None:
@@ -1109,10 +1111,13 @@ async def camera_create(request: Request, db: Session = Depends(get_db)):
             _start_capture(camera)
         flash(
             request,
-            t("Camera '{name}' is created.", name=camera.name)
-            + (
-                " The first capture is in progress. Its image shows below." if first_capture else ""
-            ),
+            t(
+                "Camera '{name}' is created. The first capture is in progress. Its image shows "
+                "below.",
+                name=camera.name,
+            )
+            if first_capture
+            else t("Camera '{name}' is created.", name=camera.name),
         )
         _warn_root_paths(request, data)
         return redirect_to(request, f"/cameras/{camera.id}/edit")
@@ -1193,7 +1198,7 @@ def _render_form_error(request: Request, data: dict, destinations, camera, exc: 
     field = exc.field if isinstance(exc, FieldError) else None
     message = str(exc)
     if data.get("password") or data.get("token"):
-        message += " Secret fields and file uploads are not kept: enter them again."
+        message += " " + t("Secret fields and file uploads are not kept: enter them again.")
     return render(
         request,
         "camera_form.html",
@@ -1289,7 +1294,7 @@ async def camera_duplicate(camera_id: int, request: Request, db: Session = Depen
     original = db.get(Camera, camera_id)
     if original is None:
         raise HTTPException(404, t("Camera not found"))
-    name = _unique_name(db, f"{original.name} copy")
+    name = _unique_name(db, t("{name} copy", name=original.name))
     clone = Camera(
         name=name,
         url=original.url,

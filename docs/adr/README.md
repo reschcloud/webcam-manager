@@ -49,3 +49,4 @@ rewritten; a changed decision gets a new ADR that supersedes the old one.
 | [0041](0041-sign-in-does-not-prefill-the-user-name.md) | The sign-in form does not prefill the user name | accepted |
 | [0042](0042-complete-runs-and-order-per-parameter-set.md) | Runs are completed; archive order per parameter set | accepted |
 | [0043](0043-one-outage-until-the-reported-recovery.md) | One outage lasts until its reported recovery; unchanged images per set | accepted |
+| [0044](0044-tested-python-version-of-the-image.md) | The Python version of the image is the tested one | accepted |

@@ -51,7 +51,7 @@
   --text: #f2f2f2;
   --muted: #9a9ca1;
   --line: rgba(255, 255, 255, .08);
-  --control-border: #4a4c52;
+  --control-border: #767982;
   --accent: #4d7cf5;
   --accent-hover: #7aa0fa;
   --accent-strong: #2f5fce;
@@ -74,7 +74,7 @@
   --text: #171a20;
   --muted: #5c5e62;
   --line: rgba(0, 0, 0, .10);
-  --control-border: #b8bcc4;
+  --control-border: #7c8089;
   --accent: #3e6ae1;
   --accent-hover: #3259c4;
   --accent-strong: #3e6ae1;
@@ -391,7 +391,7 @@ input[type="checkbox"].switch {
   width: 36px;
   height: 22px;
   border-radius: 999px;
-  background: var(--surface-3);
+  background: var(--control-border);
   cursor: pointer;
   transition: background var(--dur) var(--ease);
 }

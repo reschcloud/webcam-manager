@@ -13,6 +13,11 @@ updates:
   - package-ecosystem: "docker"
     directory: "/"
     schedule: { interval: "weekly", day: "monday" }
+    # A new Python version is a deliberate change together with ci.yml (ADR 0044).
+    # Digest updates (security fixes of the same version) still arrive.
+    ignore:
+      - dependency-name: "python"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
     open-pull-requests-limit: 3
 
   - package-ecosystem: "github-actions"

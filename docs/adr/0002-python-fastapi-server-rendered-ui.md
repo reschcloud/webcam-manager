@@ -1,6 +1,6 @@
 # 0002 – Python, FastAPI and a server-rendered UI
 
-- Status: accepted
+- Status: accepted (Python version changed by ADR 0044)
 - Date: 2026-11-28
 
 ## Context

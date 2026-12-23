@@ -69,7 +69,10 @@ def client_ip(request: Request) -> str:
     settings = get_settings()
     peer = request.client.host if request.client else "unknown"
     return resolve_client_ip(
-        peer, request.headers.get("x-forwarded-for", ""), settings.trusted_networks
+        # A proxy can add its own header line instead of extending the line of the client.
+        peer,
+        ", ".join(request.headers.getlist("x-forwarded-for")),
+        settings.trusted_networks,
     )
 
 

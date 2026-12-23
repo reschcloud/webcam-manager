@@ -156,9 +156,6 @@
 
     function sync() {
       if (ftpsWrap) ftpsWrap.hidden = protocol.value !== "ftps";
-      document.querySelectorAll("[data-recipients]").forEach(function (field) {
-        field.disabled = field.dataset.recipients !== protocol.value;
-      });
       // A new email or Telegram destination sends one time each hour, if the user does not
       // change it. Thus, a camera with a capture each minute does not fill the inbox.
       if (form && form.dataset.new && isMessage() && uploadMode && !uploadMode.dataset.touched) {
@@ -995,10 +992,46 @@
     var timer = null;
     var busy = false;
     var stopped = false;
+    var failures = 0;
+    var note = document.createElement("p");
+    note.className = "flash warn";
+    note.setAttribute("role", "status");
+    note.hidden = true;
+    root.parentNode.insertBefore(note, root);
 
     function schedule() {
       if (timer) window.clearTimeout(timer);
-      timer = stopped || document.hidden ? null : window.setTimeout(refresh, seconds * 1000);
+      // After errors, wait longer each time, up to 10 minutes.
+      var wait = Math.min(seconds * Math.pow(2, Math.min(failures, 6)), 600);
+      timer = stopped || document.hidden ? null : window.setTimeout(refresh, wait * 1000);
+    }
+
+    function failed() {
+      failures += 1;
+      // One lost request is normal, for example after the computer wakes up.
+      if (failures < 2) return;
+      note.textContent = t("This page is not current: the server does not answer. The page tries again.");
+      note.hidden = false;
+    }
+
+    // The refresh replaces all elements: find the one that had the focus in the new content.
+    function focusKey(element) {
+      if (element.id) return "#" + element.id;
+      var link = element.dataset.cameraId || (element.getAttribute("href") || "").split("?")[0];
+      return [element.tagName, element.className, link].join("|");
+    }
+
+    function replaceContent(nodes) {
+      var active = document.activeElement;
+      var key = active && active !== root && root.contains(active) ? focusKey(active) : null;
+      root.replaceChildren.apply(root, nodes);
+      if (key === null) return;
+      var target = Array.from(root.querySelectorAll("a[href], button, summary, [tabindex]")).find(
+        function (element) {
+          return focusKey(element) === key;
+        }
+      );
+      if (target) target.focus({ preventScroll: true });
     }
 
     function refresh() {
@@ -1006,9 +1039,16 @@
       busy = true;
       fetch(window.location.href, { credentials: "same-origin", cache: "no-store" })
         .then(function (response) {
-          // Signed out, or an error page: do not change the page.
-          if (!response.ok || response.redirected) {
+          if (response.redirected) {
+            // The page needs a sign-in now. More requests do not help.
             stopped = true;
+            note.textContent = t("Your session has expired. Reload the page and sign in again.");
+            note.hidden = false;
+            return null;
+          }
+          if (!response.ok) {
+            // For example, a restart or an update of the server: keep the page, try again.
+            failed();
             return null;
           }
           return response.text();
@@ -1030,11 +1070,13 @@
               img.replaceWith(existing);
             }
           });
-          root.replaceChildren.apply(root, Array.from(fresh.childNodes));
+          replaceContent(Array.from(fresh.childNodes));
+          failures = 0;
+          note.hidden = true;
           document.dispatchEvent(new CustomEvent("wcm:refreshed"));
         })
         .catch(function () {
-          /* offline for a moment: try again next time */
+          failed();
         })
         .then(function () {
           busy = false;

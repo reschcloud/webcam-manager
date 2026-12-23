@@ -342,6 +342,9 @@ def create_app() -> FastAPI:
                 "The form was not current. This occurs, for example, after you sign in "
                 "again in a different tab. Type your changes again and save."
             )
+        if csrf_failed and not is_fetch(request) and not request.session.get("user"):
+            # The sign-in page was open for too long: show a new one, not a JSON text.
+            return redirect_to(request, "/login?expired=1")
         if is_fetch(request) or not request.session.get("user"):
             return JSONResponse(
                 {"error": detail or "HTTP error", "detail": detail},
@@ -390,12 +393,12 @@ def create_app() -> FastAPI:
             return JSONResponse(
                 {"status": "error", "detail": "database unavailable"}, status_code=503
             )
-        return {
-            "status": "ok",
-            "version": __version__,
-            "scheduler": scheduler.running,
-            "transfer_workers": len(transfer_worker._workers),
-        }
+        if settings.scheduler_enabled and not scheduler.running:
+            return JSONResponse(
+                {"status": "error", "detail": "scheduler is not running"}, status_code=503
+            )
+        # The route is public: no version and no details.
+        return {"status": "ok"}
 
     return app
 

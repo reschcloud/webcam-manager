@@ -179,6 +179,7 @@ JS_MESSAGES: tuple[str, ...] = (
     "1 day",
     "{n} days",
     "every {interval}",
+    "This page is not current: the server does not answer. The page tries again.",
 )
 
 
