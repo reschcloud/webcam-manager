@@ -5,6 +5,15 @@ go into an ADR.
 
 ## Next
 
+- [ ] **`.env` can end up empty (`setup.sh`):** `env_set` empties the file before it writes; a full
+  disk or a power cut leaves it empty. Take over `env_set` from the project-template (standard
+  1.10) and change the other `cat … >.env` (password hash) as well.
+- [ ] **Interrupted backup blocks the rollback (`setup.sh`):** an incomplete `pre-update-*.tar.gz`
+  keeps its final name and is picked first. `tar_restore` already refuses it, so no data is lost.
+  Take over the `.partial` name from `tar_backup` in the project-template.
+- [ ] **Clean up first (standard 1.10, section 3):** delete old backups and old images of this app
+  before an update and check the free space: `check_backup_space`, `prune_backups`,
+  `remove_old_images`, `enough_space` and the block in `cmd_update`.
 - [ ] Camera offline state per parameter set or per camera: today one failing set marks the
   whole camera offline and the event names that set, while other sets may still work.
   Options: offline only when all enabled sets fail, a separate state per set, or only the
