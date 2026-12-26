@@ -9,18 +9,22 @@ import time
 from collections import deque
 from ipaddress import IPv6Address, ip_address, ip_network
 
-from fastapi import APIRouter, Request
-from fastapi.responses import HTMLResponse, Response
+from fastapi import APIRouter, Body, Depends, HTTPException, Request
+from fastapi.responses import HTMLResponse, JSONResponse, Response
 from itsdangerous import BadSignature, URLSafeTimedSerializer
+from sqlalchemy.orm import Session
 
+from .. import passkeys
 from ..config import Settings, get_settings
 from ..crypto import derive_key, password_fingerprint, verify_password
+from ..db import get_db
 from ..i18n import t
 from .common import (
     flash,
     form_text,
     redirect_to,
     render,
+    root_path,
     safe_next,
     verify_csrf,
 )
@@ -124,12 +128,14 @@ def _remember_serializer(settings: Settings) -> URLSafeTimedSerializer:
     )
 
 
-def set_remember_cookie(response: Response, settings: Settings) -> None:
-    """Keep the sign-in alive after the normal session expires (ADR 0039)."""
+def set_remember_cookie(request: Request, response: Response, settings: Settings) -> None:
+    """Keep the sign-in of this session alive after the normal session expires (ADR 0039)."""
     token = _remember_serializer(settings).dumps(
         {
             "pw": password_fingerprint(settings),
             "sv": settings.session_version,
+            "iat": request.session["iat"],
+            "passkey": request.session.get("passkey"),
         }
     )
     response.set_cookie(
@@ -167,17 +173,42 @@ def restore_remember(request: Request) -> bool:
     if data.get("pw") != fingerprint or data.get("sv") != settings.session_version:
         return False
     issued_at = issued.timestamp()
+    if isinstance(data.get("iat"), int):
+        # A cookie that was written again later keeps the time of the sign-in.
+        issued_at = min(issued_at, data["iat"])
     age = time.time() - issued_at
     if age < 0 or age > settings.remember_max_age:
         return False
+    _start_session(request, int(issued_at), True, data.get("passkey"))
+    return True
+
+
+def _start_session(request: Request, issued_at: int, remember: bool, passkey: str | None) -> None:
+    """Sign in. ``passkey`` is the credential ID: the session ends when it is deleted."""
+    settings = get_settings()
     request.session.clear()
     request.session["user"] = ADMIN
     request.session["sv"] = settings.session_version
-    request.session["pw"] = fingerprint
-    request.session["iat"] = int(issued_at)
+    request.session["pw"] = password_fingerprint(settings)
+    request.session["iat"] = issued_at
     request.session["csrf"] = ""
-    request.session["remember"] = True
-    return True
+    request.session["remember"] = remember
+    if passkey is not None:
+        request.session["passkey"] = passkey
+
+
+async def passkey_deleted(request: Request) -> bool:
+    """True if a passkey started this session and does not exist any more."""
+    passkey = request.session.get("passkey")
+    return passkey is not None and not await asyncio.to_thread(passkeys.exists, passkey)
+
+
+def _finish_sign_in(request: Request, response: Response, remember: bool) -> None:
+    flash(request, t("You are signed in."))
+    if remember:
+        set_remember_cookie(request, response, get_settings())
+    else:
+        clear_remember_cookie(response)
 
 
 def _check_password(password: str) -> bool:
@@ -208,7 +239,6 @@ async def login(request: Request):
     verify_csrf(request, form)
     ip = client_ip(request)
     remember = form_text(form, "remember") == "1"
-    settings = get_settings()
     if await _rate_limited(ip):
         return render(
             request,
@@ -230,19 +260,58 @@ async def login(request: Request):
             remember=remember,
             status_code=400,
         )
-    request.session.clear()
-    request.session["user"] = ADMIN
-    request.session["sv"] = settings.session_version
-    request.session["pw"] = password_fingerprint(settings)
-    request.session["iat"] = int(time.time())
-    request.session["csrf"] = ""
-    request.session["remember"] = remember
-    flash(request, t("You are signed in."))
+    _start_session(request, int(time.time()), remember, None)
     response = redirect_to(request, safe_next(form_text(form, "next")))
-    if remember:
-        set_remember_cookie(response, settings)
-    else:
-        clear_remember_cookie(response)
+    _finish_sign_in(request, response, remember)
+    return response
+
+
+# Passkeys (ADR 0046): app.js calls these routes with JSON and shows the "error" of a refusal.
+
+
+async def limit_attempts(request: Request) -> None:
+    """Count one attempt with a password or passkey. All of them share one limit."""
+    if await _rate_limited(client_ip(request)):
+        raise HTTPException(429, t("Too many sign-in attempts. Wait one minute, then try again."))
+
+
+async def confirm_password(request: Request, password: object) -> None:
+    """Ask for the password again before a change that gives lasting access."""
+    await limit_attempts(request)
+    if not await asyncio.to_thread(_check_password, str(password or "")):
+        raise HTTPException(403, t("The password is not correct."))
+
+
+def credential_of(payload: dict) -> dict:
+    credential = payload.get("credential")
+    if not isinstance(credential, dict):
+        raise HTTPException(400, t("The answer of the passkey is not valid."))
+    return credential
+
+
+@router.get("/login/passkey", name="login_passkey_available")
+async def login_passkey_available(host: str = "", db: Session = Depends(get_db)):
+    return {"available": passkeys.available_for(db, host)}
+
+
+@router.post("/login/passkey/options", name="login_passkey_options")
+async def login_passkey_options(request: Request, payload: dict = Body()):
+    verify_csrf(request, payload)
+    return passkeys.login_options(request)
+
+
+@router.post("/login/passkey", name="login_passkey")
+async def login_passkey(request: Request, payload: dict = Body(), db: Session = Depends(get_db)):
+    verify_csrf(request, payload)
+    await limit_attempts(request)
+    passkey = passkeys.authenticate(db, credential_of(payload))
+    if passkey is None:
+        raise HTTPException(401, t("This passkey is not valid here. Sign in with the password."))
+    remember = payload.get("remember") is True
+    _start_session(request, int(time.time()), remember, passkey.credential_id)
+    target = root_path(request) + safe_next(str(payload.get("next") or "/"))
+    response = JSONResponse({"next": target})
+    _finish_sign_in(request, response, remember)
     return response
 
 

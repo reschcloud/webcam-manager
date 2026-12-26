@@ -299,7 +299,8 @@ Deletes cascade for snapshots/transfers/links; event references are set to NULL.
   See ADR 0037 and ADR 0045. The form asks only for the password; its markup follows
   pishow so that iOS password managers (e.g. Strongbox) offer AutoFill. The optional checkbox
   *Stay signed in* keeps the sign-in for `WCM_REMEMBER_MAX_AGE` (30 days) instead of
-  `WCM_SESSION_MAX_AGE` (12 hours). See ADR 0039.
+  `WCM_SESSION_MAX_AGE` (12 hours). See ADR 0039. Passkeys are an additional way to sign in;
+  see ADR 0046.
 - Dashboard: online/offline/stale counts, availability 24 h / 7 d / 30 d per camera,
   upload success rate and volume per destination, queue length, oldest pending item,
   free disk space with warning < 1 GB, recent events, next runs, latest thumbnail

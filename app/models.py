@@ -13,6 +13,7 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
+    LargeBinary,
     String,
     Text,
     false,
@@ -351,6 +352,21 @@ class Setting(Base):
     value: Mapped[str] = mapped_column(Text, default="", nullable=False)
 
 
+class Passkey(Base):
+    """A passkey of the admin. It is valid only for the domain ``rp_id`` (ADR 0046)."""
+
+    __tablename__ = "passkeys"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str] = mapped_column(String(80), nullable=False)
+    rp_id: Mapped[str] = mapped_column(String(255), nullable=False)
+    credential_id: Mapped[str] = mapped_column(String(1400), unique=True, nullable=False)
+    public_key: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+    sign_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime)
+
+
 __all__ = [
     "Camera",
     "CameraDestination",
@@ -358,6 +374,7 @@ __all__ = [
     "Destination",
     "DestinationStatHourly",
     "Event",
+    "Passkey",
     "Setting",
     "Snapshot",
     "Transfer",

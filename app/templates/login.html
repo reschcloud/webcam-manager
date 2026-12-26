@@ -18,6 +18,8 @@
     <input type="hidden" name="next" value="{{ next }}">
     <label class="check"><input type="checkbox" name="remember" value="1" {% if remember %}checked{% endif %}> {{ t("Stay signed in") }}</label>
     <button class="btn primary" type="submit">{{ t("Sign in") }}</button>
+    <button class="btn" type="button" id="passkey_login" data-url="{{ root }}/login/passkey" hidden>{{ mdi("fingerprint") }} {{ t("Sign in with a passkey") }}</button>
+    <p class="error-text" id="passkey_message" role="alert" hidden></p>
   </form>
 </div>
 {% endblock %}

@@ -98,6 +98,41 @@
   <input type="hidden" name="confirmed" value="">
 </form>
 
+<section class="card" id="passkeys" aria-labelledby="passkeys_heading">
+  <h2 id="passkeys_heading">{{ t("Passkeys") }}</h2>
+  <p class="field-help">{{ t("Sign in with Face ID, a fingerprint, the PIN of the device or a password manager. The password always works too.") }}</p>
+  {% if passkeys %}
+  <ul class="passkey-list">
+    {% for passkey in passkeys %}
+    <li>
+      <span class="passkey-body">
+        <strong>{{ passkey.name }}</strong>
+        <span class="muted">{{ t("Domain: {domain}", domain=passkey.rp_id) }} · {{ t("Added: {time}", time=passkey.created_at|dt_short) }} · {{ t("Last used: {time}", time=passkey.last_used_at|ago) }}</span>
+      </span>
+      <form method="post" action="{{ root }}/settings/passkeys/{{ passkey.id }}/delete" data-confirm="{{ t("Delete passkey '{name}'?", name=passkey.name) }} {{ t('Other devices that used this passkey to sign in are signed out.') }}">
+        <input type="hidden" name="_csrf" value="{{ csrf }}">
+        <input type="hidden" name="confirmed" value="">
+        <button class="btn small danger" type="submit" aria-label="{{ t('Delete passkey') }}: {{ passkey.name }}">{{ t("Delete…") }}</button>
+      </form>
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p class="muted">{{ t("There are no passkeys.") }}</p>
+  {% endif %}
+  <form method="post" id="passkey_form" data-url="{{ root }}/settings/passkeys" hidden>
+    <input type="hidden" name="_csrf" value="{{ csrf }}">
+    <div class="grid two">
+      <label>{{ t("Name of the passkey") }}<input id="passkey_name" name="name" maxlength="80" placeholder="{{ t('Example: {value}', value='iPhone') }}" autocomplete="off" required></label>
+      <label>{{ t("Your GUI password") }}<input id="passkey_password" name="password" type="password" autocomplete="current-password" required></label>
+    </div>
+    <div class="actions">
+      <button class="btn small" type="submit">{{ t("Add passkey") }}</button>
+    </div>
+  </form>
+  <p id="passkey_message" role="alert" hidden></p>
+</section>
+
 <section class="card" aria-labelledby="updates_heading">
   <h2 id="updates_heading">{{ t("Updates") }}</h2>
   {% set update = update_notice() %}

@@ -68,6 +68,7 @@ docker compose -f compose.yaml -f compose.dev.yaml up -d --build
 - `app/transfers/messaging.py` – email/Telegram destinations (images sent as messages).
 - `app/web/` + `app/templates/` – server-rendered GUI (the camera form is read and checked in
   `camera_form.py`); `app/static/app.js` only.
+- `app/passkeys.py` – sign-in with passkeys (WebAuthn, ADR 0046).
 - `app/i18n.py` + `app/locales/de.json` – GUI languages; `app/eventtext.py` – events in
   the viewer's language.
 - `app/updatecheck.py` – daily release check (ADR 0033).
@@ -90,10 +91,15 @@ docker compose -f compose.yaml -f compose.dev.yaml up -d --build
   offers AutoFill.
   `WCM_ADMIN_PASSWORD_HASH` is a legacy fallback for 0.7 installations, used only while
   the plain text is empty; do not document or extend it.
+- **Passkeys** (`app/passkeys.py`, ADR 0046) are additional; the password always works. The
+  domain comes from the `Origin` header, challenges live in memory (one worker). A new passkey
+  needs the password again; all attempts share the sign-in limit. A session started with a
+  passkey and its `wcm_remember` cookie store the credential ID and end when the passkey is
+  deleted. The JSON routes under `/login/passkey` are public (`LOGIN_PATHS` in `app/main.py`).
 - **The dashboard is public** (`/` and `/cameras/<id>/latest.jpg`, `PUBLIC_PATHS` in
   `app/main.py`). Without a session it must not show issue details, events, disk space
   or admin links (`{% if user %}` in `dashboard.html`). Sign-in checks
-  `WCM_ADMIN_PASSWORD` only.
+  `WCM_ADMIN_PASSWORD` or a passkey.
 - **Update check** (`app/updatecheck.py`, ADR 0033): at most one request a day, never in
   a `dev` build, link built from the version, hint and version admin-only (the dashboard
   is public); `WCM_UPDATE_CHECK=false` in tests.
@@ -218,7 +224,8 @@ docker compose -f compose.yaml -f compose.dev.yaml up -d --build
 
 - `pytest` covers the queue, workers, protocols (in-process explicit FTPS; real SFTP/SCP/
   FTPS servers only with `WCM_TEST_*_PORT`, see `compose.test.yaml`), scheduler, web
-  routes and security hardening, migrations and the update check.
+  routes and security hardening, migrations, the update check and passkeys (with a software
+  authenticator; real devices and AutoFill are not tested).
 - Run a single test: `.venv/bin/pytest tests/test_pipeline.py::test_failure_marks_offline_and_queues_fallback -q`.
 - `tests/test_i18n.py` fails on GUI texts without a German entry, unused entries,
   different placeholders and untranslated text in templates.

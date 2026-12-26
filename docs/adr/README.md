@@ -51,3 +51,4 @@ rewritten; a changed decision gets a new ADR that supersedes the old one.
 | [0043](0043-one-outage-until-the-reported-recovery.md) | One outage lasts until its reported recovery; unchanged images per set | accepted |
 | [0044](0044-tested-python-version-of-the-image.md) | The Python version of the image is the tested one | accepted |
 | [0045](0045-password-only-sign-in-like-pishow.md) | Password-only sign-in with the form of pishow | accepted |
+| [0046](0046-passkeys-in-addition-to-the-password.md) | Passkeys in addition to the password | accepted |

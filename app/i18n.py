@@ -180,6 +180,12 @@ JS_MESSAGES: tuple[str, ...] = (
     "{n} days",
     "every {interval}",
     "This page is not current: the server does not answer. The page tries again.",
+    "Passkeys work only with a domain name, not with an IP address.",
+    "Passkeys work only over HTTPS with a valid certificate.",
+    "This browser does not support passkeys.",
+    "This device already has a passkey for Webcam Manager.",
+    "Canceled, or there is no matching passkey.",
+    "The passkey could not be used. Try again.",
 )
 
 

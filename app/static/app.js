@@ -1370,6 +1370,179 @@
     });
   }
 
+  // Passkeys (ADR 0046): the button on the sign-in page and the form in Settings.
+  function initPasskeys() {
+    // The server sends and expects all binary values as base64url. The conversion is done
+    // here because older Safari versions lack PublicKeyCredential.parse…FromJSON().
+    var passkeyLogin = document.getElementById("passkey_login");
+    var passkeyForm = document.getElementById("passkey_form");
+    var passkeyMessage = document.getElementById("passkey_message");
+
+    if (!passkeyLogin && !passkeyForm) return;
+
+    var toBytes = function (value) {
+      var raw = window.atob(value.replace(/-/g, "+").replace(/_/g, "/"));
+      var bytes = new Uint8Array(raw.length);
+      for (var i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+      return bytes;
+    };
+    var toBase64url = function (buffer) {
+      var raw = "";
+      new Uint8Array(buffer).forEach(function (byte) {
+        raw += String.fromCharCode(byte);
+      });
+      return window.btoa(raw).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+    };
+    // Why passkeys do not work on this page, or "".
+    var passkeyProblem = function () {
+      var host = window.location.hostname;
+      if (/^[\d.]+$/.test(host) || host.indexOf(":") !== -1) {
+        return t("Passkeys work only with a domain name, not with an IP address.");
+      }
+      if (!window.isSecureContext) {
+        return t("Passkeys work only over HTTPS with a valid certificate.");
+      }
+      if (!window.PublicKeyCredential) return t("This browser does not support passkeys.");
+      return "";
+    };
+    var showPasskeyMessage = function (text) {
+      passkeyMessage.textContent = text;
+      passkeyMessage.hidden = !text;
+    };
+    // Browsers report "cancelled", "timed out" and "no passkey" with the same error on purpose.
+    var passkeyErrorText = function (error) {
+      if (error && error.fromServer) return error.message;
+      var name = error && error.name;
+      if (name === "InvalidStateError") {
+        return t("This device already has a passkey for Webcam Manager.");
+      }
+      if (name === "NotAllowedError" || name === "AbortError") {
+        return t("Canceled, or there is no matching passkey.");
+      }
+      // Browsers refuse passkeys on a page whose certificate they do not trust.
+      if (name === "SecurityError") {
+        return t("Passkeys work only over HTTPS with a valid certificate.");
+      }
+      return t("The passkey could not be used. Try again.");
+    };
+    var passkeyPost = function (form, path, payload) {
+      payload._csrf = form.querySelector('input[name="_csrf"]').value;
+      return fetch(path, {
+        method: "POST",
+        body: JSON.stringify(payload),
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json", "X-Requested-With": "fetch" },
+      }).then(function (response) {
+        return response.json().then(function (data) {
+          if (response.ok) return data;
+          var error = new Error(data.error || t("The passkey could not be used. Try again."));
+          error.fromServer = true;
+          throw error;
+        });
+      });
+    };
+    var passkeyEnvelope = function (credential, response) {
+      response.clientDataJSON = toBase64url(credential.response.clientDataJSON);
+      return {
+        id: credential.id,
+        rawId: toBase64url(credential.rawId),
+        type: credential.type,
+        clientExtensionResults: credential.getClientExtensionResults(),
+        response: response,
+      };
+    };
+    var runPasskey = function (button, action) {
+      showPasskeyMessage("");
+      button.disabled = true;
+      action()
+        .catch(function (error) {
+          showPasskeyMessage(passkeyErrorText(error));
+        })
+        .finally(function () {
+          button.disabled = false;
+        });
+    };
+
+    if (passkeyLogin && !passkeyProblem()) {
+      var loginUrl = passkeyLogin.getAttribute("data-url");
+      // Show the button only if a passkey exists for this address; the password always works.
+      fetch(loginUrl + "?host=" + encodeURIComponent(window.location.hostname), {
+        credentials: "same-origin",
+      })
+        .then(function (response) {
+          return response.json();
+        })
+        .then(function (data) {
+          passkeyLogin.hidden = !data.available;
+        })
+        .catch(function () {
+          /* no button */
+        });
+      passkeyLogin.addEventListener("click", function () {
+        var form = passkeyLogin.closest("form");
+        runPasskey(passkeyLogin, function () {
+          return passkeyPost(form, loginUrl + "/options", {})
+            .then(function (options) {
+              options.challenge = toBytes(options.challenge);
+              options.allowCredentials = [];
+              return navigator.credentials.get({ publicKey: options });
+            })
+            .then(function (credential) {
+              var answer = credential.response;
+              return passkeyPost(form, loginUrl, {
+                next: form.querySelector('input[name="next"]').value,
+                remember: form.querySelector('input[name="remember"]').checked,
+                credential: passkeyEnvelope(credential, {
+                  authenticatorData: toBase64url(answer.authenticatorData),
+                  signature: toBase64url(answer.signature),
+                  userHandle: answer.userHandle ? toBase64url(answer.userHandle) : null,
+                }),
+              });
+            })
+            .then(function (data) {
+              window.location.assign(data.next);
+            });
+        });
+      });
+    }
+
+    if (passkeyForm) {
+      var problem = passkeyProblem();
+      passkeyForm.hidden = Boolean(problem);
+      showPasskeyMessage(problem);
+      passkeyMessage.className = problem ? "field-help" : "error-text";
+      passkeyForm.addEventListener("submit", function (event) {
+        event.preventDefault();
+        var url = passkeyForm.getAttribute("data-url");
+        var password = document.getElementById("passkey_password");
+        runPasskey(passkeyForm.querySelector('button[type="submit"]'), function () {
+          return passkeyPost(passkeyForm, url + "/options", { password: password.value })
+            .then(function (options) {
+              options.challenge = toBytes(options.challenge);
+              options.user.id = toBytes(options.user.id);
+              options.excludeCredentials = (options.excludeCredentials || []).map(function (item) {
+                item.id = toBytes(item.id);
+                return item;
+              });
+              return navigator.credentials.create({ publicKey: options });
+            })
+            .then(function (credential) {
+              return passkeyPost(passkeyForm, url, {
+                name: document.getElementById("passkey_name").value,
+                credential: passkeyEnvelope(credential, {
+                  attestationObject: toBase64url(credential.response.attestationObject),
+                }),
+              });
+            })
+            .then(function () {
+              // The page shows the new passkey and the message of the server.
+              window.location.reload();
+            });
+        });
+      });
+    }
+  }
+
   function initAutoSubmit() {
     document.querySelectorAll("form[data-autosubmit] select").forEach(function (select) {
       select.addEventListener("change", function () {
@@ -1412,6 +1585,7 @@
     openInvalidSections();
     revealActiveNav();
     initAutoSubmit();
+    initPasskeys();
     initToggleFields();
     confirmForms();
     busyButtons();

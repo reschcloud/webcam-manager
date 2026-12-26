@@ -12,6 +12,7 @@ image (`/usr/local/lib/python3*/site-packages/<package>-<version>.dist-info/`).
 | anyio | 4.16.0 | MIT |
 | apscheduler | 3.11.3 | MIT License |
 | bcrypt | 5.0.0 | Apache-2.0 |
+| cbor2 | 6.3.0 | MIT |
 | certifi | 2026.10.23 | Mozilla Public License 2.0 (MPL 2.0) |
 | cffi | 2.1.1 | MIT-0 |
 | click | 8.5.1 | BSD-3-Clause |
@@ -30,11 +31,14 @@ image (`/usr/local/lib/python3*/site-packages/<package>-<version>.dist-info/`).
 | opentelemetry-api | 1.45.2 | Apache-2.0 |
 | paramiko | 5.1.0 | LGPL-2.1 |
 | pillow | 13.0.0 | MIT-CMU |
+| pyasn1 | 0.6.5 | BSD-2-Clause |
+| pyasn1-modules | 0.4.2 | BSD License |
 | pycparser | 3.12 | BSD-3-Clause |
 | pydantic | 2.14.4 | MIT |
 | pydantic-core | 2.50.5 | MIT |
 | pydantic-settings | 2.16.3 | MIT |
 | pynacl | 1.6.2 | Apache Software License |
+| pyopenssl | 26.5.1 | Apache-2.0 |
 | python-dotenv | 1.2.4 | BSD-3-Clause |
 | python-multipart | 0.0.34 | Apache-2.0 |
 | pyyaml | 6.0.3 | MIT License |
@@ -48,4 +52,5 @@ image (`/usr/local/lib/python3*/site-packages/<package>-<version>.dist-info/`).
 | uvicorn | 0.54.0 | BSD-3-Clause |
 | uvloop | 0.23.0 | Apache Software License, MIT License |
 | watchfiles | 1.3.0 | MIT License |
+| webauthn | 3.0.1 | BSD-3-Clause |
 | websockets | 17.4 | BSD-3-Clause |

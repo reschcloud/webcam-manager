@@ -5,18 +5,22 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Body, Depends, HTTPException, Request
 from fastapi.responses import HTMLResponse
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from .. import appsettings, i18n, storage, updatecheck
+from .. import appsettings, i18n, passkeys, storage, updatecheck
 from ..config import get_settings
 from ..crypto import encrypt
 from ..db import get_db
 from ..i18n import N_, t
+from ..models import Passkey
 from ..notify import send_test_email, send_test_telegram
+from .auth import confirm_password, credential_of, set_remember_cookie
 from .cameras import read_fallback_upload
 from .common import (
+    confirmation_page,
     flash,
     form_bool,
     form_int,
@@ -97,7 +101,7 @@ def _values_from_form(db: Session, form) -> dict[str, object]:
     return values
 
 
-def _page_context(request: Request) -> dict[str, Any]:
+def _page_context(request: Request, db: Session) -> dict[str, Any]:
     preference = request.cookies.get(i18n.COOKIE)
     return {
         "toggles": [(toggle, TOGGLE_LABELS[toggle]) for toggle in TOGGLES],
@@ -108,13 +112,14 @@ def _page_context(request: Request) -> dict[str, Any]:
             "ui_enabled": updatecheck.ui_enabled(),
             "checked_at": updatecheck.checked_at(),
         },
+        "passkeys": db.scalars(select(Passkey).order_by(Passkey.id)).all(),
         "language_choice": preference if preference in i18n.LANGUAGES else "auto",
     }
 
 
 @router.get("/settings", response_class=HTMLResponse, name="settings_page")
 async def settings_view(request: Request, db: Session = Depends(get_db)):
-    return render(request, "settings.html", values=_values(db), **_page_context(request))
+    return render(request, "settings.html", values=_values(db), **_page_context(request, db))
 
 
 @router.get("/settings/placeholder.jpg", name="settings_placeholder")
@@ -246,7 +251,7 @@ async def settings_save(request: Request, db: Session = Depends(get_db)):
             values=submitted,
             error=str(exc),
             status_code=400,
-            **_page_context(request),
+            **_page_context(request, db),
         )
 
 
@@ -269,6 +274,63 @@ async def settings_updates(request: Request, db: Session = Depends(get_db)):
     else:
         flash(request, t("The check for new releases is switched off."), "warn")
     return redirect_to(request, "/settings#updates_heading")
+
+
+@router.post("/settings/passkeys/options", name="settings_passkey_options")
+async def settings_passkey_options(
+    request: Request, payload: dict = Body(), db: Session = Depends(get_db)
+):
+    """First step of a new passkey. An open session is not sufficient: it needs the password."""
+    verify_csrf(request, payload)
+    await confirm_password(request, payload.get("password"))
+    return passkeys.registration_options(db, request)
+
+
+@router.post("/settings/passkeys", name="settings_passkey_add")
+async def settings_passkey_add(
+    request: Request, payload: dict = Body(), db: Session = Depends(get_db)
+):
+    verify_csrf(request, payload)
+    name = str(payload.get("name") or "").strip()
+    if not 1 <= len(name) <= 80:
+        raise HTTPException(400, t("Type a name with a maximum of 80 characters."))
+    row = passkeys.register(db, name, credential_of(payload))
+    flash(request, t("Passkey '{name}' is added.", name=row.name))
+    return {"ok": True}
+
+
+@router.post("/settings/passkeys/{passkey_id}/delete", name="settings_passkey_delete")
+async def settings_passkey_delete(passkey_id: int, request: Request, db: Session = Depends(get_db)):
+    form = await request.form()
+    verify_csrf(request, form)
+    row = db.get(Passkey, passkey_id)
+    if row is None:
+        raise HTTPException(404, t("Passkey not found"))
+    confirm = confirmation_page(
+        request,
+        form,
+        title=t("Delete passkey '{name}'?", name=row.name),
+        message=t("Other devices that used this passkey to sign in are signed out."),
+        button=t("Delete passkey"),
+        cancel="/settings#passkeys",
+    )
+    if confirm is not None:
+        return confirm
+    name, credential_id = row.name, row.credential_id
+    db.delete(row)
+    db.commit()
+    flash(
+        request,
+        t("Passkey '{name}' is deleted. Delete it in your password manager too.", name=name),
+        "warn",
+    )
+    response = redirect_to(request, "/settings#passkeys")
+    # This device stays signed in, also if the deleted passkey started its session.
+    if request.session.get("passkey") == credential_id:
+        del request.session["passkey"]
+        if request.session.get("remember"):
+            set_remember_cookie(request, response, get_settings())
+    return response
 
 
 @router.post("/settings/language", name="settings_language")

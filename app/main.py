@@ -36,7 +36,9 @@ from .web.common import flash, redirect_to, render, request_path, safe_next
 log = logging.getLogger(__name__)
 
 BASE_DIR = Path(__file__).resolve().parent
-PUBLIC_PATHS = {"/", "/login", "/healthz"}
+# Sign-in with the password (a form) or a passkey (JSON, ADR 0046)
+LOGIN_PATHS = {"/login", "/login/passkey", "/login/passkey/options"}
+PUBLIC_PATHS = {"/", "/healthz"} | LOGIN_PATHS
 # The dashboard is public. Its camera previews must load without a session too.
 PUBLIC_PATH_PATTERN = re.compile(r"/cameras/\d+/latest\.jpg")
 
@@ -63,7 +65,7 @@ class BodyLimitMiddleware:
             path = path[len(root) :] or "/"
         limit = (
             LOGIN_BODY_LIMIT
-            if path == "/login"
+            if path in LOGIN_PATHS
             else settings.max_download_bytes + FORM_BODY_OVERHEAD
         )
         headers = {key.lower(): value for key, value in scope.get("headers", [])}
@@ -279,10 +281,13 @@ def create_app() -> FastAPI:
                 session_user = None
         if not session_user and auth.restore_remember(request):
             session_user = request.session.get("user")
+        if session_user and not path.startswith("/static/") and await auth.passkey_deleted(request):
+            request.session.clear()
+            session_user = None
         clear_remember = (
             bool(request.cookies.get(auth.REMEMBER_COOKIE))
             and not session_user
-            and not (path == "/login" and request.method == "POST")
+            and not (path in LOGIN_PATHS and request.method == "POST")
         )
         if not is_public and not session_user:
             if is_fetch(request):

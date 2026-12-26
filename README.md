@@ -83,6 +83,7 @@ everything works. From then on: `./setup.sh update`.
 - A calm light and dark design (Auto / Light / Dark in Settings → Appearance). Help text
   is on the page, not only in tooltips.
 - Self-signed HTTPS as default, or plain HTTP behind a TLS reverse proxy.
+- Sign-in with one password and, if you want, with [passkeys](#passkeys).
 - One script for install, update, rollback and backup.
 
 ## Configuration
@@ -126,6 +127,19 @@ placeholder images and the certificates (`data/certs/`). The container mounts on
 folder.
 
 ## Use the GUI
+
+### Passkeys
+
+In **Settings → Passkeys**, you can add passkeys to sign in without the password: with Face
+ID, a fingerprint, the PIN of the device or a password manager. The password from `.env`
+always works.
+
+- Passkeys need HTTPS with a certificate that the device trusts, and a domain name. With the
+  self-signed certificate or an IP address they usually do not work. Use a
+  [reverse proxy](#tls-and-reverse-proxy) with a valid certificate.
+- A passkey is valid only for the domain where you added it.
+- If you delete a passkey, other devices that used it to sign in are signed out.
+- A new password does not delete passkeys. Delete the passkeys of lost devices in Settings.
 
 ### Destinations
 
@@ -415,14 +429,15 @@ docker compose logs --tail 100 app
   characters and a strong admin password. `WCM_ALLOW_INSECURE_DEFAULTS=true` is only
   for local development.
 - There is one admin account without a user name; its password is
-  `WCM_ADMIN_PASSWORD` in `.env`. If you change it, all sessions stop; the same
+  `WCM_ADMIN_PASSWORD` in `.env`. Passkeys are optional. If you change the password, all
+  sessions stop, but the passkeys stay; the same
   happens when you change `WCM_SESSION_VERSION`. A session ends after 12 hours unless
   the user checks *Stay signed in*; then it lasts 30 days (both configurable, see the
   table above).
 - The dashboard and the newest image of each camera are public (read only). Without
   sign-in, the dashboard does not show error details, events or the free disk space.
   Do not expose the service if the camera images must stay private.
-- The service accepts 5 sign-in attempts for each client IP in each minute. It trusts
+- The service accepts 5 sign-in attempts (password or passkey) for each client IP in each minute. It trusts
   forwarding headers only from `WCM_TRUSTED_PROXIES`. It uses the rightmost address
   that it does not trust.
 - Each POST request has a CSRF token. The service uses a strict CSP and an `HttpOnly`
