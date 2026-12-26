@@ -113,6 +113,8 @@ async def _rate_limited(ip: str) -> bool:
 
 
 REMEMBER_COOKIE = "wcm_remember"
+# The single admin account has no configurable name (ADR 0045); this only marks a session.
+ADMIN = "admin"
 
 
 def _remember_serializer(settings: Settings) -> URLSafeTimedSerializer:
@@ -126,7 +128,6 @@ def set_remember_cookie(response: Response, settings: Settings) -> None:
     """Keep the sign-in alive after the normal session expires (ADR 0039)."""
     token = _remember_serializer(settings).dumps(
         {
-            "user": settings.admin_user,
             "pw": password_fingerprint(settings),
             "sv": settings.session_version,
         }
@@ -163,18 +164,14 @@ def restore_remember(request: Request) -> bool:
     if not isinstance(data, dict):
         return False
     fingerprint = password_fingerprint(settings)
-    if (
-        data.get("user") != settings.admin_user
-        or data.get("pw") != fingerprint
-        or data.get("sv") != settings.session_version
-    ):
+    if data.get("pw") != fingerprint or data.get("sv") != settings.session_version:
         return False
     issued_at = issued.timestamp()
     age = time.time() - issued_at
     if age < 0 or age > settings.remember_max_age:
         return False
     request.session.clear()
-    request.session["user"] = settings.admin_user
+    request.session["user"] = ADMIN
     request.session["sv"] = settings.session_version
     request.session["pw"] = fingerprint
     request.session["iat"] = int(issued_at)
@@ -189,11 +186,6 @@ def _check_password(password: str) -> bool:
         return verify_password(password, settings.admin_password_hash or "")
     # compare_digest() refuses non-ASCII str. Compare UTF-8 bytes.
     return hmac.compare_digest(password.encode("utf-8"), settings.admin_password.encode("utf-8"))
-
-
-def _check_username(username: str) -> bool:
-    settings = get_settings()
-    return hmac.compare_digest(username.encode("utf-8"), settings.admin_user.encode("utf-8"))
 
 
 @router.get("/login", response_class=HTMLResponse, name="login")
@@ -226,22 +218,20 @@ async def login(request: Request):
             remember=remember,
             status_code=429,
         )
-    username = form_text(form, "username")
     password = str(form.get("password", ""))
-    username_ok = _check_username(username)
     # scrypt is slow by design. Do not run it on the event loop.
     password_ok = await asyncio.to_thread(_check_password, password)
-    if not (username_ok and password_ok):
+    if not password_ok:
         return render(
             request,
             "login.html",
-            error=t("The user name or password is not correct."),
+            error=t("The password is not correct."),
             next=safe_next(form_text(form, "next")),
             remember=remember,
             status_code=400,
         )
     request.session.clear()
-    request.session["user"] = settings.admin_user
+    request.session["user"] = ADMIN
     request.session["sv"] = settings.session_version
     request.session["pw"] = password_fingerprint(settings)
     request.session["iat"] = int(time.time())

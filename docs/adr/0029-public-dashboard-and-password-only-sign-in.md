@@ -1,6 +1,6 @@
 # 0029 – Public dashboard and password-only sign-in
 
-- Status: accepted (password-only sign-in changed by ADR 0040)
+- Status: accepted (password-only sign-in changed by ADR 0040, restored by ADR 0045)
 - Date: 2026-12-09
 
 ## Context

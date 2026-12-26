@@ -268,8 +268,7 @@ def create_app() -> FastAPI:
                 else settings.session_max_age
             )
             if (
-                session_user != settings.admin_user
-                or request.session.get("sv") != settings.session_version
+                request.session.get("sv") != settings.session_version
                 or request.session.get("pw") != password_fingerprint(settings)
                 or not _session_fresh(request.session.get("iat"), lifetime)
             ):

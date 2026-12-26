@@ -1,6 +1,6 @@
 # 0041 – The sign-in form does not prefill the user name
 
-- Status: accepted
+- Status: superseded by 0045
 - Date: 2026-12-15
 
 ## Context

@@ -84,14 +84,16 @@ docker compose -f compose.yaml -f compose.dev.yaml up -d --build
   `WCM_SESSION_VERSION` and a fingerprint of the password; changing either invalidates
   all sessions. "Stay signed in" adds a signed `wcm_remember` cookie that restores the
   session until `WCM_REMEMBER_MAX_AGE` (ADR 0039).
-- **The GUI login is `WCM_ADMIN_USER` and `WCM_ADMIN_PASSWORD` in `.env`, in plain text**
-  (ADR 0037, ADR 0040).
+- **The GUI login is only `WCM_ADMIN_PASSWORD` in `.env`, in plain text** (ADR 0037, 0045).
+  The sign-in form has no user name field, not even a hidden one, and the password input has
+  an `id` and a separate `<label for>`: this is the markup of pishow, where Strongbox on iOS
+  offers AutoFill.
   `WCM_ADMIN_PASSWORD_HASH` is a legacy fallback for 0.7 installations, used only while
   the plain text is empty; do not document or extend it.
 - **The dashboard is public** (`/` and `/cameras/<id>/latest.jpg`, `PUBLIC_PATHS` in
   `app/main.py`). Without a session it must not show issue details, events, disk space
-  or admin links (`{% if user %}` in `dashboard.html`). Sign-in checks the configured
-  `WCM_ADMIN_USER` (default `admin`) and `WCM_ADMIN_PASSWORD` (ADR 0040).
+  or admin links (`{% if user %}` in `dashboard.html`). Sign-in checks
+  `WCM_ADMIN_PASSWORD` only.
 - **Update check** (`app/updatecheck.py`, ADR 0033): at most one request a day, never in
   a `dev` build, link built from the version, hint and version admin-only (the dashboard
   is public); `WCM_UPDATE_CHECK=false` in tests.

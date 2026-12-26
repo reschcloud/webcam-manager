@@ -7,15 +7,15 @@
   <p class="muted">{{ t("Your session is expired. Sign in again.") }}</p>
   {% endif %}
   <form method="post" action="{{ root }}/login">
+    {# Built like the form of pishow, where Strongbox on iOS offers AutoFill: a label with
+       for/id, the password as the first field and no user name field, not even a hidden
+       one (ADR 0045). #}
+    <div class="login-field">
+      <label for="password">{{ t("Password") }}</label>
+      <input id="password" name="password" type="password" autocomplete="current-password" autofocus required>
+    </div>
     <input type="hidden" name="_csrf" value="{{ csrf }}">
     <input type="hidden" name="next" value="{{ next }}">
-    <label>{{ t("Username") }}
-      <input name="username" type="text" autocomplete="username"
-             autocapitalize="none" spellcheck="false" required>
-    </label>
-    <label>{{ t("Password") }}
-      <input type="password" name="password" autocomplete="current-password" autofocus required>
-    </label>
     <label class="check"><input type="checkbox" name="remember" value="1" {% if remember %}checked{% endif %}> {{ t("Stay signed in") }}</label>
     <button class="btn primary" type="submit">{{ t("Sign in") }}</button>
   </form>

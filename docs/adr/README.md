@@ -34,7 +34,7 @@ rewritten; a changed decision gets a new ADR that supersedes the old one.
 | [0026](0026-audit-hardening.md) | Hardening after the security, stability and UX audit | accepted |
 | [0027](0027-email-and-telegram-destinations.md) | Email and Telegram destinations | accepted |
 | [0028](0028-message-destinations-send-at-run-time.md) | Email and Telegram destinations send at run time; fixed local file names | accepted |
-| [0029](0029-public-dashboard-and-password-only-sign-in.md) | Public dashboard and password-only sign-in | accepted (password-only sign-in changed by ADR 0040) |
+| [0029](0029-public-dashboard-and-password-only-sign-in.md) | Public dashboard and password-only sign-in | accepted (password-only sign-in changed by ADR 0040, restored by ADR 0045) |
 | [0030](0030-dashboard-lightbox-and-update-check.md) | Dashboard lightbox and release update check | accepted (update check superseded by 0033, signed-out tiles changed by 0036) |
 | [0031](0031-follow-project-standard-1-0.md) | Follow the reschcloud project standard 1.0 | accepted |
 | [0032](0032-install-and-update-with-setup-sh.md) | Install and update with setup.sh | accepted |
@@ -45,8 +45,9 @@ rewritten; a changed decision gets a new ADR that supersedes the old one.
 | [0037](0037-admin-password-in-plain-text.md) | The GUI password is a plain-text value in .env | accepted |
 | [0038](0038-sign-in-shows-the-admin-user-name.md) | The sign-in form shows the user name admin | superseded by 0040 |
 | [0039](0039-stay-signed-in.md) | "Stay signed in" extends the sign-in with a separate cookie | accepted |
-| [0040](0040-configurable-admin-user-name.md) | The admin user name is configurable via WCM_ADMIN_USER | accepted (prefill changed by 0041) |
-| [0041](0041-sign-in-does-not-prefill-the-user-name.md) | The sign-in form does not prefill the user name | accepted |
+| [0040](0040-configurable-admin-user-name.md) | The admin user name is configurable via WCM_ADMIN_USER | superseded by 0045 |
+| [0041](0041-sign-in-does-not-prefill-the-user-name.md) | The sign-in form does not prefill the user name | superseded by 0045 |
 | [0042](0042-complete-runs-and-order-per-parameter-set.md) | Runs are completed; archive order per parameter set | accepted |
 | [0043](0043-one-outage-until-the-reported-recovery.md) | One outage lasts until its reported recovery; unchanged images per set | accepted |
 | [0044](0044-tested-python-version-of-the-image.md) | The Python version of the image is the tested one | accepted |
+| [0045](0045-password-only-sign-in-like-pishow.md) | Password-only sign-in with the form of pishow | accepted |
